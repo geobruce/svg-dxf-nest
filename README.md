@@ -155,7 +155,8 @@ The bar at the top shows four steps: **Parts → Sheets → Nest → Export**. E
 - **Skeleton cuts**: a grid, a maximum piece size, or cuts at the thinnest spots of the skeleton, always keeping a gap to the parts.
 
 ### Output
-- **SVG** (mm or inches) and **DXF** (R12, layers `PARTS`, `SHEETS`, optional cut lines, `KEEPOUT` and `INFO`).
+- **SVG** (mm or inches) and **DXF** (R2000, layers `PARTS`, `SHEETS`, optional cut lines, `KEEPOUT` and `INFO`).
+- **Original curves**: the nesting works on outlines flattened to short segments (within about 0.05 mm of the curve, which keeps the overlap tests fast), but the export writes the drawing's real curves, mirrored, turned and moved like each part. SVG gets arcs and Béziers; DXF gets `CIRCLE`, `ARC`, `ELLIPSE`, `SPLINE` and `LWPOLYLINE` with arc bulges. Outlines that were only straight lines, and outlines a geometry fix redrew (untangle, merge overlapping shapes, trim overlaps, remove spikes), are written as segments like before. Joining and closing gaps keep the curves. Because the curve can bulge up to that 0.05 mm past the flattened outline, the real gap between two curved edges can be up to 0.1 mm smaller than the part spacing.
 - **Report**: a printable HTML page with every sheet, the part list, quantities and material use (print to PDF from the browser).
 
 ### Interface

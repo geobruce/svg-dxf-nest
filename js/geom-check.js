@@ -459,15 +459,21 @@
   }
 
   // ---------- the shared preparation used by analyze and repair ----------
-  function joined(contours, tol) {
+  // curves: optional Map, filled with point array -> exact curve of that ring or open chain
+  function joined(contours, tol, curves) {
     const J = Shapes.joinOpen(contours, tol);
     const rings = [];
     for (const c of J.closed) {
       const pts = Shapes.dedupeRing ? Shapes.dedupeRing(c.pts) : c.pts;
-      if (pts.length >= 3) rings.push(pts);
+      if (pts.length >= 3) { rings.push(pts); if (curves && c.curve) curves.set(pts, c.curve); }
     }
-    return { rings, open: J.open.filter((c) => c.pts.length >= 2) };
+    const open = J.open.filter((c) => c.pts.length >= 2);
+    if (curves) for (const c of open) if (c.curve) curves.set(c.pts, c.curve);
+    return { rings, open };
   }
+  // the exact curve of a contour moves with it (scale); a fix that changes its points drops it
+  const scaleCurve = (c, f) => (c && root.Curves ? root.Curves.transform(c, [f, 0, 0, f, 0, 0]) : undefined);
+  const noCurve = (c) => { const o = Object.assign({}, c); delete o.curve; return o; };
 
   // ---------- analyze ----------
   function analyze(raw, opts) {
@@ -801,7 +807,7 @@
     if (fixes.has('scale')) {
       const f = fixes.get('scale').factor;
       if (f && isFinite(f) && f > 0) {
-        C = C.map((c) => Object.assign({}, c, { pts: c.pts.map((p) => [p[0] * f, p[1] * f]) }));
+        C = C.map((c) => { const o = Object.assign({}, c, { pts: c.pts.map((p) => [p[0] * f, p[1] * f]) }); if (c.curve) o.curve = scaleCurve(c.curve, f); if (!o.curve) delete o.curve; return o; });
         if (texts) texts = texts.map((t) => Object.assign({}, t, { x: t.x * f, y: t.y * f, h: t.h * f }));
         unitScale *= f;
         log.push({ kind: 'scale', changed: C.length, factor: f });
@@ -821,7 +827,7 @@
         C.forEach((c, i) => {
           if (!ov.has(i)) { C2.push(c); cl2.push(cl[i]); return; }
           for (const pc of trimOpen(cl[i].pts, ov.get(i), Math.max(o.zeroTol, 1e-6))) {
-            C2.push(Object.assign({}, c, { pts: pc, closed: false }));
+            C2.push(Object.assign(noCurve(c), { pts: pc, closed: false }));
             cl2.push({ pts: pc, closed: false, degenerate: false });
           }
         });
@@ -834,7 +840,7 @@
         C.forEach((c, i) => {
           const r = cl[i];
           if (r.zero || r.spikes || r.degenerate) n++;
-          if (!r.degenerate) C2.push(Object.assign({}, c, { pts: r.pts }));
+          if (!r.degenerate) C2.push(Object.assign(r.spikes ? noCurve(c) : Object.assign({}, c), { pts: r.pts }));
         });
         C = C2;
         log.push({ kind: 'clean', changed: n });
@@ -843,7 +849,8 @@
     if ([...fixes.keys()].some((k) => JOINED_FIXES.has(k))) {
       const before = C.length;
       const tol = fixes.has('join') ? Math.max(o.joinTol, fixes.get('join').tolerance || o.gapTol) : o.joinTol;
-      const J = joined(C, tol);
+      const cmap = new Map();
+      const J = joined(C, tol, cmap);
       let rings = J.rings, open = J.open.map((c) => c.pts);
       if (fixes.has('join')) log.push({ kind: 'join', changed: before - (rings.length + open.length), tolerance: tol });
       if (fixes.has('close')) {
@@ -897,7 +904,9 @@
         open = open.filter((p) => extent(bb(p)) >= size);
         log.push({ kind: 'remove-small', changed: n0 - rings.length - open.length, size });
       }
-      C = rings.map((pts) => ({ pts, closed: true })).concat(open.map((pts) => ({ pts, closed: false })));
+      // rings and chains the fixes left as they were keep their exact curves (a closed gap becomes a line)
+      const withCurve = (pts, closed) => { const o = { pts, closed }; const cv = cmap.get(pts); if (cv && root.Curves) o.curve = root.Curves.withClosed(cv, closed); return o; };
+      C = rings.map((pts) => withCurve(pts, true)).concat(open.map((pts) => withCurve(pts, false)));
     }
     const res = Object.assign({}, raw, { contours: C, unitScale, repairs: ((raw && raw.repairs) || []).concat(log) });
     if (texts) res.texts = texts;

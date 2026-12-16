@@ -161,7 +161,7 @@ const near = (a, b, msg) => assert.ok(Math.abs(a - b) < 1e-6, `${msg}: ${a} != $
   assert.ok(/\nINFO\n70\n0\n62\n8\n/.test(dx), 'INFO layer colour 8');
   const ents = dx.split('\n0\nTEXT\n').slice(1);
   assert.strictEqual(ents.length, 5, '2 copies x 2 texts + sheet text');
-  assert.ok(ents.some((e) => e.startsWith('8\nINFO\n10\n15\n20\n80\n')), 'DXF y up: 100 - 20');
+  assert.ok(ents.some((e) => /\n8\nINFO\n100\nAcDbText\n10\n15\n20\n80\n/.test(e)), 'DXF y up: 100 - 20');
   assert.ok(ents.some((e) => e.includes('\\U+00D85')), 'non-ASCII as \\U+');
   assert.ok(ents.some((e) => /\n50\n270\n/.test(e)), 'screen 90 = DXF 270');
   assert.ok(ents.some((e) => /\n72\n2\n/.test(e)), 'end anchor');

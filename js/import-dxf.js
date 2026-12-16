@@ -16,6 +16,8 @@
 (function (root) {
   'use strict';
   const Geo = root.Geo || (typeof require !== 'undefined' ? require('./geometry.js') : null);
+  const Curves = root.Curves || (typeof require !== 'undefined' ? require('./curves.js') : null);
+  const MIRROR_X = [-1, 0, 0, 1, 0, 0];
 
   const UNIT_TO_MM = { 0: 1, 1: 25.4, 2: 304.8, 4: 1, 5: 10, 6: 1000, 8: 0.0000254, 9: 0.0254, 10: 914.4, 13: 0.001, 14: 100 };
   // entity types that never produce cut geometry; skipped without counting
@@ -61,7 +63,7 @@
     // append points (excluding p0, including p1) for a bulged polyline segment
     const dx = p1[0] - p0[0], dy = p1[1] - p0[1];
     const chord = Math.hypot(dx, dy);
-    if (!bulge || Math.abs(bulge) < 1e-9 || chord < 1e-12) { out.push(p1); return; }
+    if (!bulge || Math.abs(bulge) < 1e-9 || chord < 1e-12) { out.push(p1); return { k: 'L', p: p1 }; }
     const theta = 4 * Math.atan(bulge); // signed sweep, positive = ccw
     const k = (1 - bulge * bulge) / (4 * bulge);
     const cx = (p0[0] + p1[0]) / 2 - dy * k, cy = (p0[1] + p1[1]) / 2 + dx * k;
@@ -72,6 +74,7 @@
       const a = a0 + (theta * i) / n;
       out.push(i === n ? p1 : [cx + r * Math.cos(a), cy + r * Math.sin(a)]);
     }
+    return { k: 'E', c: [cx, cy], u: [r, 0], v: [0, r], t0: a0, dt: theta, p: p1 };
   }
 
   function arcPts(cx, cy, r, a0, a1, tol) { // degrees, ccw from a0 to a1
@@ -87,8 +90,14 @@
   function nurbs(degree, knots, ctrl, weights, n) {
     const pts = [];
     const lo = knots[degree], hi = knots[knots.length - 1 - degree];
-    for (let s = 0; s <= n; s++) {
-      const u = lo + ((hi - lo) * s) / n;
+    // about n steps, spread over the knot spans so every knot is a point (corners of the spline stay corners)
+    const ks = [...new Set(knots.filter((k) => k >= lo && k <= hi))].sort((a, b) => a - b);
+    const us = [lo];
+    for (let j = 1; j < ks.length; j++) {
+      const m = Math.max(1, Math.round((n * (ks[j] - ks[j - 1])) / (hi - lo || 1)));
+      for (let i = 1; i <= m; i++) us.push(ks[j - 1] + ((ks[j] - ks[j - 1]) * i) / m);
+    }
+    for (const u of us) {
       // find span
       let k = degree;
       while (k < knots.length - degree - 2 && u >= knots[k + 1]) k++;
@@ -129,14 +138,17 @@
       case 'CIRCLE': {
         const cx = fx(num(e, 10, 0)), cy = num(e, 20, 0), r = num(e, 40, 0);
         const pts = arcPts(cx, cy, r, 0, 360, tol); pts.pop();
-        out.push({ pts, closed: true });
+        const st = [cx + r, cy];
+        out.push({ pts, closed: true, curve: { start: st, segs: [{ k: 'E', c: [cx, cy], u: [r, 0], v: [0, r], t0: 0, dt: 2 * Math.PI, p: st }], closed: true } });
         break;
       }
       case 'ARC': {
         let cx = num(e, 10, 0), cy = num(e, 20, 0), r = num(e, 40, 0), a0 = num(e, 50, 0), a1 = num(e, 51, 360);
         let pts = arcPts(cx, cy, r, a0, a1, tol);
-        if (extr < 0) pts = pts.map((p) => [-p[0], p[1]]);
-        out.push({ pts, closed: false });
+        let sweep = a1 - a0; while (sweep <= 0) sweep += 360;
+        let curve = { start: pts[0], segs: [{ k: 'E', c: [cx, cy], u: [r, 0], v: [0, r], t0: (a0 * Math.PI) / 180, dt: (sweep * Math.PI) / 180, p: pts[pts.length - 1] }], closed: false };
+        if (extr < 0) { pts = pts.map((p) => [-p[0], p[1]]); curve = Curves && Curves.transform(curve, MIRROR_X); }
+        out.push({ pts, closed: false, curve });
         break;
       }
       case 'ELLIPSE': {
@@ -153,7 +165,14 @@
           pts.push([fx(cx + x * Math.cos(rot) - y * Math.sin(rot)), cy + x * Math.sin(rot) + y * Math.cos(rot)]);
         }
         if (full) pts.pop();
-        out.push({ pts, closed: full });
+        // exact: centre + u cos t + v sin t (u = major axis, v = minor axis, ccw of it), mirrored like the points
+        const u = [mx, my], v = [-ratio * my, ratio * mx];
+        const mxp = (p) => [fx(p[0]), p[1]];
+        const ept = (t) => mxp([cx + u[0] * Math.cos(t) + v[0] * Math.sin(t), cy + u[1] * Math.cos(t) + v[1] * Math.sin(t)]);
+        let seg = { k: 'E', c: [cx, cy], u, v, t0, dt: t1 - t0, p: null };
+        if (extr < 0) seg = { k: 'E', c: [-cx, cy], u: [-u[0], u[1]], v: [-v[0], v[1]], t0, dt: t1 - t0, p: null };
+        seg.p = full ? ept(t0) : ept(t1);
+        out.push({ pts, closed: full, curve: { start: ept(t0), segs: [seg], closed: full } });
         break;
       }
       case 'LWPOLYLINE': {
@@ -164,7 +183,7 @@
         const closed = (parseInt(get(e, 70, '0'), 10) & 1) === 1;
         const verts = xs.map((x, i) => [fx(x), ys[i]]);
         if (extr < 0) for (let i = 0; i < bulges.length; i++) bulges[i] = -bulges[i];
-        out.push(bulgedPolyline(verts, bulges, closed, tol));
+        if (verts.length) out.push(bulgedPolyline(verts, bulges, closed, tol));
         break;
       }
       case 'POLYLINE': {
@@ -187,21 +206,29 @@
         const ctrl = cx.map((x, i) => [x, cy[i]]);
         const w = all(e, 41);
         const flags = parseInt(get(e, 70, '0'), 10);
-        let pts;
+        let pts, curve = null;
         if (ctrl.length > degree && knots.length === ctrl.length + degree + 1) {
           let len = 0; for (let i = 1; i < ctrl.length; i++) len += Math.hypot(ctrl[i][0] - ctrl[i - 1][0], ctrl[i][1] - ctrl[i - 1][1]);
-          const n = Math.min(4000, Math.max(ctrl.length * 8, Math.ceil(len / Math.max(0.5, tol * 5))));
+          // enough points for the chord tolerance too (tight bends): per knot span as for a Bézier of this degree
+          let dd = 0;
+          for (let i = 1; i + 1 < ctrl.length; i++) dd = Math.max(dd, Math.hypot(ctrl[i - 1][0] - 2 * ctrl[i][0] + ctrl[i + 1][0], ctrl[i - 1][1] - 2 * ctrl[i][1] + ctrl[i + 1][1]));
+          const lo = knots[degree], hi = knots[knots.length - 1 - degree];
+          const spans = Math.max(1, new Set(knots.filter((k) => k >= lo && k <= hi)).size - 1);
+          const nBend = degree > 1 ? Math.ceil(spans * Math.sqrt((degree * (degree - 1) * dd) / (8 * tol))) : 0;
+          const n = Math.min(20000, Math.max(ctrl.length * 8, Math.ceil(len / Math.max(0.5, tol * 5)), nBend));
           pts = nurbs(degree, knots, ctrl, w.length === ctrl.length ? w : null, n);
           bump(rep.approximated, 'SPLINE');
+          curve = { start: pts[0], segs: [{ k: 'N', deg: degree, knots, ctrl, w: w.length === ctrl.length ? w : null, p: pts[pts.length - 1] }], closed: false };
         } else {
           const fxs = all(e, 11), fys = all(e, 21);
           pts = fxs.length ? fxs.map((x, i) => [x, fys[i]]) : ctrl;
           rep.notes.splineFallback++;
         }
-        if (extr < 0) pts = pts.map((p) => [-p[0], p[1]]);
+        if (extr < 0) { pts = pts.map((p) => [-p[0], p[1]]); if (curve && Curves) curve = Curves.transform(curve, MIRROR_X); }
         const closed = (flags & 1) === 1 || (pts.length > 2 && Geo.dist2(pts[0], pts[pts.length - 1]) < 1e-10);
         if (closed && pts.length > 2 && Geo.dist2(pts[0], pts[pts.length - 1]) < 1e-10) pts.pop();
-        if (pts.length > 1) out.push({ pts, closed });
+        if (curve) curve.closed = closed;
+        if (pts.length > 1) out.push(curve ? { pts, closed, curve } : { pts, closed });
         break;
       }
       case 'INSERT': {
@@ -225,7 +252,9 @@
           m = Geo.M.mul(m, Geo.M.scale(extr < 0 ? -sx : sx, sy));
           m = Geo.M.mul(m, Geo.M.translate(-blk.bx, -blk.by));
           for (const s of sub) {
-            out.push({ pts: s.pts.map((p) => Geo.M.apply(m, p)), closed: s.closed, src: s.src, layer: s.layer === '0' ? insLayer : s.layer });
+            const o = { pts: s.pts.map((p) => Geo.M.apply(m, p)), closed: s.closed, src: s.src, layer: s.layer === '0' ? insLayer : s.layer };
+            if (s.curve && Curves) o.curve = Curves.transform(s.curve, m);
+            out.push(o);
           }
           if (subTexts && subTexts.length) {
             // texts in the block: move the base point, turn the direction and scale the height with the block
@@ -340,9 +369,13 @@
     const pts = [verts[0]];
     const n = verts.length;
     const segs = closed ? n : n - 1;
-    for (let i = 0; i < segs; i++) bulgeArc(verts[i], verts[(i + 1) % n], bulges[i] || 0, tol, pts);
+    const curve = { start: verts[0], segs: [], closed: false };
+    for (let i = 0; i < segs; i++) curve.segs.push(bulgeArc(verts[i], verts[(i + 1) % n], bulges[i] || 0, tol, pts));
     if (closed) pts.pop();
-    return { pts, closed: closed && pts.length > 2 };
+    curve.closed = closed && pts.length > 2;
+    const res = { pts, closed: closed && pts.length > 2 };
+    if (curve.segs.some((s) => s.k !== 'L')) res.curve = curve; // only worth keeping when it has arcs
+    return res;
   }
 
   function groupPolylines(ents) {
@@ -396,7 +429,10 @@
       entityToContours(e, tol / unitMM, contours, blocks, 0, ctx);
     }
     // scale to mm and flip y (DXF is y-up)
-    for (const c of contours) c.pts = c.pts.map((p) => [p[0] * unitMM, -p[1] * unitMM]);
+    for (const c of contours) {
+      c.pts = c.pts.map((p) => [p[0] * unitMM, -p[1] * unitMM]);
+      if (c.curve) { if (Curves) c.curve = Curves.transform(c.curve, [unitMM, 0, 0, -unitMM, 0, 0]); else delete c.curve; }
+    }
     for (const s of report.skippedAt) { s.x *= unitMM; s.y *= -unitMM; }
     // texts: mm, y down; rot becomes clockwise-on-screen degrees like SVG rotate() (DXF angles turn the other way once y is flipped)
     const norm = (a) => { a = Math.round(a * 1e6) / 1e6 % 360; if (a > 180) a -= 360; if (a <= -180) a += 360; return a === 0 ? 0 : a; };
