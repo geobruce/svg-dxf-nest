@@ -300,6 +300,22 @@ section.screen { padding: 0; border: 0; }
 .grid-dlg .gm-head { background: var(--head, #5b6669); color: #fff; }
 .grid-dlg .gm-head button { color: #fff; border-color: rgba(255,255,255,.7); background: transparent; }
 
+/* material use graph and "What is happening now": in the side panel, under Start / Pause (they float over the view on their own) */
+.run-box .prog-chart { position: relative; left: auto; right: auto; bottom: auto; top: auto; width: auto; min-width: 0; margin: 8px 0 2px; box-shadow: none; background: #fff; }
+.run-box .act-panel { margin-top: 4px; }
+.run-box .act-panel .pc-head { cursor: pointer; user-select: none; }
+.run-box .act-panel .pc-head:hover b { text-decoration: underline; }
+.run-box .act-log { max-height: 220px; }
+
+/* settings changed while nesting: paused, restart? (over the view) */
+.restart-ov { position: absolute; inset: 0; z-index: 6; display: flex; align-items: center; justify-content: center; background: rgba(244,237,225,.82); padding: 16px; }
+.restart-ov[hidden] { display: none; }
+.restart-box { max-width: 460px; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 12px 36px rgba(0,0,0,.2); padding: 18px 20px; }
+.restart-box h2 { margin: 0 0 8px; font-size: 18px; text-transform: none; letter-spacing: 0; }
+.restart-box p { margin: 0 0 10px; line-height: 1.45; font-size: 14px; }
+.restart-list { margin: 0 0 14px; padding-left: 18px; font-size: 13.5px; line-height: 1.6; }
+.restart-box .empty-btns { justify-content: flex-start; margin: 0; }
+
 /* ---------- quick start tour (js/tour.js) ---------- */
 header button.tour-help { font-weight: 700; font-size: 14px; width: 30px; padding: 4px 0; }
 /* over the page, under the app's own dialogs (.gm-back, z-index 30); clicks go through to the page */

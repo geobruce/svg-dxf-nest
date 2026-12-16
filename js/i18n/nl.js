@@ -798,6 +798,15 @@ I18n.add('nl', {
   'ip.help.self-intersect': 'De omtrek kruist zichzelf, zoals een 8. Het onderdeel kan verkeerd uitvallen; splitsen bij de kruising lost dat op.',
   'ip.help.overlap': 'Vormen overlappen. Overlappende onderdelen kunnen niet allebei gesneden worden; samenvoegen maakt er één onderdeel van.',
 
+  // settings changed while nesting (overlay on the view)
+  'restart.title': "Instellingen gewijzigd: nesten opnieuw starten",
+  'restart.body': "Deze instellingen worden pas gebruikt als het nesten opnieuw start, dus het nesten is gepauzeerd. De beste indeling tot nu toe blijft bewaard.",
+  'restart.go': "↺ Nesten opnieuw starten met de nieuwe instellingen",
+  'restart.keep': "Gepauzeerd resultaat houden",
+  'restart.on': "aan",
+  'restart.off': "uit",
+
+
   // quick start tour (js/tour.js)
   'tour.help': "Snelstartrondleiding",
   'tour.close': "Rondleiding sluiten",

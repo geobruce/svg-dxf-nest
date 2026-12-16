@@ -798,6 +798,15 @@ I18n.add('fr', {
   'ip.help.self-intersect': 'Le contour se croise lui-même, comme un 8. La pièce peut sortir fausse ; la couper au croisement règle cela.',
   'ip.help.overlap': 'Des formes se chevauchent. Des pièces qui se chevauchent ne peuvent pas être coupées toutes les deux ; les fusionner en fait une seule pièce.',
 
+  // settings changed while nesting (overlay on the view)
+  'restart.title': "Réglages modifiés : relancer l'imbrication",
+  'restart.body': "Ces réglages ne servent qu'au prochain lancement de l'imbrication, elle est donc en pause. La meilleure disposition trouvée est conservée.",
+  'restart.go': "↺ Relancer l'imbrication avec les nouveaux réglages",
+  'restart.keep': "Garder le résultat en pause",
+  'restart.on': "activé",
+  'restart.off': "désactivé",
+
+
   // quick start tour (js/tour.js)
   'tour.help': "Visite de démarrage rapide",
   'tour.close': "Fermer la visite",

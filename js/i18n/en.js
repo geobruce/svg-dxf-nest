@@ -820,6 +820,15 @@ I18n.add('en', {
   'ip.help.self-intersect': 'The outline crosses itself, like a figure 8. The part may come out wrong; splitting it at the crossing fixes that.',
   'ip.help.overlap': 'Shapes overlap. Overlapping parts cannot both be cut; merging makes them one part.',
 
+  // settings changed while nesting (overlay on the view)
+  'restart.title': "Settings changed: restart nesting",
+  'restart.body': "These settings are only used when nesting starts again, so nesting is paused. The best layout so far is kept.",
+  'restart.go': "↺ Restart nesting with the new settings",
+  'restart.keep': "Keep the paused result",
+  'restart.on': "on",
+  'restart.off': "off",
+
+
   // quick start tour (js/tour.js)
   'tour.help': "Quick start tour",
   'tour.close': "Close the tour",
