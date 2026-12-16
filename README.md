@@ -161,7 +161,7 @@ The bar at the top shows four steps: **Parts → Sheets → Nest → Export**. E
 ### Interface
 - **Units**: mm / inch toggle in the top bar; all values are stored in mm.
 - **Languages**: English, Nederlands, Français, Español (top bar; the app starts in English).
-- **Quick start tour**: a short popup on the first visit walks through the four steps (parts, sheets, nest, export) or opens an example. Click anywhere outside it to close it; the **?** button in the top bar opens it again.
+- **Quick start tour**: on the first visit a guide takes you by the hand through a first nest, on your own files or the Meccano example. Each step flashes the real button to click (add parts, Next, Start nesting, Pause, Compare and export, Export) and goes on once you have clicked it. A click anywhere else, or Escape, closes it; the **?** button in the top bar starts it again.
 - **Undo / redo**: Ctrl+Z, Ctrl+Y or Ctrl+Shift+Z (Cmd on a Mac), or the ↶ ↷ buttons in the top bar. They cover the parts list and sheets (import, removing, quantities, orientation, mirror, sheets, no-cut zones, nesting settings, Nest leftovers), not the view, the units or typing inside a field (the browser undoes that). Pause nesting first. Not available while a dialog or the sheet editor is open.
 
 ### What is happening now
