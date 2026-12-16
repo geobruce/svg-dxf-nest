@@ -8,6 +8,7 @@
 (function (root) {
   'use strict';
   const Geo = root.Geo || (typeof require !== 'undefined' ? require('./geometry.js') : null);
+  const Curves = root.Curves || (typeof require !== 'undefined' ? require('./curves.js') : null);
   const M = Geo.M;
   const GEOM = new Set(['path', 'rect', 'circle', 'ellipse', 'line', 'polyline', 'polygon']);
   // containers and non-drawing elements that are skipped without being reported
@@ -67,8 +68,9 @@
     }
   }
 
+  // returns the exact arc as a curve segment (see curves.js), or a line when a radius is 0
   function arc(out, p0, rx, ry, phi, fa, fs, p1, tol) {
-    if (!rx || !ry) { out.push(p1); return; }
+    if (!rx || !ry) { out.push(p1); return { k: 'L', p: p1 }; }
     rx = Math.abs(rx); ry = Math.abs(ry);
     const ph = (phi * Math.PI) / 180, cp = Math.cos(ph), sp = Math.sin(ph);
     const dx = (p0[0] - p1[0]) / 2, dy = (p0[1] - p1[1]) / 2;
@@ -92,6 +94,7 @@
       const x = rx * Math.cos(t), y = ry * Math.sin(t);
       out.push(i === n ? p1 : [cp * x - sp * y + cx, sp * x + cp * y + cy]);
     }
+    return { k: 'E', c: [cx, cy], u: [rx * cp, rx * sp], v: [-ry * sp, ry * cp], t0: t1, dt, p: p1 };
   }
 
   function parsePath(d, tol) {
@@ -109,38 +112,40 @@
       switch (C) {
         case 'M': {
           const np = [o[0] + num(), o[1] + num()];
-          cur = { pts: [np], closed: false }; subs.push(cur);
+          cur = { pts: [np], closed: false, curve: { start: np, segs: [], closed: false } }; subs.push(cur);
           p = np; start = np;
           cmd = rel ? 'l' : 'L';
           break;
         }
         case 'Z':
-          if (cur) { cur.closed = true; }
+          if (cur) { cur.closed = true; cur.curve.closed = true; }
           p = start; cur = null; cmd = null;
           break;
         default: {
-          if (!cur) { cur = { pts: [p], closed: false }; subs.push(cur); start = p; }
-          if (C === 'L') { p = [o[0] + num(), o[1] + num()]; cur.pts.push(p); }
-          else if (C === 'H') { p = [(rel ? p[0] : 0) + num(), p[1]]; cur.pts.push(p); }
-          else if (C === 'V') { p = [p[0], (rel ? p[1] : 0) + num()]; cur.pts.push(p); }
+          if (!cur) { cur = { pts: [p], closed: false, curve: { start: p, segs: [], closed: false } }; subs.push(cur); start = p; }
+          const segs = cur.curve.segs;
+          if (C === 'L') { p = [o[0] + num(), o[1] + num()]; cur.pts.push(p); segs.push({ k: 'L', p }); }
+          else if (C === 'H') { p = [(rel ? p[0] : 0) + num(), p[1]]; cur.pts.push(p); segs.push({ k: 'L', p }); }
+          else if (C === 'V') { p = [p[0], (rel ? p[1] : 0) + num()]; cur.pts.push(p); segs.push({ k: 'L', p }); }
           else if (C === 'C') {
             const c1 = [o[0] + num(), o[1] + num()], c2 = [o[0] + num(), o[1] + num()], e = [o[0] + num(), o[1] + num()];
-            cubic(cur.pts, p, c1, c2, e, tol); lastCtrl = c2; p = e;
+            cubic(cur.pts, p, c1, c2, e, tol); segs.push({ k: 'C', c1, c2, p: e }); lastCtrl = c2; p = e;
           } else if (C === 'S') {
             const c1 = 'CS'.includes(lastCmd) && lastCtrl ? [2 * p[0] - lastCtrl[0], 2 * p[1] - lastCtrl[1]] : p;
             const c2 = [o[0] + num(), o[1] + num()], e = [o[0] + num(), o[1] + num()];
-            cubic(cur.pts, p, c1, c2, e, tol); lastCtrl = c2; p = e;
+            cubic(cur.pts, p, c1, c2, e, tol); segs.push({ k: 'C', c1, c2, p: e }); lastCtrl = c2; p = e;
           } else if (C === 'Q' || C === 'T') {
             let q;
             if (C === 'Q') q = [o[0] + num(), o[1] + num()];
             else q = 'QT'.includes(lastCmd) && lastCtrl ? [2 * p[0] - lastCtrl[0], 2 * p[1] - lastCtrl[1]] : p;
             const e = [o[0] + num(), o[1] + num()];
-            cubic(cur.pts, p, [p[0] + (2 / 3) * (q[0] - p[0]), p[1] + (2 / 3) * (q[1] - p[1])], [e[0] + (2 / 3) * (q[0] - e[0]), e[1] + (2 / 3) * (q[1] - e[1])], e, tol);
+            const c1 = [p[0] + (2 / 3) * (q[0] - p[0]), p[1] + (2 / 3) * (q[1] - p[1])], c2 = [e[0] + (2 / 3) * (q[0] - e[0]), e[1] + (2 / 3) * (q[1] - e[1])];
+            cubic(cur.pts, p, c1, c2, e, tol); segs.push({ k: 'C', c1, c2, p: e });
             lastCtrl = q; p = e;
           } else if (C === 'A') {
             const rx = num(), ry = num(), rot = num(), fa = num(), fs = num();
             const e = [o[0] + num(), o[1] + num()];
-            arc(cur.pts, p, rx, ry, rot, !!fa, !!fs, e, tol); p = e;
+            segs.push(arc(cur.pts, p, rx, ry, rot, !!fa, !!fs, e, tol)); p = e;
           } else { i++; }
         }
       }
@@ -156,6 +161,11 @@
     const pts = [];
     for (let i = 0; i < n; i++) { const a = (2 * Math.PI * i) / n; pts.push([cx + rx * Math.cos(a), cy + ry * Math.sin(a)]); }
     return pts;
+  }
+
+  function ellipseContour(cx, cy, rx, ry, tol) {
+    const start = [cx + rx, cy];
+    return { pts: ellipsePts(cx, cy, rx, ry, tol), closed: true, curve: { start, segs: [{ k: 'E', c: [cx, cy], u: [rx, 0], v: [0, ry], t0: 0, dt: 2 * Math.PI, p: start }], closed: true } };
   }
 
   function attr(el, n, d) { const v = el.getAttribute(n); return v == null || v === '' ? d : parseFloat(v); }
@@ -175,10 +185,10 @@
         const d = `M${x + rx},${y}H${x + w - rx}A${rx},${ry} 0 0 1 ${x + w},${y + ry}V${y + h - ry}A${rx},${ry} 0 0 1 ${x + w - rx},${y + h}H${x + rx}A${rx},${ry} 0 0 1 ${x},${y + h - ry}V${y + ry}A${rx},${ry} 0 0 1 ${x + rx},${y}Z`;
         return parsePath(d, tol);
       }
-      case 'circle': { const r = attr(el, 'r', 0); return r > 0 ? [{ pts: ellipsePts(attr(el, 'cx', 0), attr(el, 'cy', 0), r, r, tol), closed: true }] : []; }
+      case 'circle': { const r = attr(el, 'r', 0); return r > 0 ? [ellipseContour(attr(el, 'cx', 0), attr(el, 'cy', 0), r, r, tol)] : []; }
       case 'ellipse': {
         const rx = attr(el, 'rx', 0), ry = attr(el, 'ry', 0);
-        return rx > 0 && ry > 0 ? [{ pts: ellipsePts(attr(el, 'cx', 0), attr(el, 'cy', 0), rx, ry, tol), closed: true }] : [];
+        return rx > 0 && ry > 0 ? [ellipseContour(attr(el, 'cx', 0), attr(el, 'cy', 0), rx, ry, tol)] : [];
       }
       case 'line': return [{ pts: [[attr(el, 'x1', 0), attr(el, 'y1', 0)], [attr(el, 'x2', 0), attr(el, 'y2', 0)]], closed: false }];
       case 'polyline': case 'polygon': {
@@ -266,7 +276,10 @@
           const s = M.scaleFactor(cm);
           for (const c of shapeContours(ch, tol / s)) {
             const pts = c.pts.map((p) => M.apply(cm, p));
-            out.push({ pts, closed: c.closed, src: tag });
+            const o = { pts, closed: c.closed, src: tag };
+            // the exact curves (arcs, Béziers), for an export that writes the original geometry
+            if (Curves && c.curve && Curves.hasCurves(c.curve)) o.curve = Curves.transform(c.curve, cm);
+            out.push(o);
           }
         }
       }

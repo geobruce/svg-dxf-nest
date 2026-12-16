@@ -14,17 +14,24 @@
 (function (root) {
   'use strict';
   const Geo = root.Geo || (typeof require !== 'undefined' ? require('./geometry.js') : null);
+  const Curves = root.Curves || (typeof require !== 'undefined' ? require('./curves.js') : null);
 
+  // Contours may carry .curve (the exact arcs / Béziers, see curves.js): joined chains get the joined curve,
+  // as long as one of their pieces has curves (straight pieces are added as lines)
   function joinOpen(contours, tol) {
-    const closed = [], open = [];
+    const closed = [], open = [], openCurve = [];
     const t2 = tol * tol;
     for (const c of contours) {
       if (c.pts.length < 2) continue;
       if (c.closed) { if (c.pts.length >= 3) closed.push(c); continue; }
       if (c.pts.length > 2 && Geo.dist2(c.pts[0], c.pts[c.pts.length - 1]) <= t2) {
-        closed.push({ pts: c.pts.slice(0, -1), closed: true });
-      } else open.push(c.pts.slice());
+        const o = { pts: c.pts.slice(0, -1), closed: true };
+        if (c.curve && Curves) o.curve = Curves.withClosed(c.curve, true);
+        closed.push(o);
+      } else { open.push(c.pts.slice()); openCurve.push(c.curve || null); }
     }
+    const anyCurve = !!Curves && openCurve.some(Boolean);
+    const curveOf = (i) => openCurve[i] || Curves.polyline(open[i], false);
     // spatial hash of open-chain end points
     const cell = Math.max(tol * 4, 1e-6);
     const key = (p) => Math.floor(p[0] / cell) + ',' + Math.floor(p[1] / cell);
@@ -58,6 +65,7 @@
       if (used[i]) continue;
       used[i] = 1;
       let chain = open[i].slice();
+      let curve = anyCurve ? curveOf(i) : null, curved = !!openCurve[i];
       // grow forward then backward
       for (let dir = 0; dir < 2; dir++) {
         for (;;) {
@@ -68,13 +76,21 @@
           used[f[0]] = 1;
           const seg = f[1] ? open[f[0]].slice().reverse() : open[f[0]];
           for (let k = 1; k < seg.length; k++) chain.push(seg[k]);
+          if (curve) { const c = curveOf(f[0]); curve = Curves.concat(curve, f[1] ? Curves.reverse(c) : c); curved = curved || !!openCurve[f[0]]; }
         }
         chain.reverse();
+        if (curve) curve = Curves.reverse(curve);
       }
+      const o = { pts: chain, closed: false };
       if (chain.length > 3 && Geo.dist2(chain[0], chain[chain.length - 1]) <= t2) {
         chain.pop();
-        closed.push({ pts: chain, closed: true });
-      } else stillOpen.push({ pts: chain, closed: false });
+        o.closed = true;
+        if (curve && curved) o.curve = Curves.withClosed(curve, true);
+        closed.push(o);
+      } else {
+        if (curve && curved) o.curve = curve;
+        stillOpen.push(o);
+      }
     }
     return { closed, open: stillOpen };
   }
@@ -103,7 +119,7 @@
     opts = opts || {};
     const tol = opts.joinTolerance || 0.05;
     const j = joinOpen(contours, tol);
-    const closed = j.closed.map((c) => ({ pts: dedupeRing(c.pts) })).filter((c) => c.pts.length >= 3);
+    const closed = j.closed.map((c) => ({ pts: dedupeRing(c.pts), curve: c.curve || null })).filter((c) => c.pts.length >= 3);
     for (const c of closed) { c.area = Math.abs(Geo.area(c.pts)); c.bb = Geo.bbox(c.pts); }
     const minArea = opts.minArea || 1e-4;
     let cs = closed.filter((c) => c.area > minArea).sort((a, b) => b.area - a.area);
@@ -138,21 +154,21 @@
       // even-odd: depth 0 is a part outline, depth 1 a hole in it, depth 2 a separate part
       // lying inside that hole (cut free, e.g. part-in-part layouts), depth 3 its hole, ...
       tops = cs.filter((c) => c.depth % 2 === 0);
-      parts = tops.map((t) => ({ outer: t.pts, holes: [], extras: [], bb: Object.assign({}, t.bb) }));
+      parts = tops.map((t) => ({ outer: t.pts, holes: [], extras: [], bb: Object.assign({}, t.bb), cv: { outer: t.curve, holes: [], extras: [] } }));
       idx = new Map(tops.map((t, i) => [t, i]));
-      for (const c of cs) if (c.depth % 2 === 1) parts[idx.get(c.parent)].holes.push(c.pts);
+      for (const c of cs) if (c.depth % 2 === 1) { const p = parts[idx.get(c.parent)]; p.holes.push(c.pts); p.cv.holes.push(c.curve); }
     } else {
       // keep each outer outline whole: everything inside it stays with it. An empty hole is still a
       // hole (other parts may nest in it); a hole with shapes inside, and those shapes, become cut
       // lines of the part, and the nesting treats that area as solid so nothing lands on them.
       tops = cs.filter((c) => c.depth === 0);
-      parts = tops.map((t) => ({ outer: t.pts, holes: [], extras: [], bb: Object.assign({}, t.bb) }));
+      parts = tops.map((t) => ({ outer: t.pts, holes: [], extras: [], bb: Object.assign({}, t.bb), cv: { outer: t.curve, holes: [], extras: [] } }));
       idx = new Map(tops.map((t, i) => [t, i]));
       for (const c of cs) {
         if (c.depth === 0) continue;
         const p = parts[idx.get(topOf(c))];
-        if (c.depth === 1 && !c.children.length) p.holes.push(c.pts);
-        else p.extras.push({ pts: c.pts, closed: true });
+        if (c.depth === 1 && !c.children.length) { p.holes.push(c.pts); p.cv.holes.push(c.curve); }
+        else { p.extras.push({ pts: c.pts, closed: true }); p.cv.extras.push(c.curve); }
       }
     }
     let dropped = 0;
@@ -166,7 +182,7 @@
         if (Geo.pointInPolygon(p, t.pts)) { host = t; ha = t.area; }
       }
       if (host) host = keep ? topOf(host) : host.depth % 2 === 1 ? host.parent : host;
-      if (host) parts[idx.get(host)].extras.push(o); else dropped++;
+      if (host) { const hp = parts[idx.get(host)]; hp.extras.push({ pts: o.pts, closed: false }); hp.cv.extras.push(o.curve || null); } else dropped++;
     }
     // texts (information only, never cut) go with the smallest part around their base point
     const looseTexts = [];
@@ -186,6 +202,13 @@
       p.outer = sh(p.outer);
       p.holes = p.holes.map(sh);
       p.extras = p.extras.map((e) => ({ pts: sh(e.pts), closed: e.closed }));
+      // exact curves per ring (null = straight lines only), in part coordinates; left out when there are none
+      const cv = p.cv;
+      delete p.cv;
+      if (Curves && (cv.outer || cv.holes.some(Boolean) || cv.extras.some(Boolean))) {
+        const shc = (c) => (c ? Curves.translate(c, -bx, -by) : null);
+        p.curves = { outer: shc(cv.outer), holes: cv.holes.map(shc), extras: cv.extras.map(shc) };
+      }
       if (p.texts) p.texts = p.texts.map((t) => shText(t, bx, by));
       p.origin = [bx, by];
       p.w = p.bb.maxX - p.bb.minX; p.h = p.bb.maxY - p.bb.minY;

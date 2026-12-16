@@ -1,8 +1,13 @@
-/* Export a nested layout to SVG or DXF (R12). Millimetres by default; opts.units = 'in' writes inches
- * (every coordinate is divided by 25.4, DXF $INSUNITS = 1, SVG width/height in "in"). */
+/* Export a nested layout to SVG or DXF (R2000). Millimetres by default; opts.units = 'in' writes inches
+ * (every coordinate is divided by 25.4, DXF $INSUNITS = 1, SVG width/height in "in").
+ * Parts that carry their drawing's exact curves (part.curves, see js/curves.js) are written with them: SVG arcs
+ * and Béziers, DXF CIRCLE / ARC / ELLIPSE / SPLINE and LWPOLYLINE bulges, mirrored, turned and moved like the
+ * part. The nesting itself works on the flattened outline (within 0.05 mm of the curve). opts.curves = false
+ * writes the flattened outlines instead. */
 (function (root) {
   'use strict';
   const Geo = root.Geo;
+  const Curves = root.Curves || (typeof require !== 'undefined' ? require('./curves.js') : null);
 
   // Walk all geometry of a layout in final (sheet-laid-out) coordinates.
   // opts.overlays: [{sheetIndex, kind: 'remnant'|'skeleton', polylines?, rings?}] in each sheet's own coordinates
@@ -40,7 +45,16 @@
         const tf = (pts) => Geo.rotatePts(pl.flip ? pts.map((p) => [-p[0], p[1]]) : pts, pl.angle).map((p) => [p[0] + pl.x + ox, p[1] + pl.y]);
         const closed = [part.outer].concat(part.holes).map(tf);
         const extras = part.extras.map((e) => ({ pts: tf(e.pts), closed: e.closed }));
-        out.parts.push({ name: part.name, closed, extras });
+        const rec = { name: part.name, closed, extras };
+        const cv = opts.curves !== false && Curves ? part.curves : null;
+        if (cv) {
+          // the same placement as an affine map: x' = R(angle) · mirror · x + (x, y)
+          let m = Geo.M.mul(Geo.M.translate(pl.x + ox, pl.y), Geo.M.rotate(pl.angle || 0));
+          if (pl.flip) m = Geo.M.mul(m, Geo.M.scale(-1, 1));
+          const T = (c) => (c ? Curves.transform(c, m) : null);
+          rec.curves = { closed: [cv.outer].concat(cv.holes || []).map(T), extras: (cv.extras || []).map(T) };
+        }
+        out.parts.push(rec);
         if (withTexts) for (const t of part.texts || []) out.texts.push(placeText(t, pl, ox));
       }
       ox += sheet.w + gap;
@@ -92,8 +106,11 @@
     }
     L.push(`<g id="parts" fill="none" stroke="#000" stroke-width="${sw(0.1)}">`);
     for (const p of g.parts) {
-      L.push(`<g><path d="${p.closed.map((r) => d(r, true)).join('')}"/>` +
-        p.extras.map((e) => `<path d="${d(e.pts, e.closed)}"/>`).join('') + `</g>`);
+      const cv = p.curves;
+      const ring = (r, i) => (cv && cv.closed[i] ? Curves.svgD(Curves.withClosed(cv.closed[i], true), f) : d(r, true));
+      const extra = (e, i) => (cv && cv.extras[i] ? Curves.svgD(Curves.withClosed(cv.extras[i], e.closed), f) : d(e.pts, e.closed));
+      L.push(`<g><path d="${p.closed.map(ring).join('')}"/>` +
+        p.extras.map((e, i) => `<path d="${extra(e, i)}"/>`).join('') + `</g>`);
     }
     L.push(`</g>`);
     if (g.texts.length) {
@@ -108,45 +125,125 @@
     return L.join('\n');
   }
 
+  // DXF R2000 (AC1015): the oldest version with ELLIPSE, SPLINE and LWPOLYLINE, read by every CAD/CAM program.
+  // Minimal but complete: handles, owners and subclass markers, the standard tables and the two layout blocks.
   function toDXF(layout, lookup, opts) {
     opts = Object.assign({ gap: 20, sheets: true }, opts);
     const g = collect(layout, lookup, opts);
     const { inch, f } = fmtFor(opts);
     const o = [];
     const w = (c, v) => o.push(String(c), String(v));
-    w(0, 'SECTION'); w(2, 'HEADER'); w(9, '$INSUNITS'); w(70, inch ? 1 : 4); w(0, 'ENDSEC');
-    w(0, 'SECTION'); w(2, 'TABLES'); w(0, 'TABLE'); w(2, 'LAYER'); w(70, 6);
-    w(0, 'LAYER'); w(2, 'SHEETS'); w(70, 0); w(62, 8); w(6, 'CONTINUOUS');
-    w(0, 'LAYER'); w(2, 'PARTS'); w(70, 0); w(62, 7); w(6, 'CONTINUOUS');
-    w(0, 'LAYER'); w(2, 'KEEPOUT'); w(70, 0); w(62, 1); w(6, 'CONTINUOUS');
-    w(0, 'LAYER'); w(2, 'CUT-REMNANT'); w(70, 0); w(62, 3); w(6, 'CONTINUOUS');
-    w(0, 'LAYER'); w(2, 'CUT-SKELETON'); w(70, 0); w(62, 4); w(6, 'CONTINUOUS');
-    w(0, 'LAYER'); w(2, 'INFO'); w(70, 0); w(62, 8); w(6, 'CONTINUOUS');
-    w(0, 'ENDTAB'); w(0, 'ENDSEC');
+    let next = 0x20;
+    const H = () => (next++).toString(16).toUpperCase();
+    const num = (v, q) => String(Math.round(v * q) / q);
+    const ang = (deg) => { let a = deg % 360; if (a < 0) a += 360; return num(a, 1e6); };
+
+    // ---- tables ----
+    const LAYERS = [['0', 7], ['SHEETS', 8], ['PARTS', 7], ['KEEPOUT', 1], ['CUT-REMNANT', 3], ['CUT-SKELETON', 4], ['INFO', 8]];
+    const hModel = H(), hPaper = H();
+    const table = (name, records, extra) => {
+      const th = H();
+      w(0, 'TABLE'); w(2, name); w(5, th); w(330, 0); w(100, 'AcDbSymbolTable'); w(70, records.length);
+      if (extra) extra(th);
+      for (const r of records) r(th);
+      w(0, 'ENDTAB');
+    };
+    const rec = (type, sub, name, body, handle, hcode) => (th) => {
+      w(0, type); w(hcode || 5, handle || H()); w(330, th); w(100, 'AcDbSymbolTableRecord'); w(100, sub); w(2, name); w(70, 0);
+      if (body) body();
+    };
+    w(0, 'SECTION'); w(2, 'CLASSES'); w(0, 'ENDSEC');
+    w(0, 'SECTION'); w(2, 'TABLES');
+    table('VPORT', [rec('VPORT', 'AcDbViewportTableRecord', '*Active', () => {
+      w(10, 0); w(20, 0); w(11, 1); w(21, 1); w(12, f(g.width / 2)); w(22, f(g.height / 2)); w(40, f(g.height)); w(41, num(g.width / g.height, 1e6));
+    })]);
+    const ltype = (name, desc) => rec('LTYPE', 'AcDbLinetypeTableRecord', name, () => { w(3, desc); w(72, 65); w(73, 0); w(40, '0.0'); });
+    table('LTYPE', [ltype('ByBlock', ''), ltype('ByLayer', ''), ltype('Continuous', 'Solid line')]);
+    table('LAYER', LAYERS.map(([n, c]) => rec('LAYER', 'AcDbLayerTableRecord', n, () => { w(62, c); w(6, 'Continuous'); })));
+    table('STYLE', [rec('STYLE', 'AcDbTextStyleTableRecord', 'Standard', () => { w(40, '0.0'); w(41, '1.0'); w(50, '0.0'); w(71, 0); w(42, '2.5'); w(3, 'txt'); w(4, ''); })]);
+    table('VIEW', []);
+    table('UCS', []);
+    table('APPID', [rec('APPID', 'AcDbRegAppTableRecord', 'ACAD')]);
+    table('DIMSTYLE', [rec('DIMSTYLE', 'AcDbDimStyleTableRecord', 'Standard', null, null, 105)], () => { w(100, 'AcDbDimStyleTable'); w(71, 0); });
+    table('BLOCK_RECORD', [rec('BLOCK_RECORD', 'AcDbBlockTableRecord', '*Model_Space', null, hModel), rec('BLOCK_RECORD', 'AcDbBlockTableRecord', '*Paper_Space', null, hPaper)]);
+    w(0, 'ENDSEC');
+    // ---- blocks: the two layouts ----
+    w(0, 'SECTION'); w(2, 'BLOCKS');
+    for (const [name, owner, paper] of [['*Model_Space', hModel, false], ['*Paper_Space', hPaper, true]]) {
+      w(0, 'BLOCK'); w(5, H()); w(330, owner); w(100, 'AcDbEntity'); if (paper) w(67, 1); w(8, '0'); w(100, 'AcDbBlockBegin'); w(2, name); w(70, 0); w(10, 0); w(20, 0); w(30, 0); w(3, name); w(1, '');
+      w(0, 'ENDBLK'); w(5, H()); w(330, owner); w(100, 'AcDbEntity'); if (paper) w(67, 1); w(8, '0'); w(100, 'AcDbBlockEnd');
+    }
+    w(0, 'ENDSEC');
+
+    // ---- entities (model space; DXF is y up) ----
     w(0, 'SECTION'); w(2, 'ENTITIES');
-    const poly = (pts, closed, layer) => {
-      w(0, 'POLYLINE'); w(8, layer); w(66, 1); w(10, 0); w(20, 0); w(30, 0); w(70, closed ? 1 : 0);
-      for (const p of pts) { w(0, 'VERTEX'); w(8, layer); w(10, f(p[0])); w(20, f(g.height - p[1])); w(30, 0); }
-      w(0, 'SEQEND'); w(8, layer);
+    const Y = (y) => g.height - y;
+    const ent = (type, layer, sub) => { w(0, type); w(5, H()); w(330, hModel); w(100, 'AcDbEntity'); w(8, layer); w(100, sub); };
+    const xy = (c, p) => { w(c, f(p[0])); w(c + 10, f(p[1])); w(c + 20, 0); };
+    const lwpoly = (verts, closed, layer) => { // verts in DXF space: [x, y, bulge]
+      ent('LWPOLYLINE', layer, 'AcDbPolyline'); w(90, verts.length); w(70, closed ? 1 : 0); w(43, 0);
+      for (const v of verts) { w(10, f(v[0])); w(20, f(v[1])); if (v[2]) w(42, num(v[2], 1e9)); }
+    };
+    const poly = (pts, closed, layer) => lwpoly(pts.map((p) => [p[0], Y(p[1]), 0]), closed, layer);
+    const toDxfSpace = [1, 0, 0, -1, 0, g.height];
+    const curve = (path, layer) => {
+      for (const e of Curves.dxfEntities(Curves.transform(path, toDxfSpace))) {
+        switch (e.type) {
+          case 'LINE': ent('LINE', layer, 'AcDbLine'); xy(10, e.a); xy(11, e.b); break;
+          case 'CIRCLE': ent('CIRCLE', layer, 'AcDbCircle'); xy(10, e.c); w(40, f(e.r)); break;
+          case 'ARC': ent('ARC', layer, 'AcDbCircle'); xy(10, e.c); w(40, f(e.r)); w(100, 'AcDbArc'); w(50, ang(e.a0)); w(51, ang(e.a1)); break;
+          case 'LWPOLYLINE': lwpoly(e.verts, e.closed, layer); break;
+          case 'ELLIPSE':
+            ent('ELLIPSE', layer, 'AcDbEllipse'); xy(10, e.c); xy(11, e.major); w(210, 0); w(220, 0); w(230, 1);
+            w(40, num(e.ratio, 1e9)); w(41, num(e.s0, 1e9)); w(42, num(e.s1, 1e9));
+            break;
+          case 'SPLINE': {
+            const rational = !!(e.w && e.w.some((x) => Math.abs(x - 1) > 1e-12));
+            ent('SPLINE', layer, 'AcDbSpline'); w(210, 0); w(220, 0); w(230, 1);
+            w(70, 8 | (rational ? 4 : 0)); w(71, e.deg); w(72, e.knots.length); w(73, e.ctrl.length); w(74, 0);
+            w(42, '0.0000001'); w(43, '0.0000001');
+            for (const k of e.knots) w(40, k);
+            if (rational) for (const x of e.w) w(41, x);
+            for (const p of e.ctrl) xy(10, p);
+            break;
+          }
+        }
+      }
     };
     if (opts.sheets) for (const s of g.sheets) for (const r of s.rings) poly(r, true, 'SHEETS');
     if (opts.keepouts) for (const kp of g.keepouts) poly(kp, true, 'KEEPOUT');
     for (const kp of g.remnant) poly(kp, false, 'CUT-REMNANT');
     for (const kp of g.skeleton) poly(kp, false, 'CUT-SKELETON');
     for (const p of g.parts) {
-      for (const r of p.closed) poly(r, true, 'PARTS');
-      for (const e of p.extras) poly(e.pts, e.closed, 'PARTS');
+      const cv = p.curves;
+      p.closed.forEach((r, i) => { if (cv && cv.closed[i]) curve(Curves.withClosed(cv.closed[i], true), 'PARTS'); else poly(r, true, 'PARTS'); });
+      p.extras.forEach((e, i) => { if (cv && cv.extras[i]) curve(Curves.withClosed(cv.extras[i], e.closed), 'PARTS'); else poly(e.pts, e.closed, 'PARTS'); });
     }
     // texts on layer INFO (information only). DXF is y up, so the screen angle changes sign.
     for (const t of g.texts) {
       let a = -t.rot % 360; if (a < 0) a += 360;
-      const x = f(t.x), y = f(g.height - t.y);
-      w(0, 'TEXT'); w(8, 'INFO'); w(10, x); w(20, y); w(30, 0); w(40, f(t.h)); w(1, dxfStr(t.str));
+      const p = [t.x, Y(t.y)];
+      ent('TEXT', 'INFO', 'AcDbText'); xy(10, p); w(40, f(t.h)); w(1, dxfStr(t.str));
       if (a) w(50, Math.round(a * 1000) / 1000);
-      if (t.anchor !== 'start') { w(72, t.anchor === 'end' ? 2 : 1); w(11, x); w(21, y); w(31, 0); }
+      if (t.anchor !== 'start') { w(72, t.anchor === 'end' ? 2 : 1); xy(11, p); }
+      w(100, 'AcDbText');
     }
+    w(0, 'ENDSEC');
+    // ---- objects: the root dictionary ----
+    const hRoot = H(), hGroup = H();
+    w(0, 'SECTION'); w(2, 'OBJECTS');
+    w(0, 'DICTIONARY'); w(5, hRoot); w(330, 0); w(100, 'AcDbDictionary'); w(281, 1); w(3, 'ACAD_GROUP'); w(350, hGroup);
+    w(0, 'DICTIONARY'); w(5, hGroup); w(330, hRoot); w(100, 'AcDbDictionary'); w(281, 1);
     w(0, 'ENDSEC'); w(0, 'EOF');
-    return o.join('\n') + '\n';
+    const body = o.splice(0, o.length);
+    // header last: it names the next free handle
+    w(0, 'SECTION'); w(2, 'HEADER');
+    w(9, '$ACADVER'); w(1, 'AC1015');
+    w(9, '$HANDSEED'); w(5, next.toString(16).toUpperCase());
+    w(9, '$INSUNITS'); w(70, inch ? 1 : 4);
+    w(9, '$MEASUREMENT'); w(70, inch ? 0 : 1);
+    w(0, 'ENDSEC');
+    return o.concat(body).join('\n') + '\n';
   }
 
   root.Exporter = { toSVG, toDXF };
