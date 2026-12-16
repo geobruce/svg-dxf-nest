@@ -309,5 +309,25 @@ const partsIn = (plan, core, types) => { const S = core.setTypes(); let n = 0, a
   console.log('h: small holes skipped, work limit kept');
 }
 
+/* ---------- (i) identical part types are planned as one; a plan handed to another core is the same plan ---------- */
+{
+  // a plate with two holes, and the same small square as two types (one file imported twice), one of each
+  const types = [T([sq(0, 0, 120, 60), rev(sq(5, 5, 55, 55)), rev(sq(65, 5, 115, 55))]), T([sq(0, 0, 40, 40)]), T([sq(0, 0, 40, 40)])];
+  const cfg = { spacing: 2, margin: 5, rotations: 4, trueShape: true, partInPart: true, tolerance: 0.3, placement: 'gravity', sets: true, setBudget: 1, fillHoles: true };
+  const counts = [1, 1, 1];
+  const a = NestCore.create({ types, sheets: [sheet(1000, 600)], cfg, seeds: [], counts });
+  const planA = a.setPlan(counts), trees = a.holeTrees(counts);
+  const inHoles = trees ? trees.reduce((n, tr) => n + tr.length - 1, 0) : 0;
+  const memberTypes = trees ? trees.flatMap((tr) => tr.slice(1).map((m) => m.t)).sort() : [];
+  if (inHoles !== 2 || memberTypes.join() !== '1,2') fail('i: identical squares: in holes', inHoles, 'types', memberTypes.join());
+  const b = NestCore.create({ types, sheets: [sheet(1000, 600)], cfg, seeds: [], counts });
+  b.setHoleTrees(counts, JSON.parse(JSON.stringify(trees)));
+  const planB = b.setPlan(counts);
+  const sig = (core, plan) => JSON.stringify(plan.map((g) => [g.k, core.setTypes().find((s) => s.t === g.t).members]));
+  if (!b.stats.holeShared) fail('i: the handed plan was not used');
+  if (sig(a, planA) !== sig(b, planB)) fail('i: the handed plan differs');
+  console.log('i: identical types planned once (in holes', inHoles, '), handed plan used and equal');
+}
+
 console.log(bad ? 'FAIL ' + bad : 'OK holefill');
 process.exit(bad ? 1 : 0);

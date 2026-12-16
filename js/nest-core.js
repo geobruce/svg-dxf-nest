@@ -1233,6 +1233,22 @@
     // hole and contents (fit): a cached answer costs no work, and the work of a plan must not depend on what was asked
     // before (the plan's work limit, see below; every worker must make the same plan)
     const holeCaches = { host: new Map(), shapes: new Map(), pm: new Map(), inner: new Map() };
+    // part types with the same outline and the same orientation rules, as lists (the first is the one planned with)
+    let sameList = null;
+    function sameOf(t) {
+      if (!sameList) {
+        sameList = [];
+        const by = new Map();
+        for (let u = 0; u < nT0; u++) {
+          const key = JSON.stringify([types[u].rings, types[u].orient || null, !!types[u].members]);
+          let g = by.get(key);
+          if (!g) by.set(key, (g = []));
+          g.push(u);
+          sameList[u] = g;
+        }
+      }
+      return sameList[t] || [t];
+    }
     const HOLE_ABORT = {}; // thrown when the full plans' work limit runs out in the middle of one
     /* Holes not worth looking at (their host keeps them empty): a hole that is smaller than the smallest part plus twice the
      * spacing (the spacing to the hole's edge on both sides), in area or in width. On the prepared outlines (every outline
@@ -1266,7 +1282,7 @@
       // piece: a part type, or a host type with its pattern ("filled"), with a stock
       let pieces = [];
       const hosts = [];
-      const K = full ? Object.assign({ fit: new Map() }, holeCaches) : { host: new Map(), shapes: new Map(), pm: new Map(), fit: new Map(), inner: new Map() };
+      const K = full ? Object.assign({ fit: new Map(), miss: new Map() }, holeCaches) : { host: new Map(), shapes: new Map(), pm: new Map(), fit: new Map(), inner: new Map(), miss: new Map() };
       const hostCache = K.host, shapes = K.shapes, pmCache = K.pm;
       // a host type's holes (its first orientation, angle 0): area, box, the shape shared with equal
       // holes (translated copies), inscribed circle (upper bound), smallest width of the hull
@@ -1300,14 +1316,17 @@
       }
       const SCREEN = !cfg.noScreen; // (tests: off = no screening, to compare)
       const roomIn = (p, sh, free) => { if (!SCREEN) return true; const m = pmOf(p.t); return p.foot <= free + AREA_SLACK(p.foot) && m.hw <= sh.hw + 2 * EPS && m.lo <= sh.hi + 2 * EPS; };
+      // identical part types (the same file imported twice) are one piece with their stocks together: planned once,
+      // the members get the real types back at the end (sameOf)
+      const stockOf = (t) => sameOf(t).reduce((s, u) => s + (cnt[u] > 0 ? cnt[u] : 0), 0);
       const startPieces = (first) => {
        pieces = [];
        for (let t = 0; t < nT0; t++) {
-        if (!(cnt[t] > 0) || !setEligible(t)) continue;
+        if (sameOf(t)[0] !== t || !(stockOf(t) > 0) || !setEligible(t)) continue;
         // the part as drawn (angle 0, not mirrored): flat() composes the poses from that frame.
         // Not prep(t, 0): the first orientation may be pre-rotated (smallest box).
         const B = prepAt(t, 0, false);
-        const pc = { id: pieces.length, t, B, foot: Math.abs(pathArea(B.rings[0])), area: B.area, stock: cnt[t], kids: [] };
+        const pc = { id: pieces.length, t, B, foot: Math.abs(pathArea(B.rings[0])), area: B.area, stock: stockOf(t), kids: [] };
         pieces.push(pc);
         if (first && B.rings.length > 1 && hostOf(t).holes.length) hosts.push(hostOf(t));
        }
@@ -1324,7 +1343,7 @@
         extraOris.set(t, all.filter((o) => oris[t][o].extra));
       }
       let V = { pow: 1, bigFirst: false, seqs: 2, deep: false }; // the plan being made (see VARIANTS below)
-      const fitCache = K.fit, ifCache = K.inner;
+      const fitCache = K.fit, ifCache = K.inner, missCache = K.miss;
       // edge-to-edge angles (degrees) for p in hole shape sh, then a 15 degree sweep; only angles whose
       // box fits the hole, none that the normal orientations already cover
       function fineAngles(p, sh) {
@@ -1388,13 +1407,25 @@
       // equal contents (relative to the hole) share the answer
       function fitHole(ho, ks, p, stage, rule) {
         const sh = ho.sh, dx = sh.ox - ho.ox, dy = sh.oy - ho.oy;
-        const kk = ks.map((k) => k.p.t + ':' + k.B.angle + (k.B.flip ? 'm' : '') + ':' + (k.x + dx) + ',' + (k.y + dy)).sort().join(';');
+        const ka = ks.map((k) => k.p.t + ':' + k.B.angle + (k.B.flip ? 'm' : '') + ':' + (k.x + dx) + ',' + (k.y + dy)).sort(), kk = ka.join(';');
         const key = sh.sid + '|' + p.t + '|' + stage + '|' + kk;
         let r = fitCache.get(key);
         if (r === undefined) {
-          const n0 = cutN;
-          r = searchHole(sh, ks.map((k) => ({ B: k.B, x: k.x + dx, y: k.y + dy })), p, stage);
-          if (cutN === n0) fitCache.set(key, r); else cut = true;
+          // a hole only gets fuller: p did not fit this hole with some of these kids (at the same places) in it, so it does
+          // not fit with all of them either (the room only shrinks; a kid's own contents do not matter, only its outline)
+          const mk = sh.sid + '|' + p.t + '|' + stage, misses = missCache.get(mk);
+          if (misses && ka.length) {
+            const have = new Set(ka);
+            for (const m of misses) if (m.length <= ka.length && m.every((x) => have.has(x))) { r = null; break; }
+          }
+          if (r === undefined) {
+            const n0 = cutN;
+            r = searchHole(sh, ks.map((k) => ({ B: k.B, x: k.x + dx, y: k.y + dy })), p, stage);
+            if (cutN === n0) {
+              fitCache.set(key, r);
+              if (!r) { if (misses) misses.push(ka); else missCache.set(mk, [ka]); }
+            } else cut = true;
+          }
         }
         return r && { hi: ho.i, o: r[rule].o, B: r[rule].B, x: r[rule].x - dx, y: r[rule].y - dy };
       }
@@ -1610,7 +1641,22 @@
       };
       const out = [];
       for (const pc of pieces) if (pc.filled) for (let i = 0; i < pc.stock; i++) out.push(flat(pc, 0, false, 0, 0, []));
+      // the real types of identical ones: each member takes the first of its kind with stock left
+      const left = cnt.slice();
+      for (const tree of out) for (const m of tree) {
+        const u = sameOf(m.t).find((x) => left[x] > 0);
+        if (u !== undefined) { m.t = u; left[u]--; }
+      }
       return out;
+    }
+    /* The hole fillings per multiset of parts (counts.join(',')): the expensive part of setPlan. One worker makes them and the
+     * others are given them (holeTrees / setHoleTrees), so they do not all spend the same time on the same work. They are plain
+     * data ([[{t, angle, flip, x, y}, ...], ...], microns), and the rest of setPlan is the same everywhere for the same trees. */
+    const holeTreeCache = new Map();
+    const holeTrees = (counts) => holeTreeCache.get(counts.join(',')) || null;
+    function setHoleTrees(counts, trees) {
+      const key = counts.join(',');
+      if (Array.isArray(trees) && !planCache.has(key)) holeTreeCache.set(key, trees);
     }
     /* The plan for a multiset of parts: [{t: set type, slots: [part types in member order], k}] */
     function setPlan(counts) {
@@ -1630,8 +1676,9 @@
         const tb = { n: noLimit ? Infinity : cfg.holeTopBudget > 0 ? cfg.holeTopBudget | 0 : Math.max(3000, 30 * nParts), used: 0 };
         const same = new Map();
         let nBlocks = 0, nIn = 0;
-        let trees;
-        if (noLimit) { // also the plan of the limited recipe (topped up to the end): the better of the two
+        let trees = holeTreeCache.get(key);
+        if (trees) stats.holeShared = true; // made by another worker (setHoleTrees)
+        else if (noLimit) { // also the plan of the limited recipe (topped up to the end): the better of the two
           const few = { n: Math.max(HOLE_BUDGET, 60 * nParts), used: 0 };
           const fewTop = { n: Infinity, used: 0 };
           const alt = holeStage(cnt, few, fewTop, holeTell(1, 2, false), false, { plan: 1, of: 2 }), st = { a: stats.holeArea, p: stats.holePasses, v: stats.holeVariant, done: stats.holesDone };
@@ -1643,6 +1690,7 @@
           else { trees = null; stats.holeVariantsDropped = -1; }
           if (!trees || (alt.length && st.a > stats.holeArea)) { trees = alt; stats.holeArea = st.a; stats.holePasses = st.p; stats.holeVariant = st.v; stats.holesDone = st.done; }
         } else trees = holeStage(cnt, hb, tb, holeTell(1, 1, true), false, { plan: 1, of: 1 });
+        holeTreeCache.set(key, trees);
         for (const parts of trees) {
           nBlocks++; nIn += parts.length - 1;
           const sig = JSON.stringify(parts.map((p) => [p.t, Math.round(p.angle * 1000), p.flip ? 1 : 0, p.x, p.y]));
@@ -3217,7 +3265,7 @@
 
     // the sets made so far (tests, tools): [{t, members, level, blocks, fill, rings}]
     const setTypes = () => types.slice(nT0).map((ty, i) => ({ t: nT0 + i, members: ty.members, level: ty.level || 0, blocks: ty.blocks || [], fill: infoOf(nT0 + i).fill, rings: ty.rings }));
-    return { evaluate, compact, distribute, check, adopt, adoptSheet, fillGaps, adoptLayout, fitSheet, adoptWhy, patterns, setPatterns, prep, prepAt, prepOf, nfp, ifp, prepSheet, allowedOn, pickOri, freeEdges, stats, angles, oris, nOri, cfg, setTypes, setPlan, nT0 };
+    return { holeTrees, setHoleTrees, evaluate, compact, distribute, check, adopt, adoptSheet, fillGaps, adoptLayout, fitSheet, adoptWhy, patterns, setPatterns, prep, prepAt, prepOf, nfp, ifp, prepSheet, allowedOn, pickOri, freeEdges, stats, angles, oris, nOri, cfg, setTypes, setPlan, nT0 };
   }
 
   const NestCore = { create, SCALE };

@@ -1714,8 +1714,11 @@
     }
     for (const w of run.workers) {
       if (w.busy) continue;
-      const ind = pop.find((p) => p.fitness === undefined && !p.running);
-      if (!ind) break;
+      // the first worker makes the hole plan and hands it to the others (setHoles): until then they would only make the same one,
+      // so they only take the drawn layout (its other parts make a plan of their own)
+      const wait = run.planPending && w.index !== 0;
+      const ind = pop.find((p) => p.fitness === undefined && !p.running && (!wait || p.seed));
+      if (!ind) { if (wait) continue; break; }
       ind.running = true;
       w.busy = true;
       const jobId = ++run.jobSeq;
@@ -1750,6 +1753,8 @@
     }
     if (m.type === 'plan') {
       run.planPending = false;
+      if (m.holes) for (const x of run.workers) if (x !== w) x.postMessage({ type: 'setHoles', counts: m.counts, holes: m.holes });
+      pump();
       actLane('prepare', null);
       actPatterns();
       if (m.error) { console.error(m.error); return; }
