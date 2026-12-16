@@ -654,20 +654,27 @@
     const SNUG = 2 * SCALE; // island at most 2 mm across
     const SNUG_BONUS = 100;
     const SNUG_TYPES = 16; // distinct shapes checked per step for a snug spot
-    // translations of B clear of every placed part (union of their NFPs, cached per shape)
-    function placedUnion(ss, B, inner) {
+    /* translations of B inside the sheet and clear of every placed part, cached per shape: the free
+     * region only shrinks as parts are added, so each new part's NFP is cut from the cached region
+     * (instead of merging the NFPs of all placed parts and cutting that union from the sheet's
+     * region again for every try). NFPs that miss the region's box cannot change it, and a shape
+     * with no room left costs nothing more on this sheet. ss.placed only grows while the sheet is
+     * used for placing (compaction rebuilds a sheet state after taking parts off it). */
+    function placedFree(ss, B, inner) {
       let cache = ss.unions.get(B.uid);
-      if (!cache) { cache = { n: 0, paths: [] }; ss.unions.set(B.uid, cache); }
+      if (!cache) { cache = { n: 0, paths: inner, bb: inner.bb }; ss.unions.set(B.uid, cache); }
       if (cache.n < ss.placed.length) {
-        const add = [];
-        for (let i = cache.n; i < ss.placed.length; i++) {
-          const P = ss.placed[i];
-          const n = nfp(P.prep, B);
-          const nb = { minX: n.bb.minX + P.x, minY: n.bb.minY + P.y, maxX: n.bb.maxX + P.x, maxY: n.bb.maxY + P.y };
-          if (!bbOverlap(nb, inner.bb)) continue;
-          for (const p of n) add.push(translatePath(p, P.x, P.y));
+        if (cache.paths.length) {
+          const add = [];
+          for (let i = cache.n; i < ss.placed.length; i++) {
+            const P = ss.placed[i];
+            const n = nfp(P.prep, B);
+            const nb = { minX: n.bb.minX + P.x, minY: n.bb.minY + P.y, maxX: n.bb.maxX + P.x, maxY: n.bb.maxY + P.y };
+            if (!bbOverlap(nb, cache.bb)) continue;
+            for (const p of n) add.push(translatePath(p, P.x, P.y));
+          }
+          if (add.length) { cache.paths = clip(cache.paths, add, CL.ClipType.ctDifference); cache.bb = pathsBBox(cache.paths); }
         }
-        if (add.length) cache.paths = cache.paths.length ? clip(cache.paths, add, CL.ClipType.ctUnion) : clip(add, null, CL.ClipType.ctUnion);
         cache.n = ss.placed.length;
       }
       return cache.paths;
@@ -915,11 +922,7 @@
         if (snugOnly && !all && B.r >= 0 && oris[t][B.r].edge) continue;
         const inner = ifp(ss.si, B);
         if (!inner.length) continue; // does not fit the sheet at this rotation
-        let feasible = inner;
-        if (ss.placed.length) {
-          const u = placedUnion(ss, B, inner);
-          if (u.length) feasible = clip(inner, u, CL.ClipType.ctDifference);
-        }
+        let feasible = ss.placed.length ? placedFree(ss, B, inner) : inner;
         feasible = limitClip(ss, B, feasible);
         if (!feasible) { if (!all) break; continue; }
         const cand = bestIn(ss, B, feasible, snugOn, snugOnly, null);
@@ -944,7 +947,7 @@
 
     function newSheet(si) {
       const S = prepSheet(si);
-      return { si, S, placed: [], unions: new Map(), free: solidArea(S.rings), bb: { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity } };
+      return { si, S, placed: [], unions: new Map() /* free region per shape uid, see placedFree */, free: solidArea(S.rings), bb: { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity } };
     }
     function addPlaced(ss, id, t, B, x, y, members) {
       const P = { id, t, r: B.r, x, y, prep: B };
