@@ -808,6 +808,7 @@ I18n.add('fr', {
   'tour.next': "Suivant",
   'tour.done': "Terminé",
   'tour.example': "Ouvrir plutôt un exemple",
+  'tour.exit': "Quitter la visite",
   'tour.waiting': "À vous : cliquez sur le bouton qui clignote",
   'tour.welcome.title': "Imbriquez vos premières pièces",
   'tour.welcome.body': "Je vous guide clic par clic dans votre première imbrication : <b>ajouter les pièces</b>, <b>vérifier la tôle</b>, <b>lancer l'imbrication</b> et <b>exporter</b>. Utilisez vos propres fichiers SVG ou DXF, ou ouvrez un exemple.",

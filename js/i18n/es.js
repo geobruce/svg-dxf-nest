@@ -808,6 +808,7 @@ I18n.add('es', {
   'tour.next': "Siguiente",
   'tour.done': "Listo",
   'tour.example': "Abrir un ejemplo",
+  'tour.exit': "Salir del recorrido",
   'tour.waiting': "Te toca: haz clic en el botón que parpadea",
   'tour.welcome.title': "Anida tus primeras piezas",
   'tour.welcome.body': "Te acompaño clic a clic en tu primer anidado: <b>añadir piezas</b>, <b>revisar la plancha</b>, <b>iniciar el anidado</b> y <b>exportar</b>. Usa tus propios archivos SVG o DXF, o abre un ejemplo.",

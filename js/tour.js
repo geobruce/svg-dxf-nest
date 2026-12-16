@@ -2,7 +2,8 @@
  * Each step points at the real control (it flashes) and waits until the user has used it:
  * add parts -> Next -> check the sheet -> Start nesting -> Compare and export -> Export DXF / SVG.
  * Shown once on the first visit (remembered in localStorage); the ? button in the top bar starts it again.
- * A click anywhere else than the popup or the flashing control closes it, and so does Escape.
+ * Before it starts, a click outside the welcome popup closes it; once started it follows the user until they
+ * finish or exit it (× / Exit tour / Escape).
  * Texts: tour.* in js/i18n/*.js. */
 (function () {
   'use strict';
@@ -43,6 +44,7 @@
         '<button type="button" class="link tour-ex" id="tourEx" data-i18n="tour.example">Open an example instead</button>' +
         '<span class="tour-wait" id="tourWait" data-i18n="tour.waiting">Your turn: click the flashing button</span>' +
         '<span class="spacer"></span>' +
+        '<button type="button" class="link tour-exit" id="tourExit" data-i18n="tour.exit">Exit tour</button>' +
         '<button type="button" class="primary" id="tourNext"></button>' +
       '</div>' +
     '</div>';
@@ -98,6 +100,7 @@
     if (s.next) $('tourNext').textContent = T(s.next);
     $('tourWait').hidden = !!s.next;
     $('tourEx').hidden = !s.example;
+    $('tourExit').hidden = idx === 0 || idx === STEPS.length - 1;
     place();
     requestAnimationFrame(place);
   }
@@ -134,24 +137,24 @@
 
   const inside = (el, list) => list.some((t) => t && t.contains(el));
 
-  // the page stays usable: clicks on the popup, the flashing control and the app's own dialogs go through;
-  // any other click only closes the tour
+  /* Before the tour starts (the welcome popup) a click anywhere outside the popup closes it, and does nothing else.
+   * Once started, the tour stays with the user until they finish it or exit it (× / Exit tour / Escape):
+   * the page stays fully usable underneath, and a click on the flashing control completes its step. */
   document.addEventListener('click', (e) => {
     if (back.hidden || !e.isTrusted) return; // the app's own clicks (file chooser, download link) are not the user's
     const t = e.target;
     if (box.contains(t)) return;
-    const s = STEPS[idx];
-    const ok = targets(s).concat(s.area ? [document.querySelector(s.area)] : []);
-    if (inside(t, ok)) {
-      if (s.clicked && inside(t, targets(s))) clickedTarget = true;
-      setTimeout(tick, 0);
+    if (idx === 0) {
+      e.preventDefault();
+      e.stopPropagation();
+      close();
       return;
     }
-    if (t.closest && t.closest('.gm-back, #tumbleOverlay, .se-panel')) return;
-    e.preventDefault();
-    e.stopPropagation();
-    close();
+    const s = STEPS[idx];
+    if (s.clicked && inside(t, targets(s))) clickedTarget = true;
+    setTimeout(tick, 0);
   }, true);
+  $('tourExit').addEventListener('click', close);
   back.querySelector('.tour-x').addEventListener('click', close);
   $('tourNext').addEventListener('click', () => (idx === STEPS.length - 1 ? close() : go(idx + 1)));
   $('tourEx').addEventListener('click', () => {

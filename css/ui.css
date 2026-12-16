@@ -322,3 +322,4 @@ header button.tour-help { font-weight: 700; font-size: 14px; width: 30px; paddin
 .tour-wait { font-size: 13px; font-weight: 650; color: var(--pri-2); }
 .tour-wait::before { content: "👉 "; }
 @media (prefers-reduced-motion: reduce) { .tour-spot { transition: none; } .tour-spot.flash { animation: none; box-shadow: 0 0 0 6px var(--pri), 0 0 0 9999px rgba(38,43,45,.45); } }
+.tour-exit { font-size: 13px; color: var(--muted); }

@@ -830,6 +830,7 @@ I18n.add('en', {
   'tour.next': "Next",
   'tour.done': "Done",
   'tour.example': "Open an example instead",
+  'tour.exit': "Exit tour",
   'tour.waiting': "Your turn: click the flashing button",
   'tour.welcome.title': "Nest your first parts",
   'tour.welcome.body': "I will take you through your first nest, one click at a time: <b>add parts</b>, <b>check the sheet</b>, <b>start nesting</b> and <b>export</b>. Use your own SVG or DXF files, or open an example.",

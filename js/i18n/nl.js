@@ -808,6 +808,7 @@ I18n.add('nl', {
   'tour.next': "Volgende",
   'tour.done': "Klaar",
   'tour.example': "Open liever een voorbeeld",
+  'tour.exit': "Rondleiding stoppen",
   'tour.waiting': "Jouw beurt: klik op de knipperende knop",
   'tour.welcome.title': "Nest je eerste onderdelen",
   'tour.welcome.body': "Ik neem je klik per klik mee door je eerste nesting: <b>onderdelen toevoegen</b>, <b>plaat nakijken</b>, <b>nesten starten</b> en <b>exporteren</b>. Gebruik je eigen SVG- of DXF-bestanden, of open een voorbeeld.",
