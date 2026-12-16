@@ -1,0 +1,12 @@
+{
+  "name": "svg-dxf-nest",
+  "version": "1.0.0",
+  "description": "Free browser-based true-shape nesting for SVG and DXF parts",
+  "private": true,
+  "license": "MIT",
+  "scripts": {
+    "test": "node test/core.test.js && node test/stress.test.js && COMPACT=2000 node test/stress.test.js",
+    "examples": "node tools/make-examples.js",
+    "serve": "npx http-server -c-1 ."
+  }
+}

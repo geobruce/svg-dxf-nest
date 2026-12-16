@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SVG/DXF Nest: free browser nesting for laser, plasma and CNC</title>
+<meta name="description" content="Free true-shape nesting of SVG and DXF parts in your browser. Part spacing, sheet margins, rotations, part-in-part, multiple sheets, live progress.">
+<link rel="stylesheet" href="css/style.css">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 24 24%22%3E%3Crect x=%222%22 y=%222%22 width=%2220%22 height=%2220%22 rx=%223%22 fill=%22%232563eb%22/%3E%3Cpath d=%22M5 5h6v5H5zM13 5h6l-3 6zM5 13h4v6H5z%22 fill=%22white%22/%3E%3C/svg%3E">
+</head>
+<body>
+<header>
+  <div class="brand"><svg viewBox="0 0 24 24" width="22" height="22"><rect x="2" y="2" width="20" height="20" rx="2" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M5 5h6v5H5zM13 5l6 0-3 6zM5 13h4v6H5zM11 13a4 4 0 1 0 8 3 4 4 0 1 0-8-3z" fill="currentColor"/></svg>SVG/DXF Nest</div>
+  <button id="btnOpen" class="ghost" title="Import SVG or DXF files (or drop them anywhere)">Import files</button>
+  <input id="fileInput" type="file" accept=".svg,.dxf,image/svg+xml" multiple hidden>
+  <button id="btnStart" class="primary">▶ Start nesting</button>
+  <button id="btnStop" class="danger" hidden>■ Stop</button>
+  <div class="spacer"></div>
+  <span id="status" class="status">Drop SVG or DXF files anywhere to begin.</span>
+  <button id="btnSVG" class="ghost" disabled>Export SVG</button>
+  <button id="btnDXF" class="ghost" disabled>Export DXF</button>
+</header>
+
+<div id="layout">
+  <aside>
+    <section>
+      <div class="sec-head"><h2>Parts <span id="partCount" class="muted"></span></h2>
+        <div><button id="btnExample" class="link">Load example</button> · <button id="btnClear" class="link">Clear</button></div></div>
+      <div id="dropHint" class="drop-hint">Drop <b>.svg</b> or <b>.dxf</b> files here.<br>Each closed outline becomes a part; anything inside it belongs to it.</div>
+      <div id="parts" class="list"></div>
+    </section>
+
+    <section>
+      <div class="sec-head"><h2>Sheets</h2></div>
+      <div id="sheets" class="list"></div>
+      <form id="addSheet" class="row add-sheet">
+        <input name="w" type="number" min="1" step="any" value="1000" aria-label="Sheet width (mm)"> ×
+        <input name="h" type="number" min="1" step="any" value="500" aria-label="Sheet height (mm)"> mm
+        <span class="muted">qty</span> <input name="q" type="number" min="1" value="1" class="qty" aria-label="Quantity">
+        <button class="ghost small">Add sheet</button>
+      </form>
+      <p class="hint">Any imported shape can be a sheet: tick <b>Sheet</b> on a part (offcuts, round blanks, sheets with holes…).</p>
+    </section>
+
+    <section>
+      <div class="sec-head"><h2>Settings</h2></div>
+      <div class="grid">
+        <label>Part spacing <span class="unit">mm</span><input id="spacing" type="number" min="0" step="0.1"></label>
+        <label>Sheet edge margin <span class="unit">mm</span><input id="margin" type="number" min="0" step="0.1"></label>
+        <label>Rotations<input id="rotations" type="number" min="1" max="360" step="1" title="1 = no rotation, 2 = 0/180°, 4 = every 90°, 8 = every 45°…"></label>
+        <label>Placement
+          <select id="placement"><option value="gravity">Gravity left</option><option value="gravity-y">Gravity top</option><option value="box">Smallest box</option></select></label>
+        <label class="check"><input id="trueShape" type="checkbox"> True-shape nesting <span class="muted">(off = bounding boxes)</span></label>
+        <label class="check"><input id="partInPart" type="checkbox"> Nest parts inside holes</label>
+        <label class="check"><input id="allRotations" type="checkbox"> Try every rotation per part <span class="muted">(tighter, slower)</span></label>
+        <label>Threads (workers)<input id="workers" type="number" min="1" max="64" step="1"></label>
+        <label>Population<input id="population" type="number" min="2" max="200" step="1"></label>
+        <label>Mutation rate <span class="unit">%</span><input id="mutation" type="number" min="0" max="100" step="1"></label>
+        <label>Curve tolerance <span class="unit">mm</span><input id="tolerance" type="number" min="0" step="0.05" title="Curves are simplified to this precision for nesting. Parts are grown by this amount so they never overlap."></label>
+        <label>Unitless SVG units
+          <select id="svgUnits"><option value="0.2645833333">px (96 dpi)</option><option value="0.3527777778">pt (72 dpi)</option><option value="1">mm</option></select></label>
+        <label class="check"><input id="merge" type="checkbox"> Merge identical shapes on import</label>
+        <label class="check"><input id="live" type="checkbox"> Show placement live</label>
+      </div>
+      <p class="hint">Threads: this device reports <b id="cores"></b> logical cores. More threads evaluate more candidate layouts in parallel.</p>
+    </section>
+    <footer class="credits">
+      Approach inspired by <a href="https://github.com/Jack000/Deepnest" target="_blank" rel="noopener">Deepnest</a> and
+      <a href="https://github.com/Jack000/SVGnest" target="_blank" rel="noopener">SVGnest</a> (MIT, Jack Qiao). Geometry by
+      <a href="https://sourceforge.net/projects/jsclipper/" target="_blank" rel="noopener">Clipper</a> (Boost licence, Angus Johnson).
+      Runs 100% in your browser; files never leave your computer. <a href="https://github.com/geobruce/svg-dxf-nest" target="_blank" rel="noopener">Source</a>
+    </footer>
+  </aside>
+
+  <main>
+    <svg id="view" xmlns="http://www.w3.org/2000/svg"><defs id="defs"></defs><g id="scene"></g></svg>
+    <div id="stats" class="stats" hidden>
+      <div><span>Generation</span><b id="stGen">0</b></div>
+      <div><span>Layouts tried</span><b id="stEval">0</b></div>
+      <div><span>Parts placed</span><b id="stPlaced">–</b></div>
+      <div><span>Sheets used</span><b id="stSheets">–</b></div>
+      <div><span>Material use</span><b id="stUtil">–</b></div>
+      <div><span>Time</span><b id="stTime">0s</b></div>
+    </div>
+    <div id="progress" class="progress"><div></div></div>
+    <div class="view-tools"><button id="btnFit" class="ghost small" title="Fit to view">Fit</button></div>
+    <div id="empty" class="empty">
+      <h1>Nest SVG &amp; DXF parts on sheets</h1>
+      <p>Drop files anywhere, set quantities, press <b>Start nesting</b>. Watch the layout improve live and export it when you like it.</p>
+      <button id="btnExample2" class="primary">Try the example</button>
+    </div>
+  </main>
+</div>
+<div id="dropOverlay" class="drop-overlay" hidden><div>Drop SVG / DXF files to import</div></div>
+<div id="toast" class="toast" hidden></div>
+
+<script src="lib/clipper.js"></script>
+<script src="js/geometry.js"></script>
+<script src="js/import-svg.js"></script>
+<script src="js/import-dxf.js"></script>
+<script src="js/shapes.js"></script>
+<script src="js/ga.js"></script>
+<script src="js/export.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>
