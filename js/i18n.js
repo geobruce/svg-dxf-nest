@@ -18,11 +18,8 @@
   const tables = {};
   const listeners = [];
 
-  function detect() {
-    const nav = String((root.navigator && (root.navigator.language || (root.navigator.languages || [])[0])) || 'en').slice(0, 2).toLowerCase();
-    return LANGS.includes(nav) ? nav : 'en';
-  }
-  let lang = detect();
+  // the app always starts in English; the language buttons switch it (for this visit only)
+  let lang = 'en';
   if (root.document && root.document.documentElement) root.document.documentElement.lang = lang;
 
   function add(code, table) { tables[code] = Object.assign(tables[code] || {}, table); }
