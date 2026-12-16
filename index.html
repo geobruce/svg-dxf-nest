@@ -31,6 +31,7 @@
       <button type="button" data-unit="mm" role="radio">mm</button><button type="button" data-unit="in" role="radio">in</button>
       <select id="units" hidden><option value="mm">mm</option><option value="in">in</option></select>
     </div>
+    <button id="btnTour" class="ghost hist-btn tour-help" type="button" title="Quick start tour" aria-label="Quick start tour" data-i18n-title="tour.help" data-i18n-aria="tour.help">?</button>
     <div class="lang-toggle" role="radiogroup" aria-label="Language" title="Language" data-i18n-aria="lang.aria" data-i18n-title="lang.aria">
       <button type="button" data-lang="en" role="radio" lang="en" title="English">EN</button><button type="button" data-lang="nl" role="radio" lang="nl" title="Nederlands">NL</button><button type="button" data-lang="fr" role="radio" lang="fr" title="Français">FR</button><button type="button" data-lang="es" role="radio" lang="es" title="Español">ES</button>
     </div>
@@ -144,26 +145,6 @@
           <div id="stBy" hidden><span data-i18n="stats.foundBy">Best found by</span><b data-i18n="stats.foundBy.v">sparrow</b></div>
           <div><span data-i18n="stats.time">Time</span><b id="stTime">0s</b></div>
         </div>
-        <div id="progChart" class="prog-chart" hidden>
-          <div class="pc-head">
-            <b data-i18n="chart.title">Material use</b>
-            <span id="pcHeat" class="pc-chip" hidden></span>
-            <span class="pc-seg"><button id="pcTime" class="on" data-i18n="chart.time">Time</button><button id="pcGen" data-i18n="chart.gens">Generations</button></span>
-            <button id="pcFold" class="pc-fold" title="Hide the graph" data-i18n-title="chart.fold.title">–</button>
-          </div>
-          <div id="pcBody" class="pc-body"></div>
-          <p id="pcNote" class="pc-note" data-i18n="chart.note">Grey bands: no progress for a while, so the search tries bolder changes and breaks sets apart.</p>
-        </div>
-        <div id="actPanel" class="prog-chart act-panel" hidden>
-          <div class="pc-head">
-            <b data-i18n="act.title">What is happening now</b>
-            <button id="actFold" class="pc-fold" title="Hide or show this panel" data-i18n-title="act.fold.title">–</button>
-          </div>
-          <div id="actBody" class="act-body">
-            <ul id="actNow" class="act-now" aria-live="off" aria-label="Current activities" data-i18n-aria="act.now.aria"></ul>
-            <ul id="actLog" class="act-log" aria-live="off" aria-label="Log of finished steps" data-i18n-aria="act.log.aria" tabindex="0"></ul>
-          </div>
-        </div>
         <div id="progress" class="progress"><div></div></div>
         <div id="empty" class="empty">
           <h1 data-i18n="empty.nest.h">Nothing to nest yet</h1>
@@ -176,6 +157,17 @@
           <p id="readyWhy" class="bad"></p>
           <div class="empty-btns"><button id="btnReadyStart" class="primary big" data-i18n="btn.start">▶ Start nesting</button></div>
         </div>
+        <div id="restartOv" class="restart-ov" hidden role="alertdialog" aria-labelledby="restartH" aria-describedby="restartP">
+          <div class="restart-box">
+            <h2 id="restartH" data-i18n="restart.title">Settings changed: restart nesting</h2>
+            <p id="restartP" data-i18n="restart.body">These settings are only used when nesting starts again, so nesting is paused. The best layout so far is kept.</p>
+            <ul id="restartList" class="restart-list"></ul>
+            <div class="empty-btns">
+              <button id="btnRestartGo" class="primary" data-i18n="restart.go">↺ Restart nesting with the new settings</button>
+              <button id="btnRestartKeep" class="ghost" data-i18n="restart.keep">Keep the paused result</button>
+            </div>
+          </div>
+        </div>
       </main>
     </div>
 
@@ -185,6 +177,26 @@
         <div class="run-box">
           <button id="btnStart2" class="primary big" data-i18n="btn.start">▶ Start nesting</button>
           <button id="btnStop2" class="dark big" hidden data-i18n="btn.pause">⏸ Pause</button>
+          <div id="progChart" class="prog-chart" hidden>
+            <div class="pc-head">
+              <b data-i18n="chart.title">Material use</b>
+              <span id="pcHeat" class="pc-chip" hidden></span>
+              <span class="pc-seg"><button id="pcTime" class="on" data-i18n="chart.time">Time</button><button id="pcGen" data-i18n="chart.gens">Generations</button></span>
+              <button id="pcFold" class="pc-fold" title="Hide the graph" data-i18n-title="chart.fold.title">–</button>
+            </div>
+            <div id="pcBody" class="pc-body"></div>
+            <p id="pcNote" class="pc-note" data-i18n="chart.note">Grey bands: no progress for a while, so the search tries bolder changes and breaks sets apart.</p>
+          </div>
+          <div id="actPanel" class="prog-chart act-panel" hidden>
+            <div class="pc-head">
+              <b data-i18n="act.title">What is happening now</b>
+              <button id="actFold" class="pc-fold" title="Hide or show this panel" data-i18n-title="act.fold.title">–</button>
+            </div>
+            <div id="actBody" class="act-body">
+              <ul id="actNow" class="act-now" aria-live="off" aria-label="Current activities" data-i18n-aria="act.now.aria"></ul>
+              <ul id="actLog" class="act-log" aria-live="off" aria-label="Log of finished steps" data-i18n-aria="act.log.aria" tabindex="0"></ul>
+            </div>
+          </div>
           <div class="nest-bar" id="nestProg"><div></div></div>
           <div id="nestSummary" class="nest-summary"></div>
           <div id="nestLive" class="hint nest-live"></div>
@@ -368,5 +380,6 @@
 <script src="js/activity.js"></script>
 <script src="js/zip.js"></script>
 <script src="js/app.js"></script>
+<script src="js/tour.js"></script>
 </body>
 </html>

@@ -78,7 +78,7 @@
       updateSteps();
       if (CUT_FIELDS.includes(f)) { recomputeCuts(); return; }
       if (OUTPUT_FIELDS.includes(f)) return;
-      if (run && !['live', 'svgUnits', 'merge'].includes(f)) toast(T('toast.settingsLater'));
+      if (!['live', 'svgUnits', 'merge'].includes(f)) restartNeeded();
       if (f === 'allowMirror') renderLists(true); // the mirror buttons of the rows follow the global setting
       if (!NO_CHECK.includes(f)) scheduleCheck();
     });
@@ -116,6 +116,7 @@
   }
   function refreshUnitUI() {
     Units.applyLabels(document);
+    drawRestart();
     for (const k of Object.keys(LEN_FIELDS)) showField(k);
     if (SheetEditor.isOpen()) SheetEditor.refreshUnits();
     renderLists(true);
@@ -1299,8 +1300,9 @@
     const ga = makeGA(0);
     run = { job, ga, workers: [], spW: [], spSeq: 0, spBase: 100000 + Math.floor(Math.random() * 900000), spOff: false, threads: nWorkers, t0: performance.now(), elapsed: 0, evaluated: 0, jobSeq: 0, pending: new Map(), timer: null, act: window.Activity ? Activity.create({ cap: 200 }) : null, userView: false,
       gaBest: Infinity, quietAt: performance.now(), bestAt: performance.now(), promotedAt: 0, compactQueue: null, compacting: false, compactLayout: null, compactions: 0, sig: jobSig(), partsSig: partsSig(),
-      trace: [], heatTrace: [{ t: 0, gen: 0, heat: 0 }] };
+      trace: [], heatTrace: [{ t: 0, gen: 0, heat: 0 }], settingsAt: Object.assign({}, settings) };
     chartRun = run;
+    hideRestart();
     best = null;
     paintFoundBy();
     cutHeavy = false; clearTimeout(cutTimer);
@@ -1531,6 +1533,7 @@
   }
   function resume() {
     if (run || !paused) return;
+    hideRestart();
     if (!canResume()) { start(); return; }
     closeEditor();
     cancelDistribute();
@@ -1558,6 +1561,59 @@
     paused = null;
     start();
   }
+
+  // ---------- settings that only count when nesting starts again ----------
+  /* While nesting runs, a change to such a setting (everything in the settings panel except the live view, SVG units,
+   * merging, cut lines and export options; also the goal chips) pauses the search and shows an overlay on the view that
+   * lists what changed since the run started, with Restart (a new search with the new settings) or Keep (stay paused).
+   * Further changes while it shows update the list; undoing every change hides it again (then Resume carries on). */
+  var RESTART_SKIP = ['units', 'live', 'svgUnits', 'merge'].concat(CUT_FIELDS, OUTPUT_FIELDS);
+  var restartRun = null; // (var: updateSteps runs before this line) the paused run the overlay is about
+  function restartDiff(at) {
+    const out = [];
+    for (const f of fields) {
+      if (RESTART_SKIP.includes(f)) continue;
+      const a = at[f], b = settings[f];
+      if (a === b || (a == null && b == null) || (typeof a === 'number' && typeof b === 'number' && Math.abs(a - b) < 1e-9)) continue;
+      out.push(f);
+    }
+    return out;
+  }
+  function settingText(f, v) {
+    const el = $(f);
+    if (el.type === 'checkbox') return T(v ? 'restart.on' : 'restart.off');
+    if (v == null || v === '') return T('auto');
+    if (f in LEN_FIELDS) return Units.fmtU(v);
+    if (el.tagName === 'SELECT') { const o = [...el.options].find((x) => x.value === String(v)); return o ? o.textContent.trim() : String(v); }
+    return String(v);
+  }
+  function hideRestart() { restartRun = null; $('restartOv').hidden = true; }
+  function drawRestart() {
+    const r = restartRun;
+    if (!r) return;
+    const diff = restartDiff(r.settingsAt);
+    if (!diff.length) { hideRestart(); return; }
+    const ul = $('restartList');
+    ul.textContent = '';
+    for (const f of diff) {
+      const li = document.createElement('li'), b = document.createElement('b');
+      b.textContent = fieldLabel($(f));
+      li.append(b, ': ' + settingText(f, r.settingsAt[f]) + ' → ' + settingText(f, settings[f]));
+      ul.appendChild(li);
+    }
+    $('restartOv').hidden = false;
+  }
+  function restartNeeded() {
+    if (run && run.settingsAt) {
+      if (!restartDiff(run.settingsAt).length) return;
+      const r = run;
+      pause();
+      restartRun = r;
+    }
+    drawRestart();
+  }
+  $('btnRestartGo').addEventListener('click', () => { hideRestart(); paused = null; start(); });
+  $('btnRestartKeep').addEventListener('click', hideRestart);
 
   // ---------- "doesn't fit any sheet" check ----------
   let checkTimer = null, checkWorker = null;
@@ -1717,8 +1773,11 @@
     }
     for (const w of run.workers) {
       if (w.busy) continue;
-      const ind = pop.find((p) => p.fitness === undefined && !p.running);
-      if (!ind) break;
+      // the first worker makes the hole plan and hands it to the others (setHoles): until then they would only make the same one,
+      // so they only take the drawn layout (its other parts make a plan of their own)
+      const wait = run.planPending && w.index !== 0;
+      const ind = pop.find((p) => p.fitness === undefined && !p.running && (!wait || p.seed));
+      if (!ind) { if (wait) continue; break; }
       ind.running = true;
       w.busy = true;
       const jobId = ++run.jobSeq;
@@ -1753,6 +1812,8 @@
     }
     if (m.type === 'plan') {
       run.planPending = false;
+      if (m.holes) for (const x of run.workers) if (x !== w) x.postMessage({ type: 'setHoles', counts: m.counts, holes: m.holes });
+      pump();
       actLane('prepare', null);
       actPatterns();
       if (m.error) { console.error(m.error); return; }
@@ -1971,7 +2032,7 @@
   // Display only. What the engine reports (phases from the first worker and from the compacting worker, sparrow's tasks, every new best
   // layout) is noted in run.act, which stays with the run (Pause / Resume keep the log, a new start begins a new one, the run tabs show their
   // own). The panel is drawn at most 4 times a second and only when something changed.
-  var actFolded = !!(window.matchMedia && window.matchMedia('(max-width: 800px)').matches);
+  var actFolded = true; // folded until the user opens it (its header, under the graph in the side panel)
   var actTimer = null, actAt = 0, actDrawn = null; // var: drawChart may call actPoke before this line runs
   const actNote = (key, params, kind, by) => { if (run && run.act) { run.act.add(runElapsed(run), key, params, kind, by); actPoke(); } };
   const actLane = (lane, a) => { if (run && run.act) { run.act.set(lane, a); actPoke(); } };
@@ -2080,7 +2141,7 @@
     }
     if (top > 4) logEl.scrollTop = top + (logEl.scrollHeight - h0);
   }
-  $('actFold').addEventListener('click', () => { actFolded = !actFolded; actDrawn = null; renderActivity(); });
+  $('actPanel').querySelector('.pc-head').addEventListener('click', () => { actFolded = !actFolded; actDrawn = null; renderActivity(); });
 
   function updateStats() {
     if (!run) return;
@@ -2666,6 +2727,7 @@
   setMode(uiMode);
 
   function updateSteps() {
+    if (restartRun) drawRestart(); // undo / redo can take a change back
     const { S, cur, why, sheetN, parts, nofit } = stepState();
     const pieces = parts.reduce((s, x) => s + x.qty, 0);
     const probs = [...sources.values()].reduce((n, s) => n + srcProblems(s), 0);
@@ -2906,7 +2968,7 @@
     recomputeCuts();
     scheduleCheck();
     updateSteps();
-    if (run) toast(T('toast.settingsLater'));
+    restartNeeded();
   }
   // offcut left on the last sheet: the free strip behind the parts (gravity) or beside the used corner (box)
   function offcutText(b) {
@@ -3664,6 +3726,7 @@
     paintLangToggle();
     Units.applyLabels(document);
     for (const k of Object.keys(LEN_FIELDS)) showField(k); // the "auto" placeholder
+    drawRestart();
     renderLists(true);
     renderPrev();
     updateCutInfo();
