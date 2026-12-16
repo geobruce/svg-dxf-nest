@@ -286,5 +286,28 @@ const partsIn = (plan, core, types) => { const S = core.setTypes(); let n = 0, a
   console.log('g: screening on/off agree on', total, 'random cases,', fitted, 'of them fit');
 }
 
+/* ---------- (h) holes smaller than the smallest part + 2 x spacing are skipped; the extra plans' work limit ---------- */
+{
+  // a 20 mm square in a square hole: it fits from 24 mm on (2 mm spacing on both sides), not below
+  for (const [hw, want] of [[23.8, 0], [24.3, 1]]) {
+    const types = [T([sq(0, 0, hw + 20, hw + 20), rev(sq(10, 10, 10 + hw, 10 + hw))]), T([sq(0, 0, 20, 20)])];
+    const core = NestCore.create({ types, sheets: [sheet(1000, 600)], cfg: { spacing: 2, margin: 5, rotations: 4, trueShape: true, partInPart: true, tolerance: 0.3, placement: 'gravity', sets: true, setBudget: 1, fillHoles: true }, seeds: [], counts: [1, 1] });
+    core.setPlan([1, 1]);
+    const got = core.stats.holeFill ? core.stats.holeFill.parts : 0;
+    if (got !== want) fail('h: hole', hw, 'mm, part 20 mm, spacing 2: parts in the hole', got, 'expected', want);
+  }
+  // no room for the extra plans: the plain plan (topped up to the end) is used, still complete
+  if (!quick) {
+    const J = load('holes-rings-job.json'), counts = countsOf(J);
+    const core = mk(J, { setBudget: 1, fillHoles: true, holeWork: 1 }, counts);
+    const t0 = Date.now();
+    core.setPlan(counts);
+    console.log('h: rings with no work for the extra plans', Date.now() - t0, 'ms; holesDone', core.stats.holesDone, '; dropped', core.stats.holeVariantsDropped, '; stats.holeFill', JSON.stringify(core.stats.holeFill));
+    if (core.stats.holesDone !== true) fail('h: plain plan not complete');
+    if (!(core.stats.holeFill && core.stats.holeFill.parts >= 100)) fail('h: plain plan put too few parts in holes', JSON.stringify(core.stats.holeFill));
+  }
+  console.log('h: small holes skipped, work limit kept');
+}
+
 console.log(bad ? 'FAIL ' + bad : 'OK holefill');
 process.exit(bad ? 1 : 0);
