@@ -160,7 +160,8 @@ The bar at the top shows four steps: **Parts → Sheets → Nest → Export**. E
 
 ### Interface
 - **Units**: mm / inch toggle in the top bar; all values are stored in mm.
-- **Languages**: English, Nederlands, Français, Español (top bar; the browser's language at first).
+- **Languages**: English, Nederlands, Français, Español (top bar; the app starts in English).
+- **Quick start tour**: a short popup on the first visit walks through the four steps (parts, sheets, nest, export) or opens an example. Click anywhere outside it to close it; the **?** button in the top bar opens it again.
 - **Undo / redo**: Ctrl+Z, Ctrl+Y or Ctrl+Shift+Z (Cmd on a Mac), or the ↶ ↷ buttons in the top bar. They cover the parts list and sheets (import, removing, quantities, orientation, mirror, sheets, no-cut zones, nesting settings, Nest leftovers), not the view, the units or typing inside a field (the browser undoes that). Pause nesting first. Not available while a dialog or the sheet editor is open.
 
 ### What is happening now
