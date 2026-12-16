@@ -1,0 +1,407 @@
+/* Benchmark of the second search engine, sparrow (lib/sparrow, see js/sparrow-bridge.js), next to the nesting engine, the way the
+ * app runs them: a GA population on the main thread, worker threads evaluating individuals (ruin-and-recreate compaction of every
+ * new GA best on one of them), and a few worker threads that run sparrow (one strip when all parts fit one rectangular sheet, else one
+ * sheet of the best layout at a time). The scheduling is the app's: SparrowBridge.createDriver / threadSplit / runSeconds / seedFor.
+ * Their layouts are checked and adopted by the engine (NestCore adopt, adoptSheet) and offered like every other result.
+ *
+ *   node tools/sparrow-bench.js [frames|gussets|chairlegs|circle|tetris|octagon|m-frames|m-gussets|m-brackets|m-shirts|m-shapes1|m-unplaced|<esicup name>|all|multi]
+ *                               [--time=60] [--threads=8] [--seed=1000] [--sparrow=compare|on|off] [--variants=off,fill,strip,both] [--fill] [--log] [--dump=dir]
+ *
+ * jobs  frames, gussets, chairlegs: the showcase sets on one strip of 2.5 times the long side of their sheet (all parts on one sheet,
+ *       as sparrow needs); circle, tetris, octagon: the pattern jobs as they are (octagon is no rectangle: sparrow is not used);
+ *       the ESICUP names (albano, blaz1, ...): the job of tools/esicup-convert.js, spacing and margin 0;
+ *       m-*: jobs that need several sheets (frames, gussets, brackets of the showcase with more copies, shirts and shapes1 of ESICUP on
+ *       smaller sheets; m-unplaced has more parts than the sheets hold), see MULTI; 'multi' runs all of them.
+ * --sparrow=compare (default) runs every job without and with sparrow on the same total number of threads; on / off run one of them.
+ * --variants: for the jobs that need several sheets: off = no sparrow, fill = fill/squeeze tasks only, strip = the strip method only, both = as
+ * the app schedules them (default of 'on'); other jobs: off / on. --dump=dir writes the best layout of every run (json).
+ * --fill: the setting "Fill all possible holes". --log: every sparrow task and its outcome.
+ * Math.random is seeded (main thread, workers, sparrow seeds follow --seed); timing still makes runs differ a little.
+ *
+ * Per variant: parts placed, sheets used, used length (true outlines, along the gravity direction, from the sheet edge: of the last sheet),
+ * fill of the earlier sheets (part area / sheet area), unplaced parts, the engine's fitness, material use (the app's number), when the last
+ * improvement came, which engine found the best (sparrow when its layout, or a compaction of it, is the best), and an independent check
+ * of the best layout that does not use the engine's own checks (validate, EVERY sheet): true outlines, the smallest distance between two
+ * parts (holes included: a part in a hole is measured against the hole edge), overlaps, parts outside the margin. */
+'use strict';
+const path = require('path');
+const fs = require('fs');
+const os = require('os');
+const { pathToFileURL } = require('url');
+const { Worker, isMainThread, parentPort, workerData } = require('worker_threads');
+const ROOT = path.join(__dirname, '..');
+
+const seeded = (s) => { s = (s % 2147483646) + 1; return () => (s = (s * 16807) % 2147483647) / 2147483647; };
+
+// ---------- worker threads: the engine (js/nest-worker.js) and sparrow (js/sparrow-worker.js) ----------
+if (!isMainThread && workerData && workerData.kind) {
+  Math.random = seeded(workerData.seed);
+  const NestCore = require(path.join(ROOT, 'js/nest-core.js'));
+  const core = NestCore.create(workerData.data);
+  if (workerData.kind === 'nest') {
+    parentPort.on('message', (m) => {
+      if (m.type === 'eval') parentPort.postMessage({ type: 'result', job: m.job, result: core.evaluate(m.order, m.sheetQueue, null, false, m.pat) });
+      else if (m.type === 'compact') {
+        const onImprove = (r) => parentPort.postMessage({ type: 'improve', job: m.job, result: r });
+        parentPort.postMessage({ type: 'compacted', job: m.job, result: core.compact(m.layout, m.sheetQueue, m.budget, onImprove) });
+      }
+    });
+  } else {
+    globalThis.postMessage = () => {}; // the solver logs through it
+    const SB = require(path.join(ROOT, 'js/sparrow-bridge.js'));
+    const instances = [];
+    workerData.data.counts.forEach((n, t) => { for (let k = 0; k < n; k++) instances.push({ id: instances.length, t }); });
+    const job = { types: workerData.data.types, sheets: workerData.data.sheets, cfg: workerData.data.cfg, instances };
+    const loading = import(pathToFileURL(path.join(ROOT, 'lib/sparrow/sparrow_web.js')).href).then(async (mod) => {
+      await mod.default({ module_or_path: fs.readFileSync(path.join(ROOT, 'lib/sparrow/sparrow_web_bg.wasm')) });
+      return mod;
+    });
+    loading.then(() => parentPort.postMessage({ type: 'ready' }), (e) => parentPort.postMessage({ type: 'failed', message: String(e && e.message || e) }));
+    parentPort.on('message', async (m) => {
+      try {
+        if (m.type === 'solve') parentPort.postMessage({ type: 'solved', info: SB.solve(job, core, await loading, m, (x) => parentPort.postMessage(x)) });
+        else if (m.type === 'solveSheet') parentPort.postMessage({ type: 'solved', info: SB.solveSheet(job, core, await loading, m, (x) => parentPort.postMessage(x)) });
+        else if (m.type === 'solveStrip') parentPort.postMessage({ type: 'solved', info: SB.solveStrip(job, core, await loading, m, (x) => parentPort.postMessage(x)) });
+        else if (m.type === 'merge') parentPort.postMessage({ type: 'merged', result: SB.mergeSheet(core, m) });
+      } catch (e) { parentPort.postMessage({ type: 'failed', message: String(e && e.message || e) }); }
+    });
+  }
+  return;
+}
+
+const GA = require(path.join(ROOT, 'js/ga.js'));
+const CL = require(path.join(ROOT, 'lib/clipper.js'));
+const SB = require(path.join(ROOT, 'js/sparrow-bridge.js'));
+
+// ---------- the jobs ----------
+const NAMES = ['frames', 'gussets', 'chairlegs', 'circle', 'tetris', 'octagon'];
+/* Jobs that need several sheets: the showcase sets with more copies (mult) on their own kind of sheet, ESICUP sets on a smaller sheet
+ * (the strip height is 1000 mm there): the parts need 2 to 4 sheets. */
+const MULTI = {
+  'm-frames': { set: 'holes', mult: 4, sheets: [{ w: 1000, h: 600, qty: 4 }] },
+  'm-gussets': { set: 'rotations', variant: '4 (90°)', mult: 3, sheets: [{ w: 1000, h: 600, qty: 4 }] },
+  'm-brackets': { set: 'trueshape', variant: 'true shape', mult: 4, sheets: [{ w: 1000, h: 650, qty: 4 }] },
+  'm-shirts': { esicup: 'shirts', sheets: [{ w: 700, h: 1000, qty: 4 }] },
+  'm-shapes1': { esicup: 'shapes1', sheets: [{ w: 600, h: 1000, qty: 4 }] },
+  'm-unplaced': { set: 'rotations', variant: '4 (90°)', mult: 5, sheets: [{ w: 1000, h: 600, qty: 2 }] },
+};
+const MULTI_NAMES = Object.keys(MULTI);
+const SCALE_LEN = 2.5; // the strip of the showcase jobs, times the long side of their sheet
+const area = (ring) => { let s = 0; for (let i = 0, n = ring.length; i < n; i++) { const a = ring[i], b = ring[(i + 1) % n]; s += a[0] * b[1] - b[0] * a[1]; } return s / 2; };
+const netOf = (t) => Math.abs(area(t.rings[0])) - t.rings.slice(1).reduce((s, h) => s + Math.abs(area(h)), 0);
+
+function multiJob(name) {
+  const d = MULTI[name];
+  let types, cfg, instances, sheetsDef = d.sheets;
+  if (d.esicup) {
+    const C = require('./esicup-convert.js');
+    const J = C.jobFor(C.loadSource(d.esicup), ROOT, { symmetry: false });
+    types = J.types; instances = J.instances; cfg = J.cfg;
+  } else {
+    const SC = require('./showcase-bench.js');
+    const set = SC.SETS[d.set];
+    const settings = Object.assign({}, SC.TESTED, set.settings, d.variant ? set.variants[d.variant] : {});
+    const parts = SC.loadParts(set.file).map((p) => Object.assign({}, p, { qty: (p.qty || 1) * d.mult }));
+    const b = SC.buildJob(parts, sheetsDef, settings);
+    types = b.types; instances = b.instances; cfg = Object.assign({}, b.cfg, { placement: 'gravity' });
+  }
+  const sheets = sheetsDef.map((x) => ({ rings: [[[0, 0], [x.w, 0], [x.w, x.h], [0, x.h]]], area: x.w * x.h, bbW: x.w, bbH: x.h }));
+  const queue = [];
+  sheetsDef.forEach((x, i) => { for (let k = 0; k < x.qty; k++) queue.push(i); });
+  const counts = new Array(types.length).fill(0);
+  for (const i of instances) counts[i.t]++;
+  return finish(name, types, sheets, instances, cfg, sheetsDef[0], queue);
+}
+function jobOf(name) {
+  if (MULTI[name]) return multiJob(name);
+  const PB = require('./pattern-bench.js');
+  let types, cfg, instances, sheet;
+  if (name === 'frames') {
+    const j = JSON.parse(fs.readFileSync(path.join(ROOT, 'test/fixtures/frames-tall-job.json'), 'utf8'));
+    types = j.types; instances = j.instances; cfg = Object.assign({}, j.cfg, { seedDrawn: false, placement: 'gravity' });
+    const s = j.sheetDefs[0], long = Math.max(s.w, s.h), short = Math.min(s.w, s.h);
+    sheet = { w: SCALE_LEN * long, h: short };
+  } else if (name === 'gussets' || name === 'chairlegs') {
+    const SC = require('./showcase-bench.js');
+    const set = name === 'gussets' ? SC.SETS.rotations : SC.SETS.mirror;
+    const settings = Object.assign({}, SC.TESTED, set.settings, set.variants[name === 'gussets' ? '4 (90°)' : 'mirror off']);
+    const b = SC.buildJob(SC.loadParts(set.file), [{ w: set.sheets[0].w, h: set.sheets[0].h, qty: 1 }], settings);
+    types = b.types; instances = b.instances; cfg = Object.assign({}, b.cfg, { placement: 'gravity' });
+    const long = Math.max(set.sheets[0].w, set.sheets[0].h), short = Math.min(set.sheets[0].w, set.sheets[0].h);
+    sheet = { w: SCALE_LEN * long, h: short };
+  } else if (['circle', 'tetris', 'octagon'].includes(name)) {
+    const j = PB.loadJob(name);
+    return finish(name, j.types, j.sheets, j.instances, Object.assign({}, j.cfg, { seedDrawn: false }), { w: j.sheetDefs[0].w, h: j.sheetDefs[0].h });
+  } else {
+    const C = require('./esicup-convert.js');
+    if (!C.NAMES.includes(name)) throw new Error('unknown job ' + name + ' (' + NAMES.concat(MULTI_NAMES).join(', ') + ', ' + C.NAMES.join(', ') + ', all, multi)');
+    const J = C.jobFor(C.loadSource(name), ROOT, { symmetry: false });
+    return finish(name, J.types, J.sheets, J.instances, J.cfg, { w: J.sheets[0].bbW, h: J.sheets[0].bbH });
+  }
+  const sheets = [{ rings: [[[0, 0], [sheet.w, 0], [sheet.w, sheet.h], [0, sheet.h]]], area: sheet.w * sheet.h, bbW: sheet.w, bbH: sheet.h }];
+  return finish(name, types, sheets, instances, cfg, sheet);
+}
+function finish(name, types, sheets, instances, cfg, sheet, queue) {
+  if (process.argv.includes('--fill')) cfg = Object.assign({}, cfg, { fillHoles: true }); // setting "Fill all possible holes"
+  const counts = new Array(types.length).fill(0);
+  for (const i of instances) counts[i.t]++;
+  return { name, types, sheets, queue: queue || [0], instances, cfg, counts, sheet };
+}
+
+// ---------- the app's numbers ----------
+// js/app.js utilisation(): part area / used sheet area, the last sheet by its used length in the gravity direction
+function utilisation(layout, job) {
+  let parts = 0, sheets = 0;
+  layout.sheets.forEach((s, i) => {
+    for (const p of s.placements) parts += netOf(job.types[p.t]);
+    const sh = job.sheets[s.si], a = sh.bbW * sh.bbH;
+    if (i === layout.sheets.length - 1 && job.cfg.placement !== 'box') sheets += a * Math.min(1, Math.max(job.cfg.placement === 'gravity-y' ? s.bbMM.maxY / sh.bbH : s.bbMM.maxX / sh.bbW, 0.0001));
+    else sheets += a;
+  });
+  return sheets ? parts / sheets : 0;
+}
+
+// ---------- independent check: true outlines, plain geometry (no Clipper, none of the engine's checks) ----------
+const mmPose = (p) => { const r = (p.angle || 0) * Math.PI / 180, c = Math.cos(r), s = Math.sin(r); return (q) => { const x = p.flip ? -q[0] : q[0]; return [c * x - s * q[1] + p.x, s * x + c * q[1] + p.y]; }; };
+function inRing(pt, ring) {
+  let c = false;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const a = ring[i], b = ring[j];
+    if ((a[1] > pt[1]) !== (b[1] > pt[1]) && pt[0] < (b[0] - a[0]) * (pt[1] - a[1]) / (b[1] - a[1]) + a[0]) c = !c;
+  }
+  return c;
+}
+function ptSeg(px, py, x1, y1, x2, y2) {
+  const dx = x2 - x1, dy = y2 - y1, l2 = dx * dx + dy * dy;
+  let t = l2 > 0 ? ((px - x1) * dx + (py - y1) * dy) / l2 : 0; t = t < 0 ? 0 : t > 1 ? 1 : t;
+  return Math.hypot(px - (x1 + t * dx), py - (y1 + t * dy));
+}
+function segDist(e, f) {
+  const o = (ax, ay, bx, by, cx, cy) => (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
+  const d1 = o(f[0], f[1], f[2], f[3], e[0], e[1]), d2 = o(f[0], f[1], f[2], f[3], e[2], e[3]);
+  const d3 = o(e[0], e[1], e[2], e[3], f[0], f[1]), d4 = o(e[0], e[1], e[2], e[3], f[2], f[3]);
+  if (((d1 > 0 && d2 < 0) || (d1 < 0 && d2 > 0)) && ((d3 > 0 && d4 < 0) || (d3 < 0 && d4 > 0))) return -Math.max(1e-9, Math.min(ptSeg(e[0], e[1], f[0], f[1], f[2], f[3]), ptSeg(e[2], e[3], f[0], f[1], f[2], f[3]), ptSeg(f[0], f[1], e[0], e[1], e[2], e[3]), ptSeg(f[2], f[3], e[0], e[1], e[2], e[3]))); // the edges cross: minus the depth (a lower bound: the nearest end point)
+  return Math.min(ptSeg(e[0], e[1], f[0], f[1], f[2], f[3]), ptSeg(e[2], e[3], f[0], f[1], f[2], f[3]), ptSeg(f[0], f[1], e[0], e[1], e[2], e[3]), ptSeg(f[2], f[3], e[0], e[1], e[2], e[3]));
+}
+const edgesOf = (rings) => { const out = []; for (const r of rings) for (let i = 0, n = r.length; i < n; i++) { const a = r[i], b = r[(i + 1) % n]; out.push([a[0], a[1], b[0], b[1], Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[0], b[0]), Math.max(a[1], b[1])]); } return out; };
+const inMaterial = (pt, P) => inRing(pt, P.rings[0]) && !P.rings.slice(1).some((h) => inRing(pt, h));
+/* The layout (engine result) against the job: every part once, per sheet the true outlines. Returns {ok, errors, minDistance (mm, null: no pair
+ * closer than the cut-off), overlaps, outside (parts beyond the margin), used (used length from the sheet edge along the gravity direction),
+ * checked (pairs), per sheet}. A distance below spacing - tol, an overlap or a part beyond margin - tol is an error (tol 0.03 mm: the engine
+ * keeps spacing to about 0.02 mm, see trueClear). Sheets must be rectangles from (0, 0) (all jobs here). */
+function validate(job, layout, tol) {
+  tol = tol === undefined ? 0.03 : tol;
+  const sp = +job.cfg.spacing || 0, m = +job.cfg.margin || 0, cut = Math.max(10, 3 * sp);
+  const res = { ok: true, errors: [], minDistance: null, overlaps: 0, maxDepth: 0, outside: 0, used: 0, checked: 0, perSheet: [] };
+  const err = (e) => { res.ok = false; if (res.errors.length < 8) res.errors.push(e); };
+  const seen = new Set();
+  const alongY = job.cfg.placement === 'gravity-y';
+  layout.sheets.forEach((s) => {
+    const sh = job.sheets[s.si], W = sh.bbW, H = sh.bbH;
+    const P = s.placements.map((pl) => {
+      if (seen.has(pl.id)) err('part ' + pl.id + ' twice'); seen.add(pl.id);
+      const f = mmPose(pl), rings = job.types[pl.t].rings.map((r) => r.map(f));
+      let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+      for (const q of rings[0]) { if (q[0] < x0) x0 = q[0]; if (q[0] > x1) x1 = q[0]; if (q[1] < y0) y0 = q[1]; if (q[1] > y1) y1 = q[1]; }
+      return { id: pl.id, t: pl.t, rings, bb: { x0, y0, x1, y1 }, edges: edgesOf(rings) };
+    });
+    let used = 0;
+    for (const p of P) {
+      const b = p.bb;
+      if (b.x0 < m - tol || b.y0 < m - tol || b.x1 > W - m + tol || b.y1 > H - m + tol) { res.outside++; err(`part ${p.id} outside the margin: [${b.x0.toFixed(3)}, ${b.y0.toFixed(3)}] - [${b.x1.toFixed(3)}, ${b.y1.toFixed(3)}]`); }
+      used = Math.max(used, alongY ? b.y1 : b.x1);
+    }
+    res.used = Math.max(res.used, used);
+    res.perSheet.push({ si: s.si, used, fill: P.reduce((a, p) => a + netOf(job.types[p.t]), 0) / (W * H), n: P.length });
+    for (let i = 0; i < P.length; i++) for (let j = 0; j < i; j++) {
+      const A = P[i], B = P[j];
+      if (A.bb.x0 > B.bb.x1 + cut || B.bb.x0 > A.bb.x1 + cut || A.bb.y0 > B.bb.y1 + cut || B.bb.y0 > A.bb.y1 + cut) continue;
+      res.checked++;
+      let d = Infinity;
+      for (const e of A.edges) for (const f of B.edges) {
+        const lim = Math.min(d, cut);
+        if (e[4] - f[6] > lim || f[4] - e[6] > lim || e[5] - f[7] > lim || f[5] - e[7] > lim) continue;
+        const v = segDist(e, f);
+        if (v < d) d = v;
+      }
+      // no edges near each other: one outline may lie inside the material of the other
+      if (!(d < cut) && (inMaterial(A.rings[0][0], B) || inMaterial(B.rings[0][0], A))) d = -1;
+      if (d < 0) { res.maxDepth = Math.max(res.maxDepth, -d); if (-d > tol) { res.overlaps++; err(`parts ${A.id} and ${B.id} overlap ${(1000 * -d).toFixed(1)} um deep`); } else if (sp > 0) err(`parts ${A.id} and ${B.id} touch (spacing ${sp})`); }
+      else if (d >= 0 && d < sp - tol) err(`parts ${A.id} and ${B.id} are ${d.toFixed(4)} mm apart (spacing ${sp})`);
+      if (d < cut && (res.minDistance === null || d < res.minDistance)) res.minDistance = d;
+    }
+  });
+  const total = job.instances.length;
+  if (seen.size + (layout.unplaced ? layout.unplaced.length : 0) !== total) err(`${seen.size} placed + ${layout.unplaced ? layout.unplaced.length : 0} unplaced of ${total}`);
+  return res;
+}
+
+// ---------- one run: the app's search loop with sparrow workers ----------
+function runOne(job, o) { // o: {seed, timeMs, threads, sparrow, log}; resolves with the result record
+  const NestCore = require(path.join(ROOT, 'js/nest-core.js'));
+  const cfg = Object.assign({}, job.cfg, { sparrow: !!o.sparrow });
+  const bj = { types: job.types, sheets: job.sheets, queue: job.queue, instances: job.instances, cfg };
+  const mode = SB.modeOf(bj);
+  const split = o.sparrow && mode.mode ? SB.threadSplit(o.threads) : { sparrow: 0, nest: o.threads };
+  const tStart = Date.now();
+  const core0 = NestCore.create({ types: job.types, sheets: job.sheets, cfg, seeds: [], counts: job.counts });
+  const nPat = cfg.patterns === false || typeof core0.patterns !== 'function' ? 0 : Math.min(3, core0.patterns().length);
+  return new Promise((resolve) => {
+    Math.random = seeded(o.seed);
+    const ga = new GA(job.instances, { rotations: cfg.rotations, population: 10, mutation: 10, largestFirst: cfg.largestFirst, splitGenes: cfg.sets !== false && cfg.trueShape !== false, seedGene: false, patterns: nPat });
+    const data = { types: job.types, sheets: job.sheets, cfg, seeds: [], counts: job.counts };
+    if (nPat) data.patterns = { si: 0, list: core0.patterns() };
+    const workers = [], spW = [];
+    let best = null, gaBest = Infinity, compactQueue = null, compacting = false, compactLayout = null, seq = 0, evals = 0, done = false, bestAt = 0, quietAt = 0, spSeq = 0, spOff = false;
+    const spBase = 100000 + o.seed * 31, pending = new Map(), t0 = tStart, now = () => Date.now() - t0;
+    const sp = { runs: 0, adopted: 0, fits: 0, failed: '', tasks: 0, okTasks: 0, merged: 0, mode: mode.mode, kinds: {} };
+    let startEff = null;
+    const effs = (l) => l.sheets.map((_, k) => SB.sheetEff(bj, l, k));
+    const offer = (l) => { if (!best || l.fitness < best.fitness - 1e-9) { if (!best) startEff = effs(l); best = l; quietAt = bestAt = now(); return true; } return false; };
+    const finishRun = () => {
+      if (done) return; done = true;
+      clearInterval(guard);
+      for (const w of workers.concat(spW)) w.terminate();
+      resolve({ startEff, endEff: effs(best), layout: best, bestAt: bestAt / 1000, gens: ga.generation, evals, sp, split, mode: driver ? driver.mode : mode.mode, reason: mode.why, ms: now() });
+    };
+    const addNest = (i) => {
+      const w = new Worker(__filename, { workerData: { kind: 'nest', data, seed: o.seed * 101 + i }, execArgv: ['--no-warnings'] });
+      w.busy = false;
+      w.on('message', (m) => {
+        if (m.type === 'improve') { if (compactLayout && compactLayout.by && !m.result.by) m.result.by = compactLayout.by; offer(m.result); return; }
+        w.busy = false;
+        if (m.type === 'compacted') { const cl = compactLayout; compacting = false; compactLayout = null; quietAt = now(); if (m.result) { if (cl && cl.by && !m.result.by) m.result.by = cl.by; offer(m.result); } }
+        else {
+          const ind = pending.get(m.job); pending.delete(m.job);
+          if (ind) { ind.running = false; ind.fitness = m.result.fitness; evals++; }
+          offer(m.result);
+          if (m.result.fitness < gaBest - 1e-9) { gaBest = m.result.fitness; compactQueue = m.result; }
+        }
+        pump();
+      });
+      w.on('error', (e) => { console.error(e); finishRun(); });
+      workers.push(w);
+    };
+    const stopSparrow = (why) => {
+      if (spOff || !spW.length) return;
+      spOff = true; sp.failed = why;
+      const k = spW.length;
+      for (const w of spW.splice(0)) w.terminate();
+      for (let i = 0; i < k; i++) addNest(workers.length);
+      pump();
+    };
+    // sparrow: the scheduling of the app (SparrowBridge.createDriver)
+    const driver = split.sparrow ? SB.createDriver(bj, {
+      best: () => (best ? { layout: best } : null),
+      offer: (l) => { const ok = offer(l); if (ok) sp.adopted++; return ok; },
+      post: (w, m) => { if (m.type === 'solveStrip' && o.log) console.log(`    [${(now() / 1000).toFixed(0)} s] w${w.index} strip method, tries ${m.tries}`); if (m.type === 'solveSheet' && o.log) console.log(`    [${(now() / 1000).toFixed(0)} s] w${w.index} ${m.task.kind} sheet ${m.task.k}: ${m.task.extras.length} extra units (${m.task.variant || ''}) density ${(100 * (m.task.density || 0)).toFixed(1)}% -> ${(100 * (m.task.target || 0)).toFixed(1)}%, ${m.seconds} s`); w.postMessage(m); },
+      pump: () => pump(),
+      stop: (why, quiet) => stopSparrow(why),
+      compact: () => { if (best.by === 'sparrow') compactQueue = best; },
+      seed: () => SB.seedFor(spBase, spSeq++),
+      trivial: () => ga.trivial,
+      now,
+    }, { methods: o.methods }) : null;
+    const pump = () => {
+      if (done) return;
+      if (now() >= o.timeMs) { finishRun(); return; }
+      if (driver) driver.pump(spW);
+      if (best && best.sheets.length > 1) {
+        if (now() - bestAt > 8000 && (pump.promotedAt === undefined || pump.promotedAt < bestAt || now() - pump.promotedAt > 20000)) {
+          pump.promotedAt = now();
+          if (typeof ga.promote === 'function') ga.promote(new Set(best.sheets[best.sheets.length - 1].placements.map((p) => p.id)));
+        }
+        if (!compactQueue && !compacting && now() - quietAt > 8000) { compactQueue = best; quietAt = now(); }
+      }
+      if (compactQueue && !compacting) {
+        const w = workers.find((x) => !x.busy);
+        if (w) {
+          w.busy = true; compacting = true;
+          const layout = compactQueue; compactQueue = null; compactLayout = layout;
+          w.postMessage({ type: 'compact', job: ++seq, layout, sheetQueue: job.queue, budget: Math.max(200, Math.min(10000, 1500 + 60 * job.instances.length, o.timeMs - now())) });
+        }
+      }
+      for (const w of workers) {
+        if (w.busy) continue;
+        const ind = ga.population.find((p) => p.fitness === undefined && !p.running);
+        if (!ind) break;
+        ind.running = true; w.busy = true;
+        const id = ++seq;
+        pending.set(id, ind);
+        w.postMessage({ type: 'eval', job: id, order: ind.order.map((i) => (ind.sp && ind.sp[i] ? { id: i, t: job.instances[i].t, r: ind.rot[i] || 0, s: 1 } : { id: i, t: job.instances[i].t, r: ind.rot[i] || 0 })), sheetQueue: job.queue, pat: ind.pat });
+      }
+      if (ga.population.every((p) => p.fitness !== undefined)) {
+        if (ga.trivial) { if (!compactQueue && !compacting && !workers.some((w) => w.busy) && !(driver && driver.waiting(spW))) finishRun(); return; }
+        ga.next(); pump();
+      }
+    };
+    for (let i = 0; i < split.nest; i++) addNest(i);
+    for (let i = 0; i < split.sparrow; i++) {
+      const w = new Worker(__filename, { workerData: { kind: 'sparrow', data: { types: job.types, sheets: job.sheets, cfg, counts: job.counts }, seed: o.seed * 211 + i }, execArgv: ['--no-warnings'] });
+      w.busy = false; w.ready = false; w.index = i; w.runs = 0; w.noFit = 0; w.improved = false;
+      w.on('message', (m) => {
+        if (spOff) return;
+        if (m.type === 'solved') {
+          sp.runs++;
+          if (m.info.fits) sp.fits++;
+          if (m.info.kind) { sp.tasks++; const K = sp.kinds[m.info.kind] || (sp.kinds[m.info.kind] = { tasks: 0, ok: 0, ms: 0 }); K.tasks++; K.ms += m.info.ms; if (m.info.ok) { K.ok++; sp.okTasks++; } }
+          if (o.log && m.info.kind === 'strip') console.log(`    [${(now() / 1000).toFixed(0)} s] w${w.index} strip ${m.info.ok ? 'OK' : 'failed'} after ${(m.info.ms / 1000).toFixed(1)} s, sheets ${m.info.sheets.join('+')} ${m.info.error} ${JSON.stringify(m.info.rejected)}`); else if (o.log && m.info.kind) console.log(`    [${(now() / 1000).toFixed(0)} s] w${w.index} ${m.info.kind} ${m.info.ok ? 'OK' : 'failed'} after ${(m.info.ms / 1000).toFixed(1)} s, ${m.info.seen} candidates, ${m.info.fits} short enough, adopted ${m.info.adopted}${m.info.error ? ', error: ' + m.info.error : ''}${Object.keys(m.info.rejected).length ? ', refused ' + JSON.stringify(m.info.rejected) : ''}`);
+        }
+        if (m.type === 'merged') { if (m.result) sp.merged++; if (o.log) console.log(`    [${(now() / 1000).toFixed(0)} s] w${w.index} merge into a changed best: ${m.result ? 'ok' : 'not possible'}`); }
+        driver.onMessage(spW, w, m);
+      });
+      w.on('error', (e) => stopSparrow(String(e && e.message || e)));
+      spW.push(w);
+    }
+    const guard = setInterval(() => { if (!done && best && now() >= o.timeMs + 15000) finishRun(); }, 1000); // a compaction that overruns
+    pump();
+  });
+}
+
+// ---------- main ----------
+async function main() {
+  const args = process.argv.slice(2);
+  const opt = (k, d) => { const a = args.find((x) => x.startsWith('--' + k + '=')); return a ? a.slice(k.length + 3) : d; };
+  const timeS = +opt('time', 60), threads = +opt('threads', Math.max(2, Math.min(os.cpus().length - 1, 8))), seed = +opt('seed', 1000), mode = opt('sparrow', 'compare'), log = args.includes('--log');
+  if (!['compare', 'on', 'off'].includes(mode)) { console.error('--sparrow=compare|on|off'); process.exit(1); }
+  const which = args.filter((a) => !a.startsWith('--'));
+  const names = !which.length || which.includes('all') ? NAMES : which.includes('multi') ? MULTI_NAMES : which;
+  console.log(`time ${timeS} s per run, ${threads} threads in all, seed ${seed}, sparrow ${mode}${args.includes('--fill') ? ', fill all holes' : ''}`);
+  const rows = [];
+  for (const name of names) {
+    const job = jobOf(name);
+    const bj = { types: job.types, sheets: job.sheets, queue: job.queue, instances: job.instances, cfg: Object.assign({}, job.cfg, { sparrow: true }) };
+    const md = SB.modeOf(bj);
+    const netAll = job.instances.reduce((s, i) => s + netOf(job.types[i.t]), 0);
+    const s0 = job.sheets[job.queue[0]];
+    console.log(`\n== ${name}: ${job.instances.length} parts (${job.types.length} types), ${job.queue.length} x sheet ${s0.bbW.toFixed(0)} x ${s0.bbH.toFixed(0)}, placement ${job.cfg.placement}, spacing ${job.cfg.spacing}, margin ${job.cfg.margin}, rotations ${job.cfg.rotations}, part area ${(100 * netAll / (s0.bbW * s0.bbH)).toFixed(0)}% of the first sheet; sparrow: ${md.mode ? md.mode + ' mode, ' + SB.threadSplit(threads).sparrow + ' of ' + threads + ' threads' : 'not applicable (' + md.why + ')'}`);
+    const vopt = opt('variants', '');
+    const names2 = vopt ? vopt.split(',') : (mode === 'compare' ? ['off', 'worst'] : [mode === 'on' ? 'worst' : 'off']);
+    for (const vn of names2) {
+      const on = vn !== 'off', methods = { off: {}, fill: { fill: true, worst: false, strip: false }, strip: { fill: false, worst: false, strip: true }, both: { fill: true, worst: false, strip: true }, worst: { fill: false, worst: true, strip: true }, 'worst-nostrip': { fill: false, worst: true, strip: false } }[vn];
+      if (!methods) { console.error('unknown variant ' + vn); process.exit(1); }
+      if (on && !md.mode) { console.log('  sparrow on: skipped (not applicable)'); continue; }
+      if (on && md.mode === 'single' && vn !== 'worst' && vn !== 'both') continue;
+      const r = await runOne(job, { seed, timeMs: timeS * 1000, threads, sparrow: on, log, methods });
+      if (opt('dump', '')) { fs.mkdirSync(opt('dump', ''), { recursive: true }); fs.writeFileSync(path.join(opt('dump', ''), `${name}-${vn}-${seed}.json`), JSON.stringify(r.layout)); }
+      const L = r.layout, v = validate(job, L);
+      const placed = job.instances.length - L.unplaced.length;
+      const by = on ? (L.by === 'sparrow' ? 'sparrow' : 'nest') : 'nest';
+      const ps = v.perSheet, lastS = ps[ps.length - 1], earlier = ps.slice(0, -1);
+      const fillEarlier = earlier.length ? earlier.reduce((a, x) => a + x.fill, 0) / earlier.length : null;
+      const row = { name, variant: on ? (vn === 'both' ? 'sparrow on' : 'sparrow ' + vn) : 'sparrow off', effStart: r.startEff, effEnd: r.endEff, placed, total: job.instances.length, sheets: L.sheets.length, used: v.used, lastUsed: lastS ? lastS.used : 0, fillEarlier, unplaced: L.unplaced.length, fitness: L.fitness, util: utilisation(L, job), at: r.bestAt, by, valid: v.ok };
+      rows.push(row);
+      console.log(`  ${row.variant.padEnd(10)} placed ${placed}/${row.total}  sheets ${row.sheets}  last sheet used ${row.lastUsed.toFixed(1)} mm  fill of earlier sheets ${fillEarlier === null ? '-' : (100 * fillEarlier).toFixed(1) + '%'}  unplaced ${row.unplaced}  fitness ${L.fitness.toFixed(3)}  material use ${(100 * row.util).toFixed(1)}%  last improvement ${row.at.toFixed(1)} s  best by ${by}  gens ${r.gens} evals ${r.evals}` +
+        (on ? `  [sparrow ${r.mode}: ${r.split.sparrow} threads, ${r.sp.runs} runs, ${r.sp.adopted} layouts adopted${r.mode === 'multi' ? ', tasks ' + r.sp.okTasks + '/' + r.sp.tasks + ' ok ' + JSON.stringify(r.sp.kinds) + ', merged ' + r.sp.merged : ''}${r.sp.failed ? ', STOPPED: ' + r.sp.failed : ''}]` : ''));
+      const pc = (a) => (a || []).map((x) => (x === null ? "-" : (100 * x).toFixed(1))).join(" / ");
+      console.log(`             sheet efficiency (net area / sheet area, %) at the start: ${pc(row.effStart)}  at the end: ${pc(row.effEnd)}`);
+      console.log(`             check (true outlines, ${ps.length} sheets): ${v.ok ? 'valid' : 'INVALID'}, smallest distance ${v.minDistance === null ? '> cut-off' : v.minDistance.toFixed(3) + ' mm'} (spacing ${job.cfg.spacing}), overlaps ${v.overlaps} (deepest crossing ${(1000 * v.maxDepth).toFixed(1)} um), outside margin ${v.outside}, ${v.checked} close pairs` + (v.errors.length ? '\n               ' + v.errors.join('\n               ') : ''));
+    }
+  }
+  console.log('\nsummary (' + timeS + ' s, ' + threads + ' threads, seed ' + seed + ')');
+  console.log('  job          variant     placed   sheets  last used  earlier fill  unplaced  fitness      material use  last impr.  best by  valid');
+  for (const r of rows) console.log(`  ${r.name.padEnd(12)} ${r.variant.padEnd(10)}  ${`${r.placed}/${r.total}`.padEnd(7)}  ${String(r.sheets).padEnd(6)}  ${`${r.lastUsed.toFixed(1)} mm`.padEnd(9)}  ${(r.fillEarlier === null ? '-' : (100 * r.fillEarlier).toFixed(1) + '%').padEnd(12)}  ${String(r.unplaced).padEnd(8)}  ${r.fitness.toFixed(3).padEnd(11)}  ${`${(100 * r.util).toFixed(1)}%`.padEnd(12)}  ${`${r.at.toFixed(1)} s`.padEnd(9)}  ${r.by.padEnd(7)}  ${r.valid ? 'yes' : 'NO'}`);
+  process.exit(rows.some((r) => !r.valid) ? 1 : 0);
+}
+if (require.main === module) main().catch((e) => { console.error(e); process.exit(1); });
+else module.exports = { jobOf, validate, utilisation, runOne, NAMES, MULTI_NAMES };

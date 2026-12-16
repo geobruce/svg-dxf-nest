@@ -1,0 +1,24 @@
+node_modules/
+.claude/
+
+# local work: debug packages, progress page, benchmark output
+debug/
+progress/
+benchmark/*
+!benchmark/benchmark.js
+!benchmark/esicup/
+benchmark/esicup/results/*.log
+
+# the README uses the .webp versions
+docs/media/*.gif
+docs/media/*.mp4
+
+# examples: only what the app and the tests use
+*.dxfbak
+examples/*.pdf
+examples/*.py
+examples/logos trappist.dxf
+examples/meccano mini nest.dxf
+examples/random test.dxf
+examples/circle pattern.dxf
+examples/octangle.dxf

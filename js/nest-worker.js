@@ -1,25 +1,84 @@
-/* Web worker: evaluates GA individuals (part order + rotations) into a nested layout. */
-importScripts('../lib/clipper.js', 'geometry.js', 'nest-core.js');
-let core = null;
+/* Web worker: evaluates GA individuals (part order + orientations) into a nested layout.
+ * Messages in: init {data}, eval, compact, distribute, check, plan {counts}.
+ * plan -> {type: 'plan', groups: [{k, members: [{t, angle, flip, x, y}]}]}: the sets (cfg.sets).
+ * init -> {type: 'ready', nOri: [genes per type]}: the length of each type's orientation list,
+ *   edge-aligned angles included (cfg.edgeAlign), symmetric duplicates left out; equal to
+ *   GA.orientationCount(orient, rotations, rings, edgeAlign, GA.symmetryOpts(cfg)) in the UI thread.
+ * patterns {budget?} -> {type: 'patterns', result: [{name, density, n}], list}: the pattern candidates (cfg.patterns, see
+ *   core.patterns) of the first sheet; eval's pat is an index into them. list (the full candidates) goes to the other
+ *   workers with setPatterns {si, list} (or init's data.patterns), so all use the same ones (the finders are time-bound).
+ * holes {done, total, parts}: sent while the holes are being filled (init's data.tellHoles), parts = parts in holes so far.
+ * phase {phase, ...}: what the work is at the moment, for the activity panel only (see NestCore onPhase). 'holeIndex', 'holes', 'sets' while a
+ *   plan is made (only from the worker that has init's tellHoles), 'empty', 'room', 'squeeze' (+ sheet) while compact runs.
+ * check -> {type: 'checked', result: {fits: [bool per type], why: [string per type]}, nOri}
+ * Placements carry angle and flip as the truth; r is the index into the type's orientation list,
+ * or -1 for an angle found by edge matching (cfg.edgeMatch) that is not in the list. */
+importScripts('../lib/clipper.js', 'geometry.js', 'minkowski.js', 'ga.js', 'polyomino.js', 'ring-pattern.js', 'nest-core.js');
+let core = null, initData = null;
+// phases of the work (data.onPhase / compact's onPhase), for the activity panel only: {type: 'phase', ...}. Plan phases come from the worker
+// that was asked to tell (init's tellHoles); compaction phases from the worker that compacts, a few a second at most
+let phaseAt = 0, phaseKey = '';
+const phaseSend = (p) => {
+  const now = Date.now(), key = p.phase;
+  if (key === phaseKey && now - phaseAt < 250) return;
+  phaseKey = key; phaseAt = now;
+  self.postMessage(Object.assign({ type: 'phase' }, p));
+};
 self.onmessage = (e) => {
   const m = e.data;
   if (m.type === 'init') {
+    if (m.data.tellHoles) m.data.onHoleProgress = (p) => self.postMessage({ type: 'holes', done: p.done, total: p.total, parts: p.parts });
+    initData = m.data;
     core = NestCore.create(m.data);
-    self.postMessage({ type: 'ready' });
+    self.postMessage({ type: 'ready', nOri: core.nOri });
+  } else if (m.type === 'check') {
+    try {
+      self.postMessage({ type: 'checked', result: core.check(), nOri: core.nOri });
+    } catch (err) {
+      self.postMessage({ type: 'checked', error: String(err && err.stack || err) });
+    }
   } else if (m.type === 'eval') {
     const t0 = performance.now();
     try {
       const onPartial = m.live ? (layout) => self.postMessage({ type: 'partial', job: m.job, layout }) : null;
-      const result = core.evaluate(m.order, m.sheetQueue, onPartial);
+      const result = core.evaluate(m.order, m.sheetQueue, onPartial, !!m.seed, m.pat);
       result.ms = performance.now() - t0;
       self.postMessage({ type: 'result', job: m.job, result });
     } catch (err) {
       self.postMessage({ type: 'error', job: m.job, message: String(err && err.stack || err) });
     }
+  } else if (m.type === 'patterns') {
+    try {
+      const res = core.patterns(m.budget);
+      self.postMessage({ type: 'patterns', result: res.map((p) => ({ name: p.name, density: p.density, n: p.place.length })), list: res });
+    } catch (err) {
+      self.postMessage({ type: 'patterns', result: [], error: String(err && err.stack || err) });
+    }
+  } else if (m.type === 'setPatterns') {
+    core.setPatterns(m.si, m.list);
+  } else if (m.type === 'plan') {
+    // the sets the nesting will use (cfg.sets) for these part counts: [{k, members: [{t, angle,
+    // flip, x, y}]}] (mm, members in the frame of the set), for the start view
+    try {
+      if (initData && initData.tellHoles) initData.onPhase = (p) => self.postMessage(Object.assign({ type: 'phase' }, p));
+      let plan;
+      try { plan = core.setPlan(m.counts); } finally { if (initData) delete initData.onPhase; }
+      const byT = new Map(core.setTypes().map((s) => [s.t, s]));
+      const groups = plan.map((g) => ({ k: g.k, members: byT.get(g.t).members.map((x) => ({ t: x.t, angle: x.angle, flip: x.flip, x: x.x / 1000, y: x.y / 1000 })) }));
+      self.postMessage({ type: 'plan', groups });
+    } catch (err) {
+      self.postMessage({ type: 'plan', error: String(err && err.stack || err) });
+    }
+  } else if (m.type === 'distribute') {
+    try {
+      self.postMessage({ type: 'distributed', result: core.distribute(m.layout) });
+    } catch (err) {
+      self.postMessage({ type: 'distributed', error: String(err && err.stack || err) });
+    }
   } else if (m.type === 'compact') {
     try {
       const onImprove = (r) => self.postMessage({ type: 'improve', job: m.job, result: r });
-      const result = core.compact(m.layout, m.sheetQueue, m.budget, onImprove);
+      const result = core.compact(m.layout, m.sheetQueue, m.budget, onImprove, phaseSend);
       self.postMessage({ type: 'compacted', job: m.job, result });
     } catch (err) {
       self.postMessage({ type: 'compacted', job: m.job, error: String(err && err.stack || err) });

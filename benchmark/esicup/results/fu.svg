@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="888mm" height="1020mm" viewBox="-10 -10 888 1020">
+<rect x="0" y="0" width="868" height="1000" fill="#fff" stroke="#999" stroke-width="0.5"/>
+<line x1="857.753" y1="0" x2="857.753" y2="1000" stroke="#d33" stroke-width="0.5" stroke-dasharray="4 3"/>
+<path d="M368.380,368.380L-0.004,368.380L-0.004,-0.004Z" fill="hsl(190.03200000000004,62%,72%)" stroke="#222" stroke-width="0.4" fill-opacity="0.85"/>
+<path d="M368.380,736.760L-0.004,736.760L-0.004,368.376L368.380,368.376Z" fill="hsl(0,62%,72%)" stroke="#222" stroke-width="0.4" fill-opacity="0.85"/>
+<path d="M236.814,736.756L131.561,999.888L-0.004,999.888L-0.004,736.756Z" fill="hsl(105.048,62%,72%)" stroke="#222" stroke-width="0.4" fill-opacity="0.85"/>
+<path d="M226.238,763.186L594.622,763.186L594.622,1000.004L226.238,1000.004Z" fill="hsl(137.508,62%,72%)" stroke="#222" stroke-width="0.4" fill-opacity="0.85"/>
+<path d="M-0.004,-0.004L368.380,-0.004L184.188,184.188Z" fill="hsl(20.064000000000078,62%,72%)" stroke="#222" stroke-width="0.4" fill-opacity="0.85"/>
+<path d="M588.203,763.190L351.385,763.190L588.203,394.806Z" fill="hsl(242.55600000000004,62%,72%)" stroke="#222" stroke-width="0.4" fill-opacity="0.85"/>
+<path d="M499.940,-0.004L499.940,368.380L184.182,184.188Z" fill="hsl(327.5400000000001,62%,72%)" stroke="#222" stroke-width="0.4" fill-opacity="0.85"/>
+<path d="M499.936,-0.004L763.068,-0.004L763.068,263.128L499.936,368.380Z" fill="hsl(275.016,62%,72%)" stroke="#222" stroke-width="0.4" fill-opacity="0.85"/>
+<path d="M588.199,464.637L588.199,333.071L825.017,333.071L825.017,464.637Z" fill="hsl(157.57200000000012,62%,72%)" stroke="#222" stroke-width="0.4" fill-opacity="0.85"/>
+<path d="M857.753,990.896L594.621,990.896L594.621,727.764L857.753,727.764Z" fill="hsl(52.524,62%,72%)" stroke="#222" stroke-width="0.4" fill-opacity="0.85"/>
+<path d="M857.753,727.768L594.621,727.768L594.621,464.636L857.753,464.636Z" fill="hsl(52.524,62%,72%)" stroke="#222" stroke-width="0.4" fill-opacity="0.85"/>
+<path d="M368.376,302.595L578.881,407.848L368.376,513.100Z" fill="hsl(295.08000000000015,62%,72%)" stroke="#222" stroke-width="0.4" fill-opacity="0.85"/>
+</svg>

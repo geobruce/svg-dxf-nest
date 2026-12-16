@@ -39,3 +39,4 @@ for(const sh of res.sheets){
   console.log('sheet',sh.si,'parts',ps.length, ps.map(p=>`${p.t}@${p.x.toFixed(1)},${p.y.toFixed(1)}r${p.angle}`).join(' '));
 }
 console.log(bad?'FAIL '+bad:'OK no overlaps');
+if(bad)process.exitCode=1;

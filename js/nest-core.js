@@ -15,6 +15,10 @@
   'use strict';
   const CL = root.ClipperLib || (typeof require !== 'undefined' ? require('../lib/clipper.js') : null);
   const Geo = root.Geo || (typeof require !== 'undefined' ? require('./geometry.js') : null);
+  const Mink = root.Minkowski || (typeof require !== 'undefined' ? require('./minkowski.js') : null);
+  const Polyo = root.Polyomino || (typeof require !== 'undefined' ? require('./polyomino.js') : null); // exact cover on a grid (patterns)
+  const RingP = root.RingPattern || (typeof require !== 'undefined' ? require('./ring-pattern.js') : null); // pinwheel on a symmetric sheet (patterns)
+  const GAh = root.GA || (typeof require !== 'undefined' ? require('./ga.js') : null); // orientation lists, hulls
 
   const SCALE = 1000;   // 1 unit = 1 micron
   const EPS = 4;        // tolerance (microns) so exact fits survive integer rounding
@@ -53,6 +57,15 @@
     co.Execute(out, delta);
     return CL.Clipper.PolyTreeToPaths(out);
   }
+  // grow by delta with round joins; arc vertices sit on the circle and the chords dip inside it by
+  // up to the arc tolerance, so grow that much more to never undercut the spacing
+  function roundGrow(paths, delta, arcTol) { // arcTol in microns
+    const co = new CL.ClipperOffset(2, arcTol);
+    co.AddPaths(paths, CL.JoinType.jtRound, CL.EndType.etClosedPolygon);
+    const out = new CL.PolyTree();
+    co.Execute(out, delta + arcTol);
+    return CL.Clipper.PolyTreeToPaths(out);
+  }
   // drop numerical needles (mean thickness under ~1 micron) that Clipper leaves after differences
   function thick(p) {
     if (p.length < 3) return false;
@@ -83,53 +96,268 @@
   }
 
   function create(data) {
-    const cfg = Object.assign({ spacing: 0, margin: 0, rotations: 4, trueShape: true, partInPart: true, tolerance: 0.3, placement: 'gravity' }, data.cfg || {});
-    const types = data.types;     // [{rings:[[ [x,y] ]], area}]
+    const cfg = Object.assign({ spacing: 0, margin: 0, rotations: 4, trueShape: true, partInPart: true, tolerance: 0.3, placement: 'gravity', patterns: true }, data.cfg || {});
+    const types = data.types.slice(); // [{rings:[[ [x,y] ]], area}] (+ set types, see "Sets")
     const sheets = data.sheets;   // [{rings, area}]
     const prepCache = new Map();
     const nfpCache = new Map();
-    const ifpCache = new Map();
     const sheetPrepCache = new Map();
     const stats = { nfp: 0, nfpHits: 0 };
     const angles = [];
     const nRot = Math.max(1, cfg.rotations | 0);
     for (let i = 0; i < nRot; i++) angles.push((360 / nRot) * i);
 
-    function simplifyRings(rings) {
-      let changed = false;
-      const out = rings.map((r) => { const s = Geo.simplifyRing(r, cfg.tolerance); if (s.length !== r.length) changed = true; return s; });
-      return { rings: out, changed };
+    /* Orientations. Every type has a list of {angle, flip} (its own rotation count, then the
+     * mirrored copies when flip is allowed, then with cfg.edgeAlign the angles that turn its long
+     * convex-hull edges parallel to a rotation step: GA.orientationList); a placement's r is an
+     * index into that list, or -1 for an angle found by edge matching (cfg.edgeMatch), which is
+     * not in the list: placement.angle / flip are the truth. A sheet with a grain may allow only
+     * part of the list (allowedOn). A GA gene g picks list[g % n], or, when the sheet forbids that
+     * one, allowed[g % allowed.length]. */
+    const typeRot = [], canonSteps = [], oris = [], nOri = []; // typeRot: rotation count (1 = no turning); canonSteps: steps per full turn
+    for (let t = 0; t < types.length; t++) {
+      const o = types[t].orient || {};
+      const n = o.rotations ? Math.max(1, o.rotations | 0) : nRot;
+      const list = GAh.orientationList(types[t].rings, o, nRot, !!cfg.edgeAlign, GAh.symmetryOpts(cfg)).map((x) => ({ angle: x.angle, flip: x.flip, edge: !!x.edge, extra: !!(x.sym || x.fill) }));
+      typeRot.push(n); canonSteps.push(GAh.rotationSteps(types[t].rings, o, nRot, GAh.symmetryOpts(cfg))); oris.push(list); nOri.push(list.length);
+    }
+    const mod180 = (a) => ((a % 180) + 180) % 180;
+    const grainOf = (v) => (v === null || v === undefined || v === '' || !isFinite(+v) ? null : +v);
+    const allowedCache = [];
+    function allowedOn(t, si) {
+      let per = allowedCache[si];
+      if (!per) per = allowedCache[si] = [];
+      let L = per[t];
+      if (L) return L;
+      const list = oris[t];
+      const gp = grainOf(types[t].orient && types[t].orient.grain), gs = grainOf(sheets[si].grain);
+      L = [];
+      for (let o = 0; o < list.length; o++) {
+        if (gp !== null && gs !== null) {
+          // part grain after mirror (x -> -x turns direction g into -g) and rotation
+          const d = mod180(list[o].angle + (list[o].flip ? -gp : +gp) - gs);
+          if (Math.min(d, 180 - d) > 0.5) continue;
+        }
+        L.push(o);
+      }
+      L.full = L.length === list.length;
+      per[t] = L;
+      return L;
+    }
+    // orientation index used on sheet si for gene g (-1: the type can't go on that sheet)
+    function pickOri(t, si, g) {
+      const L = allowedOn(t, si);
+      if (!L.length) return -1;
+      g = Math.max(0, g | 0); // (r = -1: an edge-matched placement re-placed by compact)
+      const o = g % nOri[t];
+      if (L.full || L.indexOf(o) >= 0) return o;
+      return L[g % L.length];
+    }
+    // grain rule for any angle (as allowedOn)
+    function grainOk(t, si, angle, flip) {
+      const gp = grainOf(types[t].orient && types[t].orient.grain), gs = grainOf(sheets[si].grain);
+      if (gp === null || gs === null) return true;
+      const d = mod180(angle + (flip ? -gp : +gp) - gs);
+      return Math.min(d, 180 - d) <= 0.5;
     }
 
-    // Prepared (offset + rotated) part polygon in integer coords
-    function prep(t, r) {
-      const key = t * 64 + r;
-      let p = prepCache.get(key);
+    /* Simplify oriented integer rings (outer positive, holes negative) to within the curve
+     * tolerance, never moving material inward (grow = true: parts) or never outward (grow = false:
+     * sheets). The result always contains (or is contained in) the exact shape, so no blanket
+     * tolerance has to be added to the spacing. */
+    function simplifyMaterial(paths, grow) {
+      const tol = cfg.tolerance * SCALE;
+      if (!(tol > 0)) return paths;
+      const out = [];
+      for (const ring of paths) {
+        const isHole = !CL.Clipper.Orientation(ring);
+        const Q = isHole ? ring.slice().reverse() : ring; // positive region (material or void)
+        const S = simplifyOneSided(Q, tol, grow !== isHole);
+        out.push(isHole ? S.reverse() : S);
+      }
+      return out;
+    }
+
+    // Q positive ring; out = true: result contains Q, else result inside Q. Both within ~tol.
+    function simplifyOneSided(Q, tol, outward) {
+      const n = Q.length;
+      if (n < 5) return Q.slice();
+      // Douglas-Peucker on the closed ring (split at vertex 0 and the farthest vertex)
+      let far = 0, fd = -1;
+      for (let i = 1; i < n; i++) { const d = (Q[i].X - Q[0].X) ** 2 + (Q[i].Y - Q[0].Y) ** 2; if (d > fd) { fd = d; far = i; } }
+      const keep = new Uint8Array(n);
+      keep[0] = keep[far] = 1;
+      // split while the points spread over more than tol across the chord: after the edge is
+      // shifted to cover the outermost point, the innermost one is that spread away
+      const stack = [[0, far], [far, n]];
+      while (stack.length) {
+        const [s, e] = stack.pop();
+        const a = Q[s], b = Q[e % n];
+        const dx = b.X - a.X, dy = b.Y - a.Y, len = Math.hypot(dx, dy);
+        let idx = -1, lo = 0, hi = 0, dm = -1;
+        for (let i = s + 1; i < e; i++) {
+          const p = Q[i];
+          let d;
+          if (len) d = ((p.X - a.X) * dy - (p.Y - a.Y) * dx) / len; // signed, right side positive
+          else d = Math.hypot(p.X - a.X, p.Y - a.Y);
+          if (d < lo) lo = d; if (d > hi) hi = d;
+          const ad = Math.abs(d);
+          if (ad > dm) { dm = ad; idx = i; }
+        }
+        // also split chords that leave their points behind (projection outside the chord)
+        if (idx >= 0 && (hi - lo > tol || !len)) { keep[idx] = 1; stack.push([s, idx], [idx, e]); }
+      }
+      const K = []; for (let i = 0; i < n; i++) if (keep[i]) K.push(i);
+      if (K.length === n || K.length < 3) return Q.slice();
+      // shift every kept edge sideways just far enough to cover the vertices it replaced
+      const m = K.length, sgn = outward ? 1 : -1;
+      const lines = [];
+      for (let k = 0; k < m; k++) {
+        const i0 = K[k], i1 = K[(k + 1) % m], a = Q[i0], b = Q[i1];
+        const dx = b.X - a.X, dy = b.Y - a.Y, len = Math.hypot(dx, dy) || 1;
+        const nx = (sgn * dy) / len, ny = (-sgn * dx) / len; // right of a CCW edge = outside
+        let d = 0;
+        for (let i = i0 + 1; i !== (i1 === 0 ? n : i1); i++) { const p = Q[i % n]; d = Math.max(d, (p.X - a.X) * nx + (p.Y - a.Y) * ny); }
+        if (d > 0) d += 2; // 2 microns so rounding never leaves an original vertex poking through
+        lines.push({ a, dx, dy, nx, ny, d });
+      }
+      // new vertex on the corner bisector, at least as far out as both shifted edges
+      // (then every new edge lies beyond its shifted line, so it covers what it replaced)
+      const res = [];
+      for (let k = 0; k < m; k++) {
+        const L0 = lines[(k + m - 1) % m], L1 = lines[k], v = L1.a;
+        const d = Math.max(L0.d, L1.d);
+        if (!d) { res.push(v); continue; }
+        let bx = L0.nx + L1.nx, by = L0.ny + L1.ny;
+        const bl = Math.hypot(bx, by);
+        const cosh = bl / 2; // cos of half the turn between the edge normals
+        if (cosh > 0.35) {
+          bx /= bl; by /= bl;
+          const h = d / cosh;
+          let x = v.X + bx * h, y = v.Y + by * h;
+          // the exact crossing of the two shifted edges is tighter when it is not far away
+          const den = L0.dx * L1.dy - L0.dy * L1.dx;
+          if (den) {
+            const p0x = v.X + L0.nx * L0.d, p0y = v.Y + L0.ny * L0.d, p1x = v.X + L1.nx * L1.d, p1y = v.Y + L1.ny * L1.d;
+            const t = ((p1x - p0x) * L1.dy - (p1y - p0y) * L1.dx) / den;
+            const ix = p0x + t * L0.dx, iy = p0y + t * L0.dy;
+            if (Math.hypot(ix - v.X, iy - v.Y) < h) { x = ix; y = iy; }
+          }
+          res.push({ X: Math.round(x), Y: Math.round(y) });
+        } else { // sharp corner: step between the two shifted edges
+          res.push({ X: Math.round(v.X + L0.nx * d), Y: Math.round(v.Y + L0.ny * d) });
+          res.push({ X: Math.round(v.X + L1.nx * d), Y: Math.round(v.Y + L1.ny * d) });
+        }
+      }
+      // safety net: exact containment whatever the rounding / corner cases did
+      const c = new CL.Clipper();
+      c.AddPath(res, CL.PolyType.ptSubject, true);
+      c.AddPath(Q, CL.PolyType.ptClip, true);
+      const o = new CL.Paths();
+      c.Execute(outward ? CL.ClipType.ctUnion : CL.ClipType.ctIntersection, o, CL.PolyFillType.pftNonZero, CL.PolyFillType.pftNonZero);
+      let best = null;
+      for (const p of o) if (CL.Clipper.Orientation(p) && (!best || pathArea(p) > pathArea(best))) best = p;
+      if (!best) return Q.slice();
+      const cl = CL.Clipper.CleanPolygon(best, 1.5);
+      return cl.length >= 3 ? cl : best;
+    }
+
+    // Prepared (offset + mirrored + rotated) part polygon in integer coords, for orientation o of
+    // the type's list
+    const prepByIdx = types.map(() => []);
+    function prep(t, o) {
+      let p = prepByIdx[t][o];
       if (p) return p;
+      if (!oris[t][o]) return prep(t, ((o | 0) % nOri[t] + nOri[t]) % nOri[t]);
+      const ori = oris[t][o];
+      p = prepAt(t, ori.angle, ori.flip);
+      if (p.dyn) { p.dyn = false; dynPreps--; }
+      p.r = o;
+      prepByIdx[t][o] = p;
+      return p;
+    }
+    // prepared shape of a placement {t, r, angle, flip} (r = -1 or stale: angle / flip decide)
+    function prepOf(p) {
+      const o = oris[p.t][p.r];
+      if (o && (p.angle === undefined || (o.flip === !!p.flip && Math.abs(canonAngle(p.t, o.angle) - canonAngle(p.t, p.angle)) < 1e-6))) return prep(p.t, p.r);
+      return prepAt(p.t, p.angle || 0, !!p.flip);
+    }
+    /* Shapes at angles outside the orientation lists (edge matching, rotation-relative NFPs) are
+     * kept in a bounded cache: past PREP_CAP the least recently used half is dropped. Their NFPs
+     * live in a bounded LRU too (NFP_DYN_CAP entries). */
+    const PREP_CAP = 600, NFP_DYN_CAP = 6000;
+    let dynPreps = 0, useClock = 0;
+    const nfpDyn = new Map();
+    function evictPreps() {
+      const dyn = [];
+      for (const [k, p] of prepCache) if (p.dyn) dyn.push([k, p]);
+      dyn.sort((a, b) => a[1].use - b[1].use);
+      for (let i = 0; i < dyn.length / 2; i++) { prepCache.delete(dyn[i][0]); dynPreps--; }
+      stats.prepEvict = (stats.prepEvict || 0) + 1;
+    }
+    function nfpRemember(key, A, B, res) {
+      nfpCache.set(key, res);
+      if (A.r >= 0 && B.r >= 0) return;
+      nfpDyn.set(key, true);
+      if (nfpDyn.size > NFP_DYN_CAP) {
+        let k = 0;
+        for (const old of nfpDyn.keys()) { if (k++ >= NFP_DYN_CAP / 4) break; nfpDyn.delete(old); nfpCache.delete(old); }
+        stats.nfpEvict = (stats.nfpEvict || 0) + 1;
+      }
+    }
+    // any angle (the rotation-relative NFP cache needs differences of angles); angles that are
+    // multiples of the type's step use exactly the value of the list so the rounding matches
+    let prepUid = 0;
+    function canonAngle(t, a) {
+      const n = canonSteps[t], step = 360 / n;
+      a = ((a % 360) + 360) % 360;
+      const k = Math.round(a / step);
+      if (Math.abs(a - k * step) < 1e-7) return (360 / n) * (k % n);
+      a = Math.round(a * 1e9) / 1e9;
+      return a >= 360 ? 0 : a;
+    }
+    function prepAt(t, angle, flip) {
+      angle = canonAngle(t, angle);
+      flip = !!flip;
+      const key = t + '|' + angle + '|' + (flip ? 1 : 0);
+      let p = prepCache.get(key);
+      if (p) { p.use = ++useClock; return p; }
       const type = types[t];
       let base = type._base;
       if (!base) {
-        const s = simplifyRings(type.rings);
-        const paths = orient(s.rings.map(toPath));
-        let delta = (cfg.spacing / 2 + (s.changed ? cfg.tolerance : 0)) * SCALE;
-        let off = delta ? offsetPaths(paths, delta) : paths;
+        const paths = simplifyMaterial(orient(type.rings.map(toPath)), true);
+        let delta = (cfg.spacing / 2) * SCALE;
+        // round joins: the true offset (a mitre sticks out up to 2x at sharp corners, so two
+        // sharp corners facing each other would be kept much further apart than the spacing)
+        // arcs as fine as half the curve tolerance (5..25 microns): finer only costs points
+        const arcTol = Math.max(5, Math.min(25, (cfg.tolerance * SCALE) / 2));
+        let off = delta ? roundGrow(paths, delta, arcTol) : paths;
         let polys = polyTreeOf(off);
         // keep the biggest outer (offsetting never splits an outer, but be defensive)
         polys.sort((a, b) => pathArea(b[0]) - pathArea(a[0]));
         let rings = polys[0] || paths;
-        if (!cfg.partInPart || !cfg.trueShape) rings = [rings[0]];
+        // type.noFill (per part: "holes may be filled" off): its holes count as solid
+        if (!cfg.partInPart || !cfg.trueShape || type.noFill) rings = [rings[0]];
         base = type._base = rings;
       }
-      const ang = angles[r] * Math.PI / 180, c = Math.cos(ang), s = Math.sin(ang);
-      let rings = base.map((ring) => ring.map((q) => ({ X: Math.round(q.X * c - q.Y * s), Y: Math.round(q.X * s + q.Y * c) })));
+      const ang = angle * Math.PI / 180, c = Math.cos(ang), s = Math.sin(ang);
+      let rings;
+      if (flip) { // x -> -x, then rotate; mirroring reverses every ring, so reverse them back
+        rings = base.map((ring) => {
+          const n = ring.length, out = new Array(n);
+          for (let i = 0; i < n; i++) { const q = ring[n - 1 - i]; out[i] = { X: Math.round(-q.X * c - q.Y * s), Y: Math.round(-q.X * s + q.Y * c) }; }
+          return out;
+        });
+      } else rings = base.map((ring) => ring.map((q) => ({ X: Math.round(q.X * c - q.Y * s), Y: Math.round(q.X * s + q.Y * c) })));
       if (!cfg.trueShape) {
         const b = pathsBBox(rings);
         rings = [[{ X: b.minX, Y: b.minY }, { X: b.maxX, Y: b.minY }, { X: b.maxX, Y: b.maxY }, { X: b.minX, Y: b.maxY }]];
         rings = orient(rings);
       }
       const bb = pathsBBox(rings);
-      p = { t, r, angle: angles[r], rings, bb, area: solidArea(rings), convex: rings.length === 1 && Geo.isConvex(rings[0].map((q) => [q.X, q.Y])) };
+      p = { t, r: -1, angle, flip, uid: prepUid++, rings, bb, area: solidArea(rings), convex: rings.length === 1 && Geo.isConvex(rings[0].map((q) => [q.X, q.Y])), ifps: [], dyn: true, use: ++useClock };
       prepCache.set(key, p);
+      if (++dynPreps > PREP_CAP) evictPreps();
       return p;
     }
 
@@ -137,10 +365,24 @@
       let s = sheetPrepCache.get(si);
       if (s) return s;
       const sh = sheets[si];
-      const simp = simplifyRings(sh.rings);
-      const paths = orient(simp.rings.map(toPath));
-      const delta = (cfg.spacing / 2 - cfg.margin - (simp.changed ? cfg.tolerance : 0)) * SCALE;
-      const off = delta ? offsetPaths(paths, delta) : paths;
+      const paths = simplifyMaterial(orient(sh.rings.map(toPath)), false);
+      const delta = (cfg.spacing / 2 - cfg.margin) * SCALE;
+      let off = delta ? offsetPaths(paths, delta) : paths;
+      // keepouts (no-cut zones): every part keeps cfg.keepoutGap away from them (default: the larger
+      // of part spacing and edge margin). Parts are already grown by spacing/2, so the keepout is
+      // grown by the rest (round joins: the true distance), after an outward-only simplification.
+      const kos = (sh.keepouts || []).filter((r) => r && r.length >= 3).map((r) => {
+        const p = toPath(r);
+        return CL.Clipper.Orientation(p) ? p : p.reverse();
+      }).filter((p) => Math.abs(pathArea(p)) > 0);
+      if (kos.length) {
+        const kGap = cfg.keepoutGap != null && isFinite(cfg.keepoutGap) ? Math.max(0, +cfg.keepoutGap) : Math.max(cfg.spacing, cfg.margin);
+        const grow = (kGap - cfg.spacing / 2) * SCALE;
+        let ko = simplifyMaterial(kos, true);
+        if (grow > 0) ko = roundGrow(ko, grow, 10);
+        else if (grow < 0) ko = offsetPaths(ko, grow);
+        if (ko.length) off = clip(off, ko, CL.ClipType.ctDifference);
+      }
       const polys = polyTreeOf(off);
       const rings = [].concat(...polys);
       const bb = pathsBBox(rings.length ? rings : paths);
@@ -181,11 +423,44 @@
       return Math.abs(pathArea(path)) > 0 ? [path] : [[...path]];
     }
 
+    // convex pieces of a ring (cached on the ring) and of its point reflection
+    function piecesOf(ring) {
+      if (ring._pcs === undefined) {
+        const c = Mink.clean(ring);
+        ring._pcs = c ? Mink.convexParts(c) : null;
+      }
+      return ring._pcs;
+    }
+    function negPiecesOf(ring) {
+      if (ring._npcs === undefined) {
+        const p = piecesOf(ring);
+        ring._npcs = p ? p.map((k) => k.map((q) => ({ X: -q.X, Y: -q.Y }))) : null;
+      }
+      return ring._npcs;
+    }
+    const neg = (ring) => ring.map((q) => ({ X: -q.X, Y: -q.Y }));
+
     // translations t with ring B + t inside the region bounded by ring R (any shapes)
     function innerFit(R, B, Rconvex, Bconvex) {
       const rb = pathsBBox([R]), bb = pathsBBox([B]);
       if (rb.maxX - rb.minX < bb.maxX - bb.minX || rb.maxY - rb.minY < bb.maxY - bb.minY) return [];
       if (Rconvex && Bconvex) return erodeConvex(R, B);
+      // fast path: t is blocked when B + t reaches outside R, i.e. t in (box \ R) (+) (-B);
+      // the fit region is the bounding-box range of t minus that
+      const Rc = Mink && Mink.clean(R);
+      let blocked = null;
+      if (Rc) {
+        const pad = 1000;
+        const box = [{ X: rb.minX - pad, Y: rb.minY - pad }, { X: rb.maxX + pad, Y: rb.minY - pad }, { X: rb.maxX + pad, Y: rb.maxY + pad }, { X: rb.minX - pad, Y: rb.maxY + pad }];
+        const outside = [box, Rc.slice().reverse()];
+        blocked = Mink.sumConv(outside, neg(B));
+        if (!blocked) { const nb = negPiecesOf(B); blocked = nb ? Mink.sum(outside, null, nb) : null; }
+      }
+      if (blocked) {
+        const x0 = rb.minX - bb.minX, x1 = rb.maxX - bb.maxX, y0 = rb.minY - bb.minY, y1 = rb.maxY - bb.maxY;
+        const rect = [{ X: x0, Y: y0 }, { X: x1, Y: y0 }, { X: x1, Y: y1 }, { X: x0, Y: y1 }];
+        return clip([rect], blocked, CL.ClipType.ctDifference);
+      }
       const band = new CL.Paths();
       const c = new CL.Clipper();
       c.AddPaths(CL.Clipper.Minkowski(B, R, false, true), CL.PolyType.ptSubject, true);
@@ -197,20 +472,30 @@
 
     function ringConvex(r) { if (r._cvx === undefined) r._cvx = Geo.isConvex(r.map((q) => [q.X, q.Y])); return r._cvx; }
 
-    // Region of translations of B (in A's frame) where B overlaps A:
-    // filled outline NFP minus "B sits in a hole of A" minus "A sits in a hole of B"
-    function nfp(A, B) {
-      const key = A.t + ':' + A.r + ':' + B.t + ':' + B.r;
-      let res = nfpCache.get(key);
-      if (res) { stats.nfpHits++; return res; }
-      stats.nfp++;
-      const Ao = A.rings[0], Bo = B.rings[0];
+    // A (+) (-B), splitting whichever ring needs fewer convex pieces; null when splitting fails
+    function fastNfp(Ao, Bo) {
+      const A0 = Mink.clean(Ao);
+      const conv = A0 && Mink.sumConv(A0, neg(Bo)); // full convolution: fastest
+      if (conv) return conv;
+      stats.convFallback = (stats.convFallback || 0) + 1;
+      const pa = piecesOf(Ao), pb = piecesOf(Bo);
+      if (!pa || !pb) return null;
+      const A = Mink.clean(Ao), Bn = Mink.clean(neg(Bo));
+      if (!A || !Bn) return null;
+      return pb.length <= pa.length ? Mink.sum(A, null, negPiecesOf(Bo)) : Mink.sum(Bn, null, pa);
+    }
+
+    // A (+) (-B) of two outer outlines: the filled NFP
+    function outlineNfp(Ao, Bo) {
+      let res;
       if (ringConvex(Ao) && ringConvex(Bo)) {
         const pts = [];
         for (const a of Ao) for (const b of Bo) pts.push([a.X - b.X, a.Y - b.Y]);
         let hull = Geo.convexHull(pts).map((q) => ({ X: q[0], Y: q[1] }));
         if (!CL.Clipper.Orientation(hull)) hull.reverse();
         res = [hull];
+      } else if (Mink && (res = fastNfp(Ao, Bo))) {
+        // done: A (+) (-B) by convolution with convex pieces
       } else {
         const c = new CL.Clipper();
         c.AddPaths(CL.Clipper.Minkowski(Bo, Ao, false, true), CL.PolyType.ptSubject, true);
@@ -220,6 +505,45 @@
         res = new CL.Paths();
         c.Execute(CL.ClipType.ctUnion, res, CL.PolyFillType.pftNonZero, CL.PolyFillType.pftNonZero);
       }
+      return res;
+    }
+
+    // Region of translations of B (in A's frame) where B overlaps A:
+    // filled outline NFP minus "B sits in a hole of A" minus "A sits in a hole of B"
+    function nfp(A, B) {
+      const key = A.uid * 67108864 + B.uid; // uids < 2^26 (2^52 keys)
+      let res = nfpCache.get(key);
+      if (res) {
+        stats.nfpHits++;
+        if (nfpDyn.has(key)) { nfpDyn.delete(key); nfpDyn.set(key, true); }
+        return res;
+      }
+      if (cfg.trueShape && A.angle !== 0) {
+        // only the relative rotation matters: rotate the NFP of (A at 0°, B at angleB - angleA)
+        // (mirror-then-rotate parts stay mirror-then-rotate parts when the whole scene turns).
+        // canonAngle rounds the relative angle (to 1e-9 degrees, or exactly a list step) so float
+        // noise of the subtraction never makes a new cache entry.
+        const base = nfp(prepAt(A.t, 0, A.flip), prepAt(B.t, B.angle - A.angle, B.flip));
+        const ang = A.angle * Math.PI / 180, c = Math.cos(ang), s = Math.sin(ang);
+        res = base.map((p) => p.map((q) => ({ X: Math.round(q.X * c - q.Y * s), Y: Math.round(q.X * s + q.Y * c) })));
+        res.bb = pathsBBox(res);
+        stats.nfpRot = (stats.nfpRot || 0) + 1;
+        nfpRemember(key, A, B, res);
+        return res;
+      }
+      if (cfg.trueShape && A.flip) {
+        // mirror the whole scene: A becomes unmirrored, B (mirror, rotate by a) becomes
+        // (no mirror / mirror, rotate by -a); mirror the NFP back and restore ring orientation
+        const base = nfp(prepAt(A.t, 0, false), prepAt(B.t, -B.angle, !B.flip));
+        res = base.map((p) => { const n = p.length, o = new Array(n); for (let i = 0; i < n; i++) { const q = p[n - 1 - i]; o[i] = { X: -q.X, Y: q.Y }; } return o; });
+        res.bb = pathsBBox(res);
+        stats.nfpMir = (stats.nfpMir || 0) + 1;
+        nfpRemember(key, A, B, res);
+        return res;
+      }
+      stats.nfp++;
+      const Ao = A.rings[0], Bo = B.rings[0];
+      res = outlineNfp(Ao, Bo);
       const free = [];
       for (let i = 1; i < A.rings.length; i++) {
         for (const p of innerFit(A.rings[i], Bo, ringConvex(A.rings[i]), ringConvex(Bo))) free.push(p);
@@ -232,14 +556,13 @@
       res = offsetPaths(res, -EPS);
       res = res.filter((p) => p.length > 2);
       res.bb = pathsBBox(res);
-      nfpCache.set(key, res);
+      nfpRemember(key, A, B, res);
       return res;
     }
 
     // Region of translations of B where B fits inside the sheet
     function ifp(si, B) {
-      const key = si + ':' + B.t + ':' + B.r;
-      let res = ifpCache.get(key);
+      let res = B.ifps[si];
       if (res) return res;
       const S = prepSheet(si);
       if (!S.rings.length) res = [];
@@ -247,7 +570,9 @@
         const x0 = S.bb.minX - B.bb.minX - EPS, x1 = S.bb.maxX - B.bb.maxX + EPS;
         const y0 = S.bb.minY - B.bb.minY - EPS, y1 = S.bb.maxY - B.bb.maxY + EPS;
         res = (x1 <= x0 || y1 <= y0) ? [] : [[{ X: x0, Y: y0 }, { X: x1, Y: y0 }, { X: x1, Y: y1 }, { X: x0, Y: y1 }]];
-      } else {
+      } else if (S.bb.maxX - S.bb.minX < B.bb.maxX - B.bb.minX || S.bb.maxY - S.bb.minY < B.bb.maxY - B.bb.minY) {
+        res = [];
+      } else if (!(res = ifpConv(S, B))) {
         const b0 = B.rings[0][0];
         const c = new CL.Clipper();
         for (const rs of S.rings) for (const rb of B.rings) c.AddPaths(CL.Clipper.Minkowski(rb, rs, false, true), CL.PolyType.ptSubject, true);
@@ -263,8 +588,44 @@
         res = clip(solid, band, CL.ClipType.ctDifference).filter(thick);
       }
       res.bb = pathsBBox(res);
-      ifpCache.set(key, res);
+      B.ifps[si] = res;
       return res;
+    }
+
+    /* Inner fit by convolution (as innerFit): t is blocked when B + t reaches outside the usable
+     * region. Outside = (box minus every outer ring) plus the holes (sheet holes, keepouts) as
+     * islands. Islands may sit inside a hole of B, so those translations are taken back out of
+     * each island's blocked region. Returns null when the convolution degenerates. */
+    function ifpConv(S, B) {
+      if (!Mink) return null;
+      const Bo = B.rings[0], nB = neg(Bo);
+      const sb = S.bb, pad = 1000;
+      const box = [{ X: sb.minX - pad, Y: sb.minY - pad }, { X: sb.maxX + pad, Y: sb.minY - pad }, { X: sb.maxX + pad, Y: sb.maxY + pad }, { X: sb.minX - pad, Y: sb.maxY + pad }];
+      const outside = [box], islands = [];
+      for (const r of S.rings) {
+        const c = Mink.clean(r); // positive copy
+        if (!c) continue;
+        if (CL.Clipper.Orientation(r)) outside.push(c.slice().reverse()); else islands.push(c);
+      }
+      let blocked = Mink.sumConv(outside, nB);
+      if (!blocked) return null;
+      blocked = blocked.slice();
+      for (const h of islands) {
+        let hb = Mink.sumConv(h, nB);
+        if (!hb) return null;
+        if (B.rings.length > 1) { // island inside a hole of B: free
+          const free = [];
+          for (let i = 1; i < B.rings.length; i++) {
+            for (const p of innerFit(B.rings[i], h, ringConvex(B.rings[i]), ringConvex(h))) free.push(p.map((q) => ({ X: -q.X, Y: -q.Y })));
+          }
+          if (free.length) hb = clip(hb, free.map((p) => (CL.Clipper.Orientation(p) ? p : p.slice().reverse())), CL.ClipType.ctDifference);
+        }
+        for (const p of hb) blocked.push(p);
+      }
+      const x0 = sb.minX - B.bb.minX, x1 = sb.maxX - B.bb.maxX, y0 = sb.minY - B.bb.minY, y1 = sb.maxY - B.bb.maxY;
+      if (x1 < x0 || y1 < y0) return [];
+      const rect = [{ X: x0, Y: y0 }, { X: x1, Y: y0 }, { X: x1, Y: y1 }, { X: x0, Y: y1 }];
+      return clip([rect], blocked, CL.ClipType.ctDifference).filter(thick);
     }
 
     function bbOverlap(a, b) { return a.minX < b.maxX && a.maxX > b.minX && a.minY < b.maxY && a.maxY > b.minY; }
@@ -275,62 +636,309 @@
       const w = maxX - minX, h = maxY - minY;
       const sw = S.bb.maxX - S.bb.minX || 1, sh = S.bb.maxY - S.bb.minY || 1;
       if (cfg.placement === 'box') return (w * h) / (sw * sh) + (x / sw) * 1e-3 + (y / sh) * 1e-4;
-      if (cfg.placement === 'gravity-y') return (h * 2) / sh + w / sw + (y / sh) * 1e-3;
-      return (w * 2) / sw + h / sh + (x / sw) * 1e-3 + (y / sh) * 1e-5;
+      // gravity: the length along the gravity axis is measured against the sheet's short side, the
+      // width across it against the long side, whichever way the sheet lies. A mm of length then
+      // always costs at least twice a mm of width, so the parts fill the width first; measured
+      // against the sheet's own sides, gravity along the long side of a long sheet weighed both
+      // about the same and built a narrow column down the sheet
+      const sm = Math.min(sw, sh), sl = Math.max(sw, sh);
+      if (cfg.placement === 'gravity-y') return (h * 2) / sm + w / sl + (y / sh) * 1e-3;
+      return (w * 2) / sm + h / sl + (x / sw) * 1e-3 + (y / sh) * 1e-5;
     }
 
     /* Try to put part instance (type t, preferred rotation r) on sheet state ss.
      * Returns placement or null. */
-    function placeOne(ss, t, r, rotFallback, forceAll) {
-      const tries = [r];
+    /* Snug fits: when the free space for a part has a small isolated island, the part is locked in
+     * by its neighbours there (a puzzle tab in its socket, a part whose edge is an offset of
+     * another's). Such spots beat any gravity score, and other rotations are searched for them. */
+    const SNUG = 2 * SCALE; // island at most 2 mm across
+    const SNUG_BONUS = 100;
+    const SNUG_TYPES = 16; // distinct shapes checked per step for a snug spot
+    // translations of B clear of every placed part (union of their NFPs, cached per shape)
+    function placedUnion(ss, B, inner) {
+      let cache = ss.unions.get(B.uid);
+      if (!cache) { cache = { n: 0, paths: [] }; ss.unions.set(B.uid, cache); }
+      if (cache.n < ss.placed.length) {
+        const add = [];
+        for (let i = cache.n; i < ss.placed.length; i++) {
+          const P = ss.placed[i];
+          const n = nfp(P.prep, B);
+          const nb = { minX: n.bb.minX + P.x, minY: n.bb.minY + P.y, maxX: n.bb.maxX + P.x, maxY: n.bb.maxY + P.y };
+          if (!bbOverlap(nb, inner.bb)) continue;
+          for (const p of n) add.push(translatePath(p, P.x, P.y));
+        }
+        if (add.length) cache.paths = cache.paths.length ? clip(cache.paths, add, CL.ClipType.ctUnion) : clip(add, null, CL.ClipType.ctUnion);
+        cache.n = ss.placed.length;
+      }
+      return cache.paths;
+    }
+    // compaction: the part must end before ss.limit along the gravity axis (null: nowhere)
+    function limitClip(ss, B, feasible) {
+      if (ss.limit === undefined) return feasible;
+      const big = 1e12;
+      const box = ss.axisY
+        ? [{ X: -big, Y: -big }, { X: big, Y: -big }, { X: big, Y: ss.limit - B.bb.maxY }, { X: -big, Y: ss.limit - B.bb.maxY }]
+        : [{ X: -big, Y: -big }, { X: ss.limit - B.bb.maxX, Y: -big }, { X: ss.limit - B.bb.maxX, Y: big }, { X: -big, Y: big }];
+      if ((ss.axisY ? box[2].Y : box[1].X) <= -big) return null;
+      return clip(feasible, [box], CL.ClipType.ctIntersection);
+    }
+    // best vertex of a feasible region (snug islands get SNUG_BONUS, flush edges EM_BONUS)
+    function bestIn(ss, B, feasible, snugOn, snugOnly, flush) {
+      let cand = null;
+      for (const p of feasible) {
+        if (!thick(p)) continue;
+        let snug = false;
+        if (snugOn && CL.Clipper.Orientation(p)) {
+          const b = pathsBBox([p]);
+          snug = b.maxX - b.minX <= SNUG && b.maxY - b.minY <= SNUG;
+        }
+        if (snugOnly && !snug) continue;
+        // tighter islands first: a true match (a tab in its own socket) leaves almost no play,
+        // a coincidental fit leaves more
+        let bonus = 0;
+        if (snug) { const b = pathsBBox([p]); bonus = SNUG_BONUS * (2 - Math.max(b.maxX - b.minX, b.maxY - b.minY) / SNUG); }
+        for (const q of p) {
+          const fb = flush ? flushBonus(ss, flush, q) : 0;
+          const s = score(ss.S, ss.bb, B, q.X, q.Y) - bonus - fb;
+          if (!cand || s < cand.s) cand = { s, x: q.X, y: q.Y, B, snug, flush: fb > 0 };
+        }
+      }
+      return cand;
+    }
+
+    /* Edge matching (cfg.edgeMatch). Free edges: edges of the convex hulls of the placed parts (in
+     * sheet coordinates, at least EM_MIN long) with nothing next to them: points spacing + 1 mm
+     * outside the edge are neither inside another placed part (grown outline) nor outside the
+     * usable sheet. Kept per sheet state and brought up to date when parts are added. */
+    const EM_MIN = 10 * SCALE, EM_Q = 0.05;
+    const EM_CANDS = cfg.edgeMatchCands > 0 ? cfg.edgeMatchCands | 0 : 8;
+    const EM_BONUS = cfg.edgeMatchBonus != null && isFinite(cfg.edgeMatchBonus) ? +cfg.edgeMatchBonus : 0.05;
+    const hullCache = [], sigCache = [];
+    function typeHull(t) { return hullCache[t] || (hullCache[t] = GAh.hull(types[t].rings[0])); }
+    function sigEdges(t, fl) { // significant hull edges of the (mirrored) outline, part coords (mm)
+      const k = t * 2 + (fl ? 1 : 0);
+      return sigCache[k] || (sigCache[k] = GAh.hullEdges(fl ? types[t].rings[0].map((q) => [-q[0], q[1]]) : types[t].rings[0]));
+    }
+    function inUsable(S, pt) {
+      for (const poly of S.polys) {
+        if (CL.Clipper.PointInPolygon(pt, poly[0]) === 0) continue;
+        let inHole = false;
+        for (let h = 1; h < poly.length && !inHole; h++) if (CL.Clipper.PointInPolygon(pt, poly[h]) !== 0) inHole = true;
+        if (!inHole) return true;
+      }
+      return false;
+    }
+    function occupies(P, pt) {
+      const b = P.prep.bb;
+      if (pt.X < b.minX + P.x || pt.X > b.maxX + P.x || pt.Y < b.minY + P.y || pt.Y > b.maxY + P.y) return false;
+      const loc = { X: pt.X - P.x, Y: pt.Y - P.y };
+      const R = P.prep.rings;
+      if (CL.Clipper.PointInPolygon(loc, R[0]) === 0) return false;
+      for (let h = 1; h < R.length; h++) if (CL.Clipper.PointInPolygon(loc, R[h]) === 1) return false;
+      return true;
+    }
+    function freeEdges(ss) {
+      let E = ss.em;
+      if (!E) E = ss.em = { n: 0, edges: [] };
+      if (E.n === ss.placed.length) return E.edges;
+      const off = (cfg.spacing + 1) * SCALE;
+      const fresh = ss.placed.slice(E.n);
+      E.edges = E.edges.filter((e) => !e.samples.some((pt) => fresh.some((P) => occupies(P, pt))));
+      for (let i = E.n; i < ss.placed.length; i++) {
+        const P = ss.placed[i], B = P.prep;
+        const ang = B.angle * Math.PI / 180, c = Math.cos(ang), s = Math.sin(ang);
+        let H = typeHull(P.t).map((q) => {
+          const x = B.flip ? -q[0] : q[0], y = q[1];
+          return [(x * c - y * s) * SCALE + P.x, (x * s + y * c) * SCALE + P.y];
+        });
+        if (B.flip) H = H.reverse(); // keep the hull counter-clockwise
+        for (let k = 0; k < H.length; k++) {
+          const a = H[k], b = H[(k + 1) % H.length];
+          const dx = b[0] - a[0], dy = b[1] - a[1], len = Math.hypot(dx, dy);
+          if (len < EM_MIN) continue;
+          const ux = dx / len, uy = dy / len, nx = uy, ny = -ux; // outside is on the right
+          const samples = [];
+          for (const f of [0.1, 0.3, 0.5, 0.7, 0.9]) samples.push({ X: Math.round(a[0] + dx * f + nx * off), Y: Math.round(a[1] + dy * f + ny * off) });
+          if (samples.some((pt) => !inUsable(ss.S, pt) || ss.placed.some((Q, j) => j !== i && occupies(Q, pt)))) continue;
+          E.edges.push({ ax: a[0], ay: a[1], bx: b[0], by: b[1], len, ux, uy, nx, ny, dir: Math.atan2(dy, dx) * 180 / Math.PI, samples });
+        }
+      }
+      E.n = ss.placed.length;
+      return E.edges;
+    }
+    // candidate {angle, flip} that put a significant hull edge of type t flush against a free edge
+    function edgeCands(ss, t) {
+      const F = freeEdges(ss);
+      if (!F.length) return [];
+      const o = types[t].orient || {};
+      const axisY = cfg.placement === 'gravity-y';
+      const list = [];
+      for (const fl of o.flip ? [false, true] : [false]) {
+        const E = sigEdges(t, fl);
+        for (const f of F) for (const e of E) {
+          let a = f.dir + 180 - e.dir;
+          a = ((a % 360) + 360) % 360;
+          a = Math.round(a / EM_Q) * EM_Q;
+          a = Math.round(a * 100) / 100;
+          if (a >= 360) a = 0;
+          if (!grainOk(t, ss.si, a, fl)) continue;
+          list.push({ a, fl, f, e, len: Math.min(f.len, e.len * SCALE), pos: axisY ? Math.min(f.ay, f.by) : Math.min(f.ax, f.bx) });
+        }
+      }
+      list.sort((u, v) => v.len - u.len || u.pos - v.pos);
+      return list.slice(0, EM_CANDS);
+    }
+    // a list orientation within 0.03 degrees of the angle, else the shape at that angle
+    function prepFor(t, si, a, fl) {
+      for (const o of allowedOn(t, si)) {
+        const x = oris[t][o];
+        if (x.flip !== fl) continue;
+        const d = Math.abs(x.angle - a) % 360;
+        if (Math.min(d, 360 - d) < 0.03) return prep(t, o);
+      }
+      return prepAt(t, a, fl);
+    }
+    // lower bound of score() over translations x >= x0, y >= y0 (the used box only grows)
+    function scoreLB(ss, B, x0, y0) {
+      const S = ss.S, bb = ss.bb;
+      const w = Math.max(bb.maxX, B.bb.maxX + x0) - bb.minX, h = Math.max(bb.maxY, B.bb.maxY + y0) - bb.minY;
+      const sw = S.bb.maxX - S.bb.minX || 1, sh = S.bb.maxY - S.bb.minY || 1;
+      if (cfg.placement === 'box') return (w * h) / (sw * sh) + (x0 / sw) * 1e-3 + (y0 / sh) * 1e-4;
+      // gravity: the length along the gravity axis is measured against the sheet's short side, the
+      // width across it against the long side, whichever way the sheet lies. A mm of length then
+      // always costs at least twice a mm of width, so the parts fill the width first; measured
+      // against the sheet's own sides, gravity along the long side of a long sheet weighed both
+      // about the same and built a narrow column down the sheet
+      const sm = Math.min(sw, sh), sl = Math.max(sw, sh);
+      if (cfg.placement === 'gravity-y') return (h * 2) / sm + w / sl + (y0 / sh) * 1e-3;
+      return (w * 2) / sm + h / sl + (x0 / sw) * 1e-3 + (y0 / sh) * 1e-5;
+    }
+    function flushMax(ss, len) {
+      const S = ss.S, span = (S.bb.maxX - S.bb.minX) + (S.bb.maxY - S.bb.minY) || 1;
+      return EM_BONUS * len / span + 1e-9;
+    }
+    function flushBonus(ss, fl, q) {
+      const f = fl.f;
+      const x1 = fl.r1x + q.X - f.ax, y1 = fl.r1y + q.Y - f.ay, x2 = fl.r2x + q.X - f.ax, y2 = fl.r2y + q.Y - f.ay;
+      const d1 = x1 * f.nx + y1 * f.ny, d2 = x2 * f.nx + y2 * f.ny;
+      const sp = cfg.spacing * SCALE, lo = sp - 50, hi = sp + Math.max(300, 2 * cfg.tolerance * SCALE);
+      if (d1 < lo || d1 > hi || d2 < lo || d2 > hi) return 0;
+      const s1 = x1 * f.ux + y1 * f.uy, s2 = x2 * f.ux + y2 * f.uy;
+      const ov = Math.min(f.len, Math.max(s1, s2)) - Math.max(0, Math.min(s1, s2));
+      if (ov <= 0) return 0;
+      const S = ss.S, span = (S.bb.maxX - S.bb.minX) + (S.bb.maxY - S.bb.minY) || 1;
+      return EM_BONUS * ov / span;
+    }
+    /* Try the edge-matching candidates in a thin band of translations only: those that put the
+     * part's edge parallel to the free edge, overlapping it, at the spacing (from a bit inside, so
+     * the owner's NFP cuts the band at the exact contact, to EM_BAND beyond it). Only the placed
+     * parts whose NFP can reach the band are subtracted. */
+    const EM_BAND = 2 * Math.max(5, Math.min(25, (cfg.tolerance * SCALE) / 2)) + 50; // contact gap of straight grown edges + slack
+    function edgeMatchBest(ss, t, best) {
+      const cands = edgeCands(ss, t);
+      const sp = cfg.spacing * SCALE;
+      for (const c of cands) {
+        const B = prepFor(t, ss.si, c.a, c.fl);
+        if (B.area > ss.free + EPS) break;
+        const inner = ifp(ss.si, B);
+        if (!inner.length) continue;
+        const ang = B.angle * Math.PI / 180, cs = Math.cos(ang), sn = Math.sin(ang);
+        const r1x = (c.e.a[0] * cs - c.e.a[1] * sn) * SCALE, r1y = (c.e.a[0] * sn + c.e.a[1] * cs) * SCALE;
+        const r2x = (c.e.b[0] * cs - c.e.b[1] * sn) * SCALE, r2y = (c.e.b[0] * sn + c.e.b[1] * cs) * SCALE;
+        const f = c.f;
+        // band in translation space, axes u (along the free edge) and n (its outside normal)
+        const k = (r1x * f.nx + r1y * f.ny + r2x * f.nx + r2y * f.ny) / 2; // part edge offset along n
+        const u1 = r1x * f.ux + r1y * f.uy, u2 = r2x * f.ux + r2y * f.uy;
+        const s0 = -Math.max(u1, u2), s1 = f.len - Math.min(u1, u2);
+        const n0 = sp - k - SCALE, n1 = sp - k + EM_BAND;
+        const corner = (s, n) => ({ X: Math.round(f.ax + f.ux * s + f.nx * n), Y: Math.round(f.ay + f.uy * s + f.ny * n) });
+        const band = [corner(s0, n0), corner(s1, n0), corner(s1, n1), corner(s0, n1)];
+        if (!CL.Clipper.Orientation(band)) band.reverse();
+        const wb = pathsBBox([band]);
+        if (!bbOverlap(wb, inner.bb)) continue;
+        // no vertex in the band can beat the best so far (score lower bound): skip the NFPs
+        if (best && scoreLB(ss, B, Math.max(wb.minX, inner.bb.minX), Math.max(wb.minY, inner.bb.minY)) - flushMax(ss, c.len) >= best.s) { stats.emPruned = (stats.emPruned || 0) + 1; continue; }
+        stats.emTried = (stats.emTried || 0) + 1;
+        let reg = clip(inner, [band], CL.ClipType.ctIntersection);
+        if (!reg.length) continue;
+        const blocks = [];
+        for (const P of ss.placed) {
+          const A = P.prep;
+          const nb = { minX: A.bb.minX - B.bb.maxX + P.x, maxX: A.bb.maxX - B.bb.minX + P.x, minY: A.bb.minY - B.bb.maxY + P.y, maxY: A.bb.maxY - B.bb.minY + P.y };
+          if (!bbOverlap(nb, wb)) continue;
+          // separating axes u and n of the band
+          let su0 = Infinity, su1 = -Infinity, sn0 = Infinity, sn1 = -Infinity;
+          for (const [x, y] of [[nb.minX, nb.minY], [nb.maxX, nb.minY], [nb.maxX, nb.maxY], [nb.minX, nb.maxY]]) {
+            const dx = x - f.ax, dy = y - f.ay;
+            const su = dx * f.ux + dy * f.uy, sv = dx * f.nx + dy * f.ny;
+            if (su < su0) su0 = su; if (su > su1) su1 = su; if (sv < sn0) sn0 = sv; if (sv > sn1) sn1 = sv;
+          }
+          if (su1 < s0 || su0 > s1 || sn1 < n0 || sn0 > n1) continue;
+          for (const p of nfp(A, B)) blocks.push(translatePath(p, P.x, P.y));
+        }
+        if (blocks.length) reg = clip(reg, blocks, CL.ClipType.ctDifference);
+        reg = limitClip(ss, B, reg);
+        if (!reg || !reg.length) continue;
+        const cand = bestIn(ss, B, reg, false, false, { f, r1x, r1y, r2x, r2y });
+        if (cand && (!best || cand.s < best.s - 1e-9)) { best = cand; best.em = true; }
+      }
+      return best;
+    }
+
+    /* keep: a prepared shape at an angle outside the list (a part placed by edge matching that
+     * compact re-places) tried as well when every orientation is tried. */
+    function placeOne(ss, t, r, rotFallback, forceAll, onlySnug, keep) {
+      const o0 = pickOri(t, ss.si, r);
       const all = cfg.allRotations || forceAll;
-      if (rotFallback || all) for (let k = 1; k < nRot; k++) tries.push((r + k) % nRot);
+      if (keep && !(keep.r < 0 && all && grainOk(t, ss.si, keep.angle, keep.flip))) keep = null;
+      if (o0 < 0 && !keep) return null; // no allowed orientation on this sheet (grain)
+      const tries = o0 >= 0 ? [prep(t, o0)] : [];
+      const snugOn = cfg.snug !== false && cfg.trueShape && ss.placed.length > 0;
+      if (onlySnug && !snugOn) return null;
+      if (o0 >= 0 && (rotFallback || all || snugOn)) {
+        const L = allowedOn(t, ss.si), n = L.length;
+        if (L.full) for (let k = 1; k < n; k++) tries.push(prep(t, (o0 + k) % n));
+        else { const i0 = L.indexOf(o0); for (let k = 1; k < n; k++) tries.push(prep(t, L[(i0 + k) % n])); }
+      }
+      if (keep) tries.push(keep);
       let best = null;
-      for (const rr of tries) {
-        const B = prep(t, rr);
-        if (B.area > ss.free + EPS) return best;
+      let snugOnly = !!onlySnug; // past the preferred rotation: only snug spots count
+      let blocked = false; // preferred rotation had no room: any spot at another rotation counts
+      for (const B of tries) {
+        if (B.area > ss.free + EPS) break;
+        // the extra angles (symmetry steps, fine angles for many copies: see GA nBase) are tried
+        // through the genes only: trying them for every placement multiplies the work (and the NFP
+        // caches) by the size of the list
+        if (B !== tries[0] && B.r >= 0 && oris[t][B.r] && oris[t][B.r].extra) continue;
+        // the snug search skips the edge-aligned extras (cfg.edgeAlign): it would cost as many
+        // NFP unions as there are extra angles, and snug spots come from the drawn angles
+        if (snugOnly && !all && B.r >= 0 && oris[t][B.r].edge) continue;
         const inner = ifp(ss.si, B);
         if (!inner.length) continue; // does not fit the sheet at this rotation
         let feasible = inner;
         if (ss.placed.length) {
-          const key = t * 64 + rr;
-          let cache = ss.unions.get(key);
-          if (!cache) { cache = { n: 0, paths: [] }; ss.unions.set(key, cache); }
-          if (cache.n < ss.placed.length) {
-            const add = [];
-            for (let i = cache.n; i < ss.placed.length; i++) {
-              const P = ss.placed[i];
-              const n = nfp(P.prep, B);
-              const nb = { minX: n.bb.minX + P.x, minY: n.bb.minY + P.y, maxX: n.bb.maxX + P.x, maxY: n.bb.maxY + P.y };
-              if (!bbOverlap(nb, inner.bb)) continue;
-              for (const p of n) add.push(translatePath(p, P.x, P.y));
-            }
-            if (add.length) cache.paths = cache.paths.length ? clip(cache.paths, add, CL.ClipType.ctUnion) : clip(add, null, CL.ClipType.ctUnion);
-            cache.n = ss.placed.length;
-          }
-          if (cache.paths.length) feasible = clip(inner, cache.paths, CL.ClipType.ctDifference);
+          const u = placedUnion(ss, B, inner);
+          if (u.length) feasible = clip(inner, u, CL.ClipType.ctDifference);
         }
-        if (ss.limit !== undefined) { // compaction: the part must end before ss.limit along the gravity axis
-          const big = 1e12;
-          const box = ss.axisY
-            ? [{ X: -big, Y: -big }, { X: big, Y: -big }, { X: big, Y: ss.limit - B.bb.maxY }, { X: -big, Y: ss.limit - B.bb.maxY }]
-            : [{ X: -big, Y: -big }, { X: ss.limit - B.bb.maxX, Y: -big }, { X: ss.limit - B.bb.maxX, Y: big }, { X: -big, Y: big }];
-          if ((ss.axisY ? box[2].Y : box[1].X) <= -big) { if (!all) break; continue; }
-          feasible = clip(feasible, [box], CL.ClipType.ctIntersection);
-        }
-        let cand = null;
-        for (const p of feasible) {
-          if (!thick(p)) continue;
-          for (const q of p) {
-            const s = score(ss.S, ss.bb, B, q.X, q.Y);
-            if (!cand || s < cand.s) cand = { s, x: q.X, y: q.Y, B };
-          }
-        }
+        feasible = limitClip(ss, B, feasible);
+        if (!feasible) { if (!all) break; continue; }
+        const cand = bestIn(ss, B, feasible, snugOn, snugOnly, null);
+        if (snugOnly) { if (cand && (!best || cand.s < best.s - 1e-9)) best = cand; continue; }
         if (cand) {
           if (!best || cand.s < best.s - 1e-9) best = cand;
-          if (!all) break; // preferred rotation worked: keep it (fallbacks only when the sheet is too small)
-        } else if (!all) break; // fits the sheet but blocked by other parts: no rotation fallback
+          if (!all) { // preferred rotation worked: keep it (fallbacks only when the sheet is too small)
+            if (snugOn && !best.snug) { snugOnly = true; continue; }
+            break;
+          }
+        } else if (!all && !blocked) {
+          // fits the sheet but blocked by other parts at this rotation: the other rotations may
+          // still fit somewhere (e.g. into a hole of a part placed at another angle)
+          if (rotFallback) { blocked = true; continue; }
+          break;
+        }
       }
+      // edge matching: turn the part so one of its long edges sits flush against a free edge
+      if (cfg.edgeMatch && !onlySnug && ss.placed.length && typeRot[t] > 1 && !types[t].members && !(best && best.snug)) best = edgeMatchBest(ss, t, best);
       return best;
     }
 
@@ -338,8 +946,10 @@
       const S = prepSheet(si);
       return { si, S, placed: [], unions: new Map(), free: solidArea(S.rings), bb: { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity } };
     }
-    function addPlaced(ss, id, t, B, x, y) {
-      ss.placed.push({ id, t, r: B.r, x, y, prep: B });
+    function addPlaced(ss, id, t, B, x, y, members) {
+      const P = { id, t, r: B.r, x, y, prep: B };
+      if (members) P.members = members;
+      ss.placed.push(P);
       ss.free -= B.area;
       const b = ss.bb;
       b.minX = Math.min(b.minX, B.bb.minX + x); b.minY = Math.min(b.minY, B.bb.minY + y);
@@ -347,24 +957,1424 @@
     }
     function rebuild(si, placed) { // fresh sheet state holding the given placements
       const ss = newSheet(si);
-      for (const p of placed) addPlaced(ss, p.id, p.t, p.prep, p.x, p.y);
+      for (const p of placed) addPlaced(ss, p.id, p.t, p.prep, p.x, p.y, p.members);
       return ss;
     }
 
+    /* ---------- Sets (cfg.sets, true shape only) ----------
+     * Before nesting, parts that fill each other's empty space are joined into a set that is then
+     * nested as one part: two triangles into a rectangle, two L shapes hooked into each other,
+     * arcs spooned, small parts inside the holes of a bigger part (as long as holes and small
+     * parts last). Sets can be paired again (SET_LEVELS rounds; a filled part counts as a part). A set is a type of its own
+     * (index >= nT0) whose outline is the union of its members' grown outlines (holes that are
+     * left stay usable); its members are fixed relative to the first one, whose orientation is
+     * the set's. Results always list the individual parts. A set that has no room is split up
+     * on the spot and its parts placed one by one, so sets never cost a placement.
+     * Only parts that may turn freely (no grain, no own rotation limits) join sets; a set may be
+     * mirrored when all its parts may be. The plan depends only on the parts and the cfg (no
+     * randomness, no clock), so every worker makes the same sets. */
+    const nT0 = types.length;
+    const SET_LEVELS = cfg.setLevels > 0 ? cfg.setLevels | 0 : 2; // pairs, pairs of pairs
+    const SET_GAIN = cfg.setGain != null && isFinite(cfg.setGain) ? +cfg.setGain : 0.06;
+    const SET_BUDGET = cfg.setBudget > 0 ? cfg.setBudget | 0 : 700; // NFPs for the whole plan
+    const HOLE_BUDGET = cfg.holeBudget > 0 ? cfg.holeBudget | 0 : 6000; // NFP unions for filling holes
+    const setsOn = cfg.sets !== false && !!cfg.trueShape;
+    const planCache = new Map();
+    // optional progress of the hole stage: data.onHoleProgress({done, total, parts}); the clock only limits how often
+    // it is called, the plan does not depend on it
+    let holeLast = 0;
+    // optional phases for the activity panel, data.onPhase({phase, ...}): 'holeIndex' (the hosts' holes are being indexed, then
+    // {holes, hosts}), 'holes' (progress {done, total, parts}, plan n of; at the end {blocks, parts}), 'sets' (start; at the end {sets, blocks}).
+    // Display only: nothing here is read back, and the clock only limits how often progress is told.
+    const phaseOut = (p) => { if (typeof data.onPhase === 'function') data.onPhase(p); };
+    let phaseLast = 0;
+    // the progress callback of one hole plan (plan n of of): the existing onHoleProgress (the full plan only) and onPhase
+    const holeTell = (plan, of, old) => {
+      if (!(old && holeNotify) && typeof data.onPhase !== 'function') return null;
+      return (p) => {
+        if (old && holeNotify) holeNotify(p);
+        const now = Date.now();
+        if (typeof data.onPhase === 'function' && (now - phaseLast > 150 || p.done >= p.total)) { phaseLast = now; data.onPhase({ phase: 'holes', plan, of, done: p.done, total: p.total, parts: p.parts }); }
+      };
+    };
+    const holeNotify = typeof data.onHoleProgress === 'function' ? (p) => { const now = Date.now(); if (now - holeLast > 150 || p.done >= p.total) { holeLast = now; data.onHoleProgress(p); } } : null;
+    const setInfo = []; // per type: {n: parts, fill} (fill: area / smallest box over the rotation steps)
+    function setEligible(t) {
+      const ty = types[t];
+      if (ty.members) return true;
+      const o = ty.orient;
+      if (!o) return true;
+      const g = o.grain;
+      return !o.rotations && (g === null || g === undefined || g === '') && !(Array.isArray(o.extraAngles) && o.extraAngles.length);
+    }
+    const setFlip = (t) => (types[t].members ? !!types[t].orient.flip : !!(types[t].orient && types[t].orient.flip));
+    // smallest bounding box of a point set over the set's rotation steps (180 gives the same box);
+    // out (optional) gets the area of the convex hull
+    function minBox(pts, out) {
+      const H = GAh.hull(pts);
+      if (out) { let a = 0; for (let i = 0, j = H.length - 1; i < H.length; j = i++) a += H[j][0] * H[i][1] - H[i][0] * H[j][1]; out.hull = Math.abs(a) / 2; }
+      const n = nRot, kmax = n % 2 === 0 ? n / 2 : n;
+      let best = Infinity;
+      for (let k = 0; k < kmax; k++) {
+        const a = (360 / n) * k * Math.PI / 180, c = Math.cos(a), s = Math.sin(a);
+        let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+        for (const p of H) { const x = p[0] * c - p[1] * s, y = p[0] * s + p[1] * c; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+        best = Math.min(best, (x1 - x0) * (y1 - y0));
+      }
+      return best;
+    }
+    const ptsOf = (B, x, y) => B.rings[0].map((q) => [q.X + x, q.Y + y]);
+    function infoOf(t) {
+      if (setInfo[t]) return setInfo[t];
+      const B = prep(t, 0);
+      return (setInfo[t] = { n: types[t].members ? types[t].members.length : 1, fill: B.area / Math.max(1, minBox(ptsOf(B, 0, 0))), B });
+    }
+    // list orientations of a type worth trying inside a set (not the edge-aligned extras)
+    const plainOris = (t) => { const o = []; for (let i = 0; i < nOri[t]; i++) if (!oris[t][i].edge) o.push(i); return o; };
+    // vertices of an NFP union's interior free regions (B inside holes): polytree depth >= 3
+    function holeSpots(U) {
+      const bb = pathsBBox(U), pad = 1e6;
+      const box = [{ X: bb.minX - pad, Y: bb.minY - pad }, { X: bb.maxX + pad, Y: bb.minY - pad }, { X: bb.maxX + pad, Y: bb.maxY + pad }, { X: bb.minX - pad, Y: bb.maxY + pad }];
+      const c = new CL.Clipper();
+      c.AddPaths([box], CL.PolyType.ptSubject, true);
+      c.AddPaths(U, CL.PolyType.ptClip, true);
+      const tree = new CL.PolyTree();
+      c.Execute(CL.ClipType.ctDifference, tree, CL.PolyFillType.pftNonZero, CL.PolyFillType.pftNonZero);
+      const out = [];
+      const walk = (node, d) => { for (const ch of node.Childs()) { if (d >= 3 && thick(ch.Contour())) for (const q of ch.Contour()) out.push(q); walk(ch, d + 1); } };
+      walk(tree, 1);
+      return out;
+    }
+    // the transform of a member placed inside a set placed at (angle, flip, x, y)
+    function memberPose(m, angle, flip, x, y) {
+      const a = angle * Math.PI / 180, c = Math.cos(a), s = Math.sin(a);
+      const mx = flip ? -m.x : m.x;
+      let ang = angle + (flip ? -m.angle : m.angle);
+      ang = Math.round((((ang % 360) + 360) % 360) * 1e9) / 1e9;
+      if (ang >= 360) ang = 0;
+      return { angle: ang, flip: !!flip !== !!m.flip, x: Math.round(x + mx * c - m.y * s), y: Math.round(y + mx * s + m.y * c) };
+    }
+    /* A new set type from parts {t, o (list index) or angle + flip, x, y} in the frame of the
+     * first. Members of sets are flattened. null when the union is not one piece. */
+    // (type numbers differ between workers: they depend on which plans a core made, in which order. sig names a set by its
+    // contents, so a layout can travel; the same set asked for twice is one type)
+    const setBySig = new Map();
+    function makeSet(parts, level) {
+      const members = [], material = [], blocks = []; // blocks: the level-0 sets (hole fillings) inside, [{from, n, t}] in members
+      for (const p of parts) {
+        const B = p.o !== undefined ? prep(p.t, p.o) : prepAt(p.t, p.angle, p.flip);
+        for (const r of B.rings) material.push(translatePath(r, p.x, p.y));
+        if (types[p.t].members) {
+          const sub = types[p.t];
+          if (!sub.level) blocks.push({ from: members.length, n: sub.members.length, t: p.t });
+          else for (const b of sub.blocks || []) blocks.push({ from: members.length + b.from, n: b.n, t: b.t });
+        }
+        if (types[p.t].members) for (const m of types[p.t].members) members.push(Object.assign({ t: m.t }, memberPose(m, B.angle, B.flip, p.x, p.y)));
+        else members.push({ t: p.t, angle: B.angle, flip: B.flip, x: p.x, y: p.y });
+      }
+      const sig = (level || 0) + JSON.stringify(members.map((m) => [m.t, m.angle, m.flip ? 1 : 0, m.x, m.y]));
+      if (setBySig.has(sig)) return setBySig.get(sig);
+      // parts touch exactly: grow 3 microns so they join into one outline
+      let polys = polyTreeOf(offsetPaths(polyTreeOf(material).reduce((a, r) => a.concat(r), []), 3));
+      if (polys.length !== 1) return null;
+      let rings = polys[0];
+      if (!cfg.partInPart) rings = [rings[0]];
+      const flip = members.every((m) => setFlip(m.t));
+      const t = types.length;
+      const ty = { rings: rings.map((r) => r.map((q) => [q.X / SCALE, q.Y / SCALE])), area: members.reduce((s, m) => s + (types[m.t].area || 0), 0), orient: { flip }, members, blocks, _base: rings, level: level || 0, sig };
+      types.push(ty);
+      setBySig.set(sig, t);
+      const list = GAh.orientationList(ty.rings, ty.orient, nRot, false, GAh.symmetryOpts(cfg)).map((x) => ({ angle: x.angle, flip: x.flip, edge: false }));
+      typeRot.push(nRot); canonSteps.push(nRot); oris.push(list); nOri.push(list.length); prepByIdx.push([]);
+      return t;
+    }
+    // best way to put b next to (or inside) a: {fill, o, x, y} or null
+    function bestPair(a, b, budget) {
+      const A = prep(a, 0), ia = infoOf(a), ib = infoOf(b);
+      let best = null;
+      for (const o of plainOris(b)) {
+        if (budget.n <= 0) break;
+        budget.n--;
+        const B = prep(b, o);
+        const N = nfp(A, B);
+        const pa = ptsOf(A, 0, 0), area = A.area + B.area;
+        // touching positions: the NFP's vertices, and along each edge (b sliding along a) the
+        // points where the two boxes line up (two triangles make a rectangle half way along their
+        // long sides, not at a corner) and the middle
+        let verts = [];
+        const ab = A.bb, bb = B.bb;
+        const xs = [ab.minX - bb.minX, ab.maxX - bb.maxX, ab.minX - bb.maxX, ab.maxX - bb.minX];
+        const ys = [ab.minY - bb.minY, ab.maxY - bb.maxY, ab.minY - bb.maxY, ab.maxY - bb.minY];
+        for (const p of N) for (let i = 0; i < p.length; i++) {
+          const P = p[i], Q = p[(i + 1) % p.length], dx = Q.X - P.X, dy = Q.Y - P.Y;
+          verts.push(P, { X: Math.round(P.X + dx / 2), Y: Math.round(P.Y + dy / 2) });
+          if (Math.abs(dx) > 10) for (const x of xs) { const s = (x - P.X) / dx; if (s > 0 && s < 1) verts.push({ X: Math.round(x), Y: Math.round(P.Y + s * dy) }); }
+          if (Math.abs(dy) > 10) for (const y of ys) { const s = (y - P.Y) / dy; if (s > 0 && s < 1) verts.push({ X: Math.round(P.X + s * dx), Y: Math.round(y) }); }
+        }
+        if (verts.length > 1500) { const st = verts.length / 1500; verts = Array.from({ length: 1500 }, (_, i) => verts[Math.floor(i * st)]); }
+        // ranked by box fill and hull fill together: the box alone cannot tell two parts that
+        // interlock (a curved strip next to its mirror image) from two set apart with a wide
+        // gap between them, when both pairs need the same box; the hull sees the trapped gap
+        const hb = {};
+        for (const v of verts) {
+          const f = area / Math.max(1, minBox(pa.concat(ptsOf(B, v.X, v.Y)), hb));
+          const sc = (f + area / Math.max(1, hb.hull)) / 2;
+          if (!best || sc > best.sc + 1e-9) best = { fill: f, sc, o, x: v.X, y: v.Y };
+        }
+      }
+      // worth a set: SET_GAIN more fill, or (parts that already fill their box well, where that
+      // much is out of reach) a third less waste
+      const f0 = Math.max(ia.fill, ib.fill);
+      if (!best || best.fill < f0 + Math.min(SET_GAIN, 0.3 * (1 - f0))) return null;
+      return best;
+    }
+    /* Holes (cfg.partInPart), planned per host TYPE, not per part: a filling "pattern" is built for
+     * one empty part of a type with holes against the stock that is left, then copied onto as many
+     * copies as the stock allows (so copies share the work, and the plan is made of a few kinds of
+     * sets). Host types go smallest hole first, so the small parts that are the only ones fitting
+     * small holes are still there for them. A pattern is greedy: every step puts the biggest part
+     * type that still fits into a spot in the smallest hole (then bottom left). Biggest first alone
+     * goes wrong when a big part crowds out several slightly smaller ones (a square coaster in a
+     * ring that holds three round ones), so the greedy run is repeated with other part types as the
+     * forced first pick (8 at most; all of them with cfg.fillHoles) and the pattern with the most
+     * material wins (ties: fewer part types, then lower type numbers). A filled part is a piece of
+     * its own for the bigger hosts that come later (a washer with a disc in its bore, inside a
+     * frame): it moves as one piece, its holes are taken.
+     * The work is done per HOLE: the places for a piece in one hole depend only on that hole's
+     * shape, the parts already in it and the piece, so holes of equal shape share their answers,
+     * and a part put into one hole costs the others nothing. Cheap numbers keep most NFP work away:
+     * a piece goes into a hole only when its area, its smallest width and its largest inscribed
+     * circle fit the hole's (and its box at the tried angle): all of that is necessary, never
+     * sufficient, and the bounds are on the safe side (inscribed circle: lower bound for the piece,
+     * upper bound for the hole). Orientations are tried in stages: the normal steps first, the extra
+     * ones (symmetry, fill angles) when those find nothing in any hole, and last, for parts that
+     * may turn freely (and cfg.rotations >= 2), angles that put a long edge of the piece along an
+     * edge of the hole plus a 15 degree sweep.
+     * After the hosts: top-up passes. Every piece that is left is tried in every hole that is left,
+     * of every host kind that has stock (empty or filled, also the holes of parts inside them),
+     * biggest piece first, until a full pass adds nothing. One copy of a host is split off the
+     * stock for each new filling, so copies may end up with different contents.
+     * Work limit: a count of NFPs. Without cfg.fillHoles the hosts share it fairly (each gets what
+     * is left divided by the hosts still to come) and the top-up has a budget of its own;
+     * stats.holesDone tells whether everything ran to the end. With cfg.fillHoles there is no
+     * limit: the stage ends when a full pass finds nothing more (every step places a piece or
+     * marks a piece as not fitting, so it always ends). Everything is deterministic (no clock, no
+     * randomness; only the optional progress callback looks at the clock, to be called rarely).
+     * Returns the trees of parts that got something in their holes, as flat member lists in the
+     * outer part's frame: [[{t, angle, flip, x, y}, ...], ...] (first = the outer part). */
+    // microns2 of slack on the area test: touching outlines overlap a hair (EPS)
+    const AREA_SLACK = (a) => 0.01 * a + 1e5;
+    // bounds {lo, hi} of the radius of the largest circle inside a ring (cell search as polylabel):
+    // lo is a circle that fits, no bigger one does, so lo <= truth <= hi
+    function inCircle(ring) {
+      const bb = pathsBBox([ring]), n = ring.length, w = bb.maxX - bb.minX, h = bb.maxY - bb.minY;
+      const dist = (x, y) => { // signed distance to the outline, inside positive
+        let inside = false, d2 = Infinity;
+        for (let i = 0, j = n - 1; i < n; j = i++) {
+          const a = ring[i], b = ring[j];
+          if ((a.Y > y) !== (b.Y > y) && x < ((b.X - a.X) * (y - a.Y)) / (b.Y - a.Y) + a.X) inside = !inside;
+          const dx = b.X - a.X, dy = b.Y - a.Y, L = dx * dx + dy * dy;
+          let s = L ? ((x - a.X) * dx + (y - a.Y) * dy) / L : 0;
+          s = s < 0 ? 0 : s > 1 ? 1 : s;
+          const ex = a.X + s * dx - x, ey = a.Y + s * dy - y, d = ex * ex + ey * ey;
+          if (d < d2) d2 = d;
+        }
+        return inside ? Math.sqrt(d2) : -Math.sqrt(d2);
+      };
+      const cell = (x, y, hh) => { const d = dist(x, y); return { x, y, h: hh, d, m: d + hh * 1.4143 }; };
+      const sz = Math.max(1, Math.min(w, h)), prec = Math.max(300, 0.01 * sz);
+      const q = [];
+      for (let x = bb.minX; x < bb.maxX; x += sz) for (let y = bb.minY; y < bb.maxY; y += sz) q.push(cell(x + sz / 2, y + sz / 2, sz / 2));
+      let best = cell((bb.minX + bb.maxX) / 2, (bb.minY + bb.maxY) / 2, 0), hi = 0, it = 0;
+      for (; q.length && it < 500; it++) {
+        let k = 0;
+        for (let i = 1; i < q.length; i++) if (q[i].m > q[k].m) k = i;
+        const c = q[k]; q[k] = q[q.length - 1]; q.pop();
+        if (c.d > best.d) best = c;
+        if (c.m - best.d <= prec) { hi = c.m; q.length = 0; break; }
+        const h2 = c.h / 2;
+        q.push(cell(c.x - h2, c.y - h2, h2), cell(c.x + h2, c.y - h2, h2), cell(c.x - h2, c.y + h2, h2), cell(c.x + h2, c.y + h2, h2));
+      }
+      for (const c of q) if (c.m > hi) hi = c.m;
+      const lo = Math.max(0, best.d);
+      return { lo, hi: Math.max(lo, hi, best.d) };
+    }
+    // smallest width of a convex polygon (counter-clockwise [[x, y], ...]): attained at an edge
+    function hullWidth(H) {
+      let best = Infinity;
+      for (let i = 0; i < H.length; i++) {
+        const a = H[i], b = H[(i + 1) % H.length], dx = b[0] - a[0], dy = b[1] - a[1], L = Math.hypot(dx, dy);
+        if (!L) continue;
+        let m = 0;
+        for (const q of H) { const d = Math.abs((q[0] - a[0]) * dy - (q[1] - a[1]) * dx) / L; if (d > m) m = d; }
+        if (m < best) best = m;
+      }
+      return isFinite(best) ? best : 0;
+    }
+    // the part of nfp(A, B) that only needs the outlines (B's own holes and A's are ignored): where
+    // the outer outline of B overlaps A's. Used for parts already in a hole.
+    const outerNfpCache = new Map();
+    function outerNfp(A, B) {
+      if (A.rings.length === 1 && B.rings.length === 1) return nfp(A, B);
+      const key = A.uid * 67108864 + B.uid;
+      let res = outerNfpCache.get(key);
+      if (!res) {
+        res = offsetPaths(outlineNfp(A.rings[0], B.rings[0]), -EPS).filter((p) => p.length > 2);
+        outerNfpCache.set(key, res);
+      }
+      return res;
+    }
+    // answers that hold for every plan (unlimited plans only: with a work limit a plan must not depend on what was asked before)
+    const holeCaches = { host: new Map(), shapes: new Map(), pm: new Map(), fit: new Map(), inner: new Map() };
+    function holeStage(cnt, G, T, notify, full, tag) {
+      // G: budget of the hosts, T: budget of the top-up ({n, used}; n = Infinity: no limit)
+      let budget = G, cutN = 0, cut = false;
+      const spend = (c) => { budget.n -= c; budget.used += c; };
+      // piece: a part type, or a host type with its pattern ("filled"), with a stock
+      let pieces = [];
+      const hosts = [];
+      const K = full ? holeCaches : { host: new Map(), shapes: new Map(), pm: new Map(), fit: new Map(), inner: new Map() };
+      const hostCache = K.host, shapes = K.shapes, pmCache = K.pm;
+      // a host type's holes (its first orientation, angle 0): area, box, the shape shared with equal
+      // holes (translated copies), inscribed circle (upper bound), smallest width of the hull
+      function hostOf(t) {
+        let H = hostCache.get(t);
+        if (H) return H;
+        const B = prepAt(t, 0, false);
+        const holes = B.rings.slice(1).map((r, i) => {
+          const bb = pathsBBox([r]), key = r.map((q) => (q.X - bb.minX) + ',' + (q.Y - bb.minY)).join(' ');
+          let sh = shapes.get(key);
+          if (!sh) {
+            const pts = r.map((q) => [q.X, q.Y]), E = [];
+            for (let k = 0; k < r.length; k++) { const a = r[k], b = r[(k + 1) % r.length], len = Math.hypot(b.X - a.X, b.Y - a.Y); if (len >= 2000) E.push({ len, dir: Math.atan2(b.Y - a.Y, b.X - a.X) * 180 / Math.PI }); }
+            E.sort((x, y) => y.len - x.len);
+            shapes.set(key, (sh = { sid: shapes.size, r, ox: bb.minX, oy: bb.minY, w: bb.maxX - bb.minX, h: bb.maxY - bb.minY, a: -pathArea(r), cvx: ringConvex(r), hi: inCircle(r).hi, hw: hullWidth(GAh.hull(pts)), edges: E.slice(0, 4) }));
+          }
+          return { i, sh, ox: bb.minX, oy: bb.minY, a: -pathArea(r) };
+        });
+        H = { t, B, holes, order: holes.map((x) => x.i).sort((a, b) => holes[a].a - holes[b].a || a - b), free: holes.reduce((s, x) => s + x.a, 0), big: holes.length ? Math.max(...holes.map((x) => x.a)) : 0 };
+        H.noKids = holes.map(() => []); H.allFree = holes.map((x) => x.a);
+        hostCache.set(t, H);
+        return H;
+      }
+      // a piece type's own numbers: inscribed circle (lower bound), smallest width, the long hull edges
+      function pmOf(t) {
+        let m = pmCache.get(t);
+        if (m) return m;
+        const r = prepAt(t, 0, false).rings[0], pts = r.map((q) => [q.X, q.Y]), Hh = GAh.hull(pts);
+        pmCache.set(t, (m = { lo: inCircle(r).lo, hw: hullWidth(Hh), hull: Hh, edges: GAh.hullEdges(pts, { max: 3 }) }));
+        return m;
+      }
+      const SCREEN = !cfg.noScreen; // (tests: off = no screening, to compare)
+      const roomIn = (p, sh, free) => { if (!SCREEN) return true; const m = pmOf(p.t); return p.foot <= free + AREA_SLACK(p.foot) && m.hw <= sh.hw + 2 * EPS && m.lo <= sh.hi + 2 * EPS; };
+      const startPieces = (first) => {
+       pieces = [];
+       for (let t = 0; t < nT0; t++) {
+        if (!(cnt[t] > 0) || !setEligible(t)) continue;
+        // the part as drawn (angle 0, not mirrored): flat() composes the poses from that frame.
+        // Not prep(t, 0): the first orientation may be pre-rotated (smallest box).
+        const B = prepAt(t, 0, false);
+        const pc = { id: pieces.length, t, B, foot: Math.abs(pathArea(B.rings[0])), area: B.area, stock: cnt[t], kids: [] };
+        pieces.push(pc);
+        if (first && B.rings.length > 1) hosts.push(hostOf(t));
+       }
+      };
+      phaseOut({ phase: 'holeIndex', plan: tag.plan, of: tag.of });
+      startPieces(true);
+      phaseOut({ phase: 'holeIndex', plan: tag.plan, of: tag.of, done: true, holes: hosts.reduce((s, H) => s + H.holes.length, 0), hosts: hosts.length });
+      if (!hosts.length) { stats.holesDone = true; return []; }
+      const hostPiece = (H) => pieces.find((p) => p.t === H.t && !p.filled);
+      const baseOris = new Map(), extraOris = new Map();
+      for (let t = 0; t < nT0; t++) {
+        const all = plainOris(t);
+        baseOris.set(t, all.filter((o) => !oris[t][o].extra));
+        extraOris.set(t, all.filter((o) => oris[t][o].extra));
+      }
+      let V = { pow: 1, bigFirst: false, seqs: 2, deep: false }; // the plan being made (see VARIANTS below)
+      const fitCache = K.fit, ifCache = K.inner;
+      // edge-to-edge angles (degrees) for p in hole shape sh, then a 15 degree sweep; only angles whose
+      // box fits the hole, none that the normal orientations already cover
+      function fineAngles(p, sh) {
+        const m = pmOf(p.t), out = [], have = oris[p.t].filter((o) => !o.flip).map((o) => o.angle);
+        const add = (a) => {
+          a = Math.round((((a % 360) + 360) % 360) * 100) / 100;
+          if (a >= 360) a = 0;
+          if (out.indexOf(a) >= 0 || have.some((b) => Math.min(Math.abs(a - b) % 360, 360 - (Math.abs(a - b) % 360)) < 0.3)) return;
+          const c = Math.cos(a * Math.PI / 180), s = Math.sin(a * Math.PI / 180);
+          let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+          for (const q of m.hull) { const x = q[0] * c - q[1] * s, y = q[0] * s + q[1] * c; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+          if (x1 - x0 <= sh.w + 2 * EPS && y1 - y0 <= sh.h + 2 * EPS) out.push(a);
+        };
+        for (const he of sh.edges) for (const pe of m.edges) { add(he.dir - pe.dir); add(he.dir - pe.dir + 180); }
+        for (let a = 15; a < 360; a += 15) add(a);
+        return out;
+      }
+      // the best spot for p in one hole (canonical frame of its shape) next to the kids ks
+      // [{B, x, y}] there: stage 1 normal steps, 2 extra orientations, 3 fine angles. Smallest
+      // bottom-left spot. null when none (or when the work limit ran out: then it is not remembered)
+      function searchHole(sh, ks, p, stage) {
+        let best = null; // per rule: {s, o, B, x, y}
+        const spot = (B) => {
+          if (SCREEN && (B.bb.maxX - B.bb.minX > sh.w + 2 * EPS || B.bb.maxY - B.bb.minY > sh.h + 2 * EPS)) return null;
+          if (budget.n <= 0) { cutN++; return null; }
+          spend(1 + ks.length);
+          const ik = sh.sid + '|' + B.uid;
+          let F = ifCache.get(ik);
+          if (!F) { F = innerFit(sh.r, B.rings[0], sh.cvx, ringConvex(B.rings[0])); F = F.length ? clip(F, null, CL.ClipType.ctUnion) : F; ifCache.set(ik, F); }
+          if (!F.length) return null;
+          if (ks.length) {
+            const blk = [];
+            for (const k of ks) for (const q of outerNfp(k.B, B)) blk.push(translatePath(q, k.x, k.y));
+            F = clip(F, blk, CL.ClipType.ctDifference);
+          }
+          // the spot of each rule: bottom-left, bottom-right, top-left, top-right (the corner first, the other axis breaks ties)
+          let bs = null;
+          for (const path of F) for (const q of path) {
+            const k = [q.Y + q.X * 1e-3, q.Y - q.X * 1e-3, -q.Y + q.X * 1e-3, -q.Y - q.X * 1e-3];
+            if (!bs) bs = k.map((s) => ({ s, x: q.X, y: q.Y }));
+            else for (let i = 0; i < 4; i++) if (k[i] < bs[i].s) bs[i] = { s: k[i], x: q.X, y: q.Y };
+          }
+          return bs;
+        };
+        if (stage < 3) {
+          for (const o of (stage === 1 ? baseOris : extraOris).get(p.t)) {
+            const B = prep(p.t, o), r = spot(B);
+            if (r) for (let i = 0; i < 4; i++) if (!best) best = r.map((q) => ({ s: q.s, o, B, x: q.x, y: q.y })); else if (r[i].s < best[i].s) best[i] = { s: r[i].s, o, B, x: r[i].x, y: r[i].y };
+          }
+        } else {
+          for (const a of fineAngles(p, sh)) {
+            const B = prepAt(p.t, a, false), r = spot(B);
+            if (r) { best = r.map((q) => ({ s: q.s, o: -1, B, x: q.x, y: q.y })); break; }
+            if (budget.n <= 0) break;
+          }
+        }
+        return best;
+      }
+      // as searchHole for the hole ho of a host, with the kids ks in it (host frame); equal holes and
+      // equal contents (relative to the hole) share the answer
+      function fitHole(ho, ks, p, stage, rule) {
+        const sh = ho.sh, dx = sh.ox - ho.ox, dy = sh.oy - ho.oy;
+        const kk = ks.map((k) => k.p.t + ':' + k.B.angle + (k.B.flip ? 'm' : '') + ':' + (k.x + dx) + ',' + (k.y + dy)).sort().join(';');
+        const key = sh.sid + '|' + p.t + '|' + stage + '|' + kk;
+        let r = fitCache.get(key);
+        if (r === undefined) {
+          const n0 = cutN;
+          r = searchHole(sh, ks.map((k) => ({ B: k.B, x: k.x + dx, y: k.y + dy })), p, stage);
+          if (cutN === n0) fitCache.set(key, r); else cut = true;
+        }
+        return r && { hi: ho.i, o: r[rule].o, B: r[rule].B, x: r[rule].x - dx, y: r[rule].y - dy };
+      }
+      // where p goes in host h (holes smallest first; kh: kids per hole, free: area left per hole)
+      function fitIn(h, kh, free, p, rule) {
+        rule = rule | 0;
+        const cand = [];
+        for (const hi of h.order) if (roomIn(p, h.holes[hi].sh, free[hi])) cand.push(h.holes[hi]);
+        if (!cand.length) return null;
+        for (let stage = 1; stage <= 3; stage++) {
+          if (stage === 2 && !extraOris.get(p.t).length) continue;
+          if (stage === 3 && !(nRot >= 2 && setEligible(p.t))) break; // fine angles: free turning only
+          for (const ho of cand) {
+            const r = fitHole(ho, kh[ho.i], p, stage, rule);
+            if (r) return r;
+          }
+        }
+        return null;
+      }
+      // one greedy run on an empty host; forced: pieces to put in first (in this order, each as often as it fits)
+      // seq: the spot rule of the 1st, 2nd, ... part put in (repeating): 0 bottom-left, 1 bottom-right, 2 top-left, 3 top-right.
+      // Parts that go in one by one into the same corner can block each other (three round coasters in a frame: two side by side
+      // along the bottom leave no room for the third; one in each bottom corner and one above them fit).
+      function run(h, cands, forced, seq) {
+        const kids = [], kh = h.holes.map(() => []), free = h.allFree.slice(), left = new Map(), fails = new Set();
+        let area = 0, val = 0, fi = 0;
+        while (budget.n > 0) {
+          let pick = null;
+          for (const p of fi < forced.length ? [forced[fi]] : cands) {
+            if ((left.has(p.id) ? left.get(p.id) : p.stock) <= 0 || fails.has(p.id)) continue;
+            const r = fitIn(h, kh, free, p, seq[kids.length % seq.length]);
+            if (!r) { fails.add(p.id); continue; } // the host only gets fuller: it stays a no
+            pick = { p, r };
+            break;
+          }
+          if (!pick && fi < forced.length) { fi++; continue; }
+          if (!pick) break;
+          const { p, r } = pick;
+          const k = { p, B: r.B, x: r.x, y: r.y, hole: r.hi };
+          kids.push(k); kh[r.hi].push(k);
+          left.set(p.id, (left.has(p.id) ? left.get(p.id) : p.stock) - 1);
+          free[r.hi] -= p.foot; area += p.area; val += V.pow === 1 ? p.area : Math.pow(p.area, V.pow);
+        }
+        const ids = kids.map((k) => k.p.id).sort((a, b) => a - b);
+        return { kids, area, val, ids, types: new Set(ids).size };
+      }
+      const better = (a, b) => {
+        if (a.val !== b.val) return a.val > b.val;
+        if (a.types !== b.types) return a.types < b.types;
+        for (let i = 0; i < Math.min(a.ids.length, b.ids.length); i++) if (a.ids[i] !== b.ids[i]) return a.ids[i] < b.ids[i];
+        return false;
+      };
+      // the best pattern for one empty host against the stock now
+      function pattern(h) {
+        const cands = pieces.filter((p) => p.stock > 0 && p.t !== h.t && h.holes.some((ho) => roomIn(p, ho.sh, ho.a))).sort((a, b) => b.area - a.area || a.id - b.id);
+        const seqs = [[0], [0, 1], [0, 2], [0, 3], [1], [2], [3], [1, 0], [2, 3]].slice(0, V.seqs);
+        let best = run(h, cands, [], seqs[0]);
+        for (let i = 1; i < seqs.length; i++) { const r = run(h, cands, [], seqs[i]); if (better(r, best)) best = r; }
+        if (!best.kids.length) return best;
+        const first = best.kids[0].p, cap = V.deep ? Infinity : 8;
+        const fits = [];
+        let tried = 1;
+        for (const p of cands) {
+          if (tried >= cap || budget.n <= 0) break;
+          // (a tiny part as the first pick cannot beat the plain run: it is put in later anyway)
+          if (p === first || p.area < 0.25 * first.area || !fitIn(h, h.noKids, h.allFree, p, 0)) continue;
+          tried++;
+          fits.push(p);
+          for (const sq of seqs.slice(0, 4)) { const r = run(h, cands, [p], sq); if (better(r, best)) best = r; }
+        }
+        // fillHoles, few kinds: also every second pick after each first pick
+        if (V.deep && fits.length && fits.length <= 6 && cands.length <= 7) {
+          for (const p of fits) for (const q of cands) {
+            if (q === p || budget.n <= 0) continue;
+            for (const sq of seqs.slice(0, 2)) { const r = run(h, cands, [p, q], sq); if (better(r, best)) best = r; }
+          }
+        }
+        return best;
+      }
+      /* One whole plan is greedy: what the first hosts take is gone for the others, and a hole full of small parts can look
+       * better than one with fewer, bigger parts that then have no hole left. With cfg.fillHoles several whole plans are made
+       * and the one with the most material in holes wins (ties: the first). pow: a filling is worth the sum of area^pow of its
+       * parts (above 1: big parts count for more); bigFirst: hosts with the biggest hole first; seqs: corner rules tried; deep: every first pick and pairs of picks (off: as without
+       * fillHoles). The
+       * answers per hole are shared between the plans, so each next one costs less. */
+      const VARIANTS = full ? [] : [V];
+      if (!VARIANTS.length) for (const pow of [1, 1.3, 2]) for (const bigFirst of [false, true]) for (const [seqs, deep] of [[9, true], [2, true], [2, false]]) VARIANTS.push({ pow, bigFirst, seqs, deep });
+      const tot = VARIANTS.length * (hosts.length + 1);
+      let nPlaced = 0, step0 = 0, top = null;
+      for (const v of VARIANTS) {
+      V = v; nPlaced = 0;
+      if (v !== VARIANTS[0]) startPieces(false);
+      hosts.sort((a, b) => (v.bigFirst ? b.big - a.big : a.big - b.big) || a.t - b.t);
+      const tellAt = (done) => { if (notify) notify({ done, total: tot, parts: nPlaced }); };
+      hosts.forEach((H, hi) => {
+        if (G.n <= 0) { cut = true; return; }
+        // fair share of what is left for this host and the hosts after it
+        const share = G.n === Infinity ? Infinity : Math.ceil(G.n / (hosts.length - hi));
+        budget = { n: share, used: 0 };
+        const hp = hostPiece(H);
+        while (hp.stock > 0 && budget.n > 0) {
+          const pat = pattern(H);
+          if (!pat.kids.length) break;
+          const used = new Map();
+          for (const k of pat.kids) used.set(k.p, (used.get(k.p) || 0) + 1);
+          let k = hp.stock;
+          for (const [p, n] of used) k = Math.min(k, Math.floor(p.stock / n));
+          if (k < 1) break;
+          for (const [p, n] of used) p.stock -= n * k;
+          hp.stock -= k;
+          nPlaced += k * pat.kids.length;
+          pieces.push({ id: pieces.length, t: hp.t, B: hp.B, foot: hp.foot, area: hp.area + pat.area, stock: k, kids: pat.kids, filled: true });
+        }
+        if (budget.n <= 0) cut = true;
+        G.used += budget.used;
+        if (G.n !== Infinity) G.n = Math.max(0, G.n - budget.used);
+        tellAt(step0 + hi + 1);
+      });
+      // ---- top-up ----
+      budget = T;
+      if (T.n === Infinity) cut = false; // (a limit on the hosts' turn does not matter: the top-up goes on until nothing fits)
+      const khOf = (pc) => {
+        if (!pc.kh) { const H = hostOf(pc.t); pc.kh = H.holes.map(() => []); pc.fr = H.allFree.slice(); for (const k of pc.kids) { pc.kh[k.hole].push(k); pc.fr[k.hole] -= k.p.foot; } }
+        return pc.kh;
+      };
+      const nodesOf = (pc) => { // the piece and the pieces in its holes, with the way down
+        if (!pc.nodes) {
+          pc.nodes = [{ path: [], pc }];
+          pc.kids.forEach((k, i) => { for (const n of nodesOf(k.p)) pc.nodes.push({ path: [i].concat(n.path), pc: n.pc }); });
+        }
+        return pc.nodes;
+      };
+      const withKid = (pc, path, kid) => { // a copy of pc with kid added at the end of path
+        const c = { id: -1, t: pc.t, B: pc.B, foot: pc.foot, area: pc.area + kid.p.area, stock: 0, kids: pc.kids.slice(), filled: true };
+        if (!path.length) c.kids.push(kid);
+        else { const k = pc.kids[path[0]]; c.kids[path[0]] = { p: withKid(k.p, path.slice(1), kid), B: k.B, x: k.x, y: k.y, hole: k.hole }; }
+        return c;
+      };
+      const noFit = new Set();
+      let passes = 0, added = 0;
+      for (;;) {
+        let more = false;
+        const cands = pieces.filter((p) => p.stock > 0).sort((a, b) => b.area - a.area || a.id - b.id);
+        for (const p of cands) {
+          while (p.stock > 0) {
+            let best = null;
+            for (let ri = 0; ri < pieces.length; ri++) {
+              const R = pieces[ri];
+              if (R.stock <= 0 || R === p || !hostOf(R.t).holes.length) continue;
+              const nk = R.id + '|' + p.id;
+              if (noFit.has(nk)) continue;
+              let found = false, incomplete = false;
+              for (const nd of nodesOf(R)) {
+                if (nd.pc.t === p.t) continue;
+                const H = hostOf(nd.pc.t);
+                if (!H.holes.length) continue;
+                const kh = khOf(nd.pc), n0 = cutN, r = fitIn(H, kh, nd.pc.fr, p);
+                if (cutN !== n0) incomplete = true;
+                if (!r) continue;
+                found = true;
+                const ha = H.holes[r.hi].a;
+                if (!best || ha < best.ha) best = { R, nd, r, ha };
+              }
+              if (!found && !incomplete) noFit.add(nk); // the piece and the host kind never change: a no stays a no
+            }
+            if (!best) break;
+            const { R, nd, r } = best;
+            const k = Math.min(R.stock, p.stock);
+            const root = withKid(R, nd.path, { p, B: r.B, x: r.x, y: r.y, hole: r.hi });
+            root.id = pieces.length; root.stock = k;
+            R.stock -= k; p.stock -= k;
+            pieces.push(root);
+            nPlaced += k;
+            added += k; more = true;
+            if (budget.n <= 0) break;
+          }
+          if (budget.n <= 0) break;
+        }
+        passes++;
+        tellAt(step0 + hosts.length + (more ? 0 : 1));
+        if (!more || budget.n <= 0) { if (more) cut = true; break; }
+      }
+      if (budget.n <= 0) cut = true;
+      step0 += hosts.length + 1;
+      let got = 0;
+      for (const pc of pieces) if (pc.filled) got += pc.stock * (pc.area - hostOf(pc.t).B.area);
+      if (!top || got > top.got) top = { got, pieces, passes, v };
+      }
+      pieces = top.pieces;
+      stats.holesDone = !cut;
+      stats.holePasses = top.passes;
+      stats.holeArea = top.got; stats.holeVariant = top.v;
+      // the poses composed down the tree
+      const flat = (pc, angle, flip, x, y, out) => {
+        out.push({ t: pc.t, angle, flip, x, y });
+        for (const k of pc.kids) {
+          const q = memberPose({ angle: k.B.angle, flip: k.B.flip, x: k.x, y: k.y }, angle, flip, x, y);
+          flat(k.p, q.angle, q.flip, q.x, q.y, out);
+        }
+        return out;
+      };
+      const out = [];
+      for (const pc of pieces) if (pc.filled) for (let i = 0; i < pc.stock; i++) out.push(flat(pc, 0, false, 0, 0, []));
+      return out;
+    }
+    /* The plan for a multiset of parts: [{t: set type, slots: [part types in member order], k}] */
+    function setPlan(counts) {
+      const key = counts.join(',');
+      if (planCache.has(key)) return planCache.get(key);
+      const cnt = counts.slice(), plan = [];
+      const budget = { n: SET_BUDGET };
+      const add = (t, k) => { while (cnt.length <= t) cnt.push(0); cnt[t] += k; };
+      const slotsOf = (t) => types[t].members.map((m) => m.t);
+      // 1. holes (see holeStage); identical fillings make one set type
+      if (cfg.partInPart) {
+        // more parts, more holes to try: the budget grows with the number of parts
+        // (cfg.fillHoles: no limit, the stage ends when nothing more fits anywhere)
+        const nParts = counts.reduce((a, b) => a + b, 0);
+        const noLimit = cfg.fillHoles === true;
+        const hb = { n: noLimit ? Infinity : cfg.holeBudget > 0 ? HOLE_BUDGET : Math.max(HOLE_BUDGET, 60 * nParts), used: 0 };
+        const tb = { n: noLimit ? Infinity : cfg.holeTopBudget > 0 ? cfg.holeTopBudget | 0 : Math.max(3000, 30 * nParts), used: 0 };
+        const same = new Map();
+        let nBlocks = 0, nIn = 0;
+        let trees;
+        if (noLimit) { // also the plan of the limited recipe (topped up to the end): the better of the two
+          const few = { n: Math.max(HOLE_BUDGET, 60 * nParts), used: 0 };
+          const alt = holeStage(cnt, few, { n: Infinity, used: 0 }, holeTell(1, 2, false), false, { plan: 1, of: 2 }), st = { a: stats.holeArea, p: stats.holePasses, v: stats.holeVariant };
+          trees = holeStage(cnt, hb, tb, holeTell(2, 2, true), true, { plan: 2, of: 2 });
+          if (alt.length && st.a > stats.holeArea) { trees = alt; stats.holeArea = st.a; stats.holePasses = st.p; stats.holeVariant = st.v; }
+        } else trees = holeStage(cnt, hb, tb, holeTell(1, 1, true), false, { plan: 1, of: 1 });
+        for (const parts of trees) {
+          nBlocks++; nIn += parts.length - 1;
+          const sig = JSON.stringify(parts.map((p) => [p.t, Math.round(p.angle * 1000), p.flip ? 1 : 0, p.x, p.y]));
+          const g = same.get(sig);
+          if (g) g.k++; else same.set(sig, { parts, k: 1 });
+        }
+        for (const g of same.values()) {
+          const st = makeSet(g.parts, 0);
+          if (st === null) continue;
+          for (const p of g.parts) cnt[p.t] -= g.k;
+          add(st, g.k);
+        }
+        stats.holeBudget = hb.used; stats.holeTopBudget = tb.used;
+        stats.holeFill = { blocks: nBlocks, parts: nIn };
+        phaseOut({ phase: 'holes', done: true, blocks: nBlocks, parts: nIn });
+      }
+      phaseOut({ phase: 'sets' });
+      // 2. pairs that fill each other's space, then pairs of those (sets of sets)
+      for (let round = 0; round < SET_LEVELS && budget.n > 0; round++) {
+        const live = [];
+        for (let t = 0; t < cnt.length; t++) if (cnt[t] > 0 && setEligible(t)) live.push(t);
+        // the biggest share of the material first; cross pairs among the first few only
+        live.sort((x, y) => cnt[y] * infoOf(y).B.area - cnt[x] * infoOf(x).B.area);
+        const pairs = [];
+        for (let i = 0; i < live.length && budget.n > 0; i++) {
+          for (let j = i; j < live.length && budget.n > 0; j++) {
+            const a = live[i], b = live[j];
+            // pairs of different parts only when both come in numbers: one-offs that happen to fit
+            // each other (puzzle pieces) are left to the search, which may need them elsewhere
+            if (a === b ? cnt[a] < 2 : (i >= 10 || j >= 10 || cnt[a] < 2 || cnt[b] < 2)) continue;
+            if (Math.max(types[a].level || 0, types[b].level || 0) >= SET_LEVELS) continue;
+            const r = Math.max(infoOf(a).B.area, infoOf(b).B.area) / Math.max(1, Math.min(infoOf(a).B.area, infoOf(b).B.area));
+            if (r > 8) continue;
+            // the bigger part is the frame
+            const [p, q] = infoOf(a).B.area >= infoOf(b).B.area ? [a, b] : [b, a];
+            const best = bestPair(p, q, budget);
+            if (best) pairs.push({ a: p, b: q, best, gain: best.fill - Math.max(infoOf(p).fill, infoOf(q).fill) });
+          }
+        }
+        pairs.sort((x, y) => y.gain - x.gain || x.a - y.a || x.b - y.b);
+        let made = 0;
+        for (const P of pairs) {
+          const k = P.a === P.b ? Math.floor(cnt[P.a] / 2) : Math.min(cnt[P.a], cnt[P.b]);
+          if (k < 1) continue;
+          const st = makeSet([{ t: P.a, o: 0, x: 0, y: 0 }, { t: P.b, o: P.best.o, x: P.best.x, y: P.best.y }], 1 + Math.max(types[P.a].level || 0, types[P.b].level || 0));
+          if (st === null) continue;
+          cnt[P.a] -= k; cnt[P.b] -= k;
+          add(st, k);
+          made++;
+        }
+        if (!made) break;
+      }
+      // what is left in cnt for set types is what the plan uses: expand to the stored list
+      const out = [];
+      for (let t = nT0; t < cnt.length; t++) if (cnt[t] > 0) out.push({ t, slots: slotsOf(t), k: cnt[t] });
+      planCache.set(key, out);
+      phaseOut({ phase: 'sets', done: true, sets: out.reduce((s, g) => s + (types[g.t].level ? g.k : 0), 0), blocks: stats.holeFill ? stats.holeFill.blocks : 0, units: out.reduce((s, g) => s + g.k, 0) });
+      stats.sets = out.map((p) => p.k + 'x' + p.slots.length).join(' ');
+      return out;
+    }
+    /* Units to place for an order: sets (members taken in order of appearance, the set goes where
+     * its first member is and uses that member's orientation gene) and single parts. */
+    function groupUnits(order) {
+      if (!setsOn || order.length < 2) return order.slice();
+      const counts = new Array(nT0).fill(0);
+      for (const it of order) if (it.t < nT0) counts[it.t]++;
+      const plan = setPlan(counts);
+      if (!plan.length) { stats.setUnits = 0; return order.slice(); }
+      const pos = new Map(), byType = new Map();
+      order.forEach((it, i) => { pos.set(it, i); if (!byType.has(it.t)) byType.set(it.t, []); byType.get(it.t).push(it); });
+      const used = new Set(), units = [];
+      let broken = 0;
+      for (const g of plan) {
+        for (let k = 0; k < g.k; k++) {
+          const members = [];
+          for (const t of g.slots) { const L = byType.get(t); const it = L && L.shift(); if (!it) break; members.push(it); }
+          if (members.length !== g.slots.length) { for (const m of members) byType.get(m.t).unshift(m); break; }
+          // a part with its split gene on (GA splitGenes): this set is broken up, its parts go
+          // one by one (they are not offered to other sets either)
+          // A hole filling (level 0) is a block and is never broken by the gene; a pair that holds fillings
+          // breaks up into those blocks (and its loose parts), so a filled host keeps its contents
+          const ty = types[g.t];
+          if (ty.level && members.some((m) => m.s)) {
+            broken++;
+            for (const b of ty.blocks || []) {
+              const bm = members.slice(b.from, b.from + b.n);
+              for (const m of bm) used.add(m);
+              let f = bm[0];
+              for (const m of bm) if (pos.get(m) < pos.get(f)) f = m;
+              units.push({ id: bm[0].id, t: b.t, r: f.r, members: bm, at: pos.get(f) });
+            }
+            continue;
+          }
+          for (const m of members) used.add(m);
+          let first = members[0];
+          for (const m of members) if (pos.get(m) < pos.get(first)) first = m;
+          units.push({ id: members[0].id, t: g.t, r: first.r, members, at: pos.get(first) });
+        }
+      }
+      stats.setUnits = units.length;
+      for (const it of order) if (!used.has(it)) units.push(Object.assign({ at: pos.get(it) }, it));
+      units.sort((a, b) => a.at - b.at);
+      units.broken = broken;
+      return units;
+    }
+    // a placed set as its parts (placement records as sheetResult gives them)
+    function explode(p) {
+      return p.members.map((it, i) => {
+        const m = types[p.t].members[i];
+        const q = memberPose(m, p.prep.angle, p.prep.flip, p.x, p.y);
+        let r = -1;
+        for (let o = 0; o < nOri[m.t]; o++) { const x = oris[m.t][o]; if (x.flip === q.flip && Math.abs(canonAngle(m.t, x.angle) - canonAngle(m.t, q.angle)) < 1e-6) { r = o; break; } }
+        // g*: the set this part belongs to (first member's id, set type here and by name (sig), its pose, member index), so
+        // compaction can move the set as one piece
+        return { id: it.id, t: m.t, angle: q.angle, flip: q.flip, r, xi: q.x, yi: q.y, g: p.members[0].id, gt: p.t, gs: types[p.t].sig, ga: p.prep.angle, gf: p.prep.flip, gx: p.x, gy: p.y, gi: i };
+      });
+    }
+
     /* Evaluate one individual. order: [{id, t, r}] ; returns layout + fitness */
-    function evaluate(order, sheetQueue, onPartial) {
-      let remaining = order.slice();
+    /* ---------- The layout as drawn (data.seeds) ----------
+     * A file's parts often come already packed (a tight arrangement the search would hardly find
+     * again by itself). data.seeds: [{members: [{id, t, x, y, a?}]}], one block per file: instance id,
+     * part type and where the part was drawn (its local frame turned by a degrees, then moved by x, y mm). With
+     * evaluate(..., seed = true) the blocks go on the first sheet first, as drawn: the whole block
+     * moved into the sheet's bottom-left corner (also tried turned by 90/270/180 degrees, the one
+     * that keeps the most parts on the sheet wins). Every part whose drawn spot is free gets it;
+     * the others (spot off the sheet, in a no-cut zone, spacing larger than the drawn gaps) and
+     * all other parts are nested as usual around them. */
+    const seedBlocks = (data.seeds || []).filter((b) => b && b.members && b.members.length);
+    const seedIds = new Set();
+    for (const b of seedBlocks) for (const m of b.members) seedIds.add(m.id);
+    // microns: parts drawn exactly at the spacing should touch, but the grown outlines are a little
+    // bigger than the true offset (round corners, simplification: never smaller), so their NFPs
+    // overlap by up to ~65 microns there (tetris pieces drawn 2.000 mm apart, spacing 2). A drawn
+    // spot that close to free counts as free: the drawing itself keeps the spacing.
+    const SEED_TOL = 100;
+    // is pt in the region (clip output: outer rings and holes by orientation), or within tol of it?
+    function seedSpot(region, pt, tol) {
+      tol = tol === undefined ? SEED_TOL : tol;
+      let w = 0;
+      for (const p of region) {
+        const r = CL.Clipper.PointInPolygon(pt, p);
+        if (r === -1) return pt;
+        if (r === 1) w += CL.Clipper.Orientation(p) ? 1 : -1;
+      }
+      if (w > 0) return pt;
+      let best = null, bd = tol * tol;
+      for (const p of region) for (let i = 0; i < p.length; i++) {
+        const a = p[i], b = p[(i + 1) % p.length], dx = b.X - a.X, dy = b.Y - a.Y, L = dx * dx + dy * dy;
+        let s = L ? ((pt.X - a.X) * dx + (pt.Y - a.Y) * dy) / L : 0;
+        s = Math.max(0, Math.min(1, s));
+        const q = { X: Math.round(a.X + s * dx), Y: Math.round(a.Y + s * dy) }, d = (q.X - pt.X) ** 2 + (q.Y - pt.Y) ** 2;
+        if (d <= bd) { bd = d; best = q; }
+      }
+      return best;
+    }
+    // B at pt clear of every placed part: pt is outside each one's NFP, or inside by at most
+    // SEED_TOL. Per part, not against the union: a part drawn in a pocket between three others is
+    // a hair inside all three, and the union leaves no free spot there at all.
+    function seedClear(ss, B, pt, tol) {
+      tol = tol === undefined ? SEED_TOL : tol;
+      for (const P of ss.placed) {
+        const A = P.prep;
+        if (pt.X < A.bb.minX - B.bb.maxX + P.x - tol || pt.X > A.bb.maxX - B.bb.minX + P.x + tol ||
+            pt.Y < A.bb.minY - B.bb.maxY + P.y - tol || pt.Y > A.bb.maxY - B.bb.minY + P.y + tol) continue;
+        const n = nfp(A, B), q = { X: pt.X - P.x, Y: pt.Y - P.y };
+        let w = 0;
+        for (const r of n) if (CL.Clipper.PointInPolygon(q, r) === 1) w += CL.Clipper.Orientation(r) ? 1 : -1;
+        if (w <= 0) continue;
+        let d = Infinity;
+        for (const r of n) for (let i = 0; i < r.length && d > tol; i++) {
+          const a = r[i], b = r[(i + 1) % r.length], dx = b.X - a.X, dy = b.Y - a.Y, L = dx * dx + dy * dy;
+          let s = L ? ((q.X - a.X) * dx + (q.Y - a.Y) * dy) / L : 0;
+          s = Math.max(0, Math.min(1, s));
+          d = Math.min(d, Math.hypot(q.X - a.X - s * dx, q.Y - a.Y - s * dy));
+        }
+        if (d > tol) return false;
+      }
+      return true;
+    }
+    // place the pending seeded instances (Map id -> order item) on ss; returns the ids placed
+    function seedPlace(ss, pending) {
+      const done = new Set();
+      for (const blk of seedBlocks) {
+        const mem = blk.members.filter((m) => pending.has(m.id));
+        if (!mem.length) continue;
+        let pick = null;
+        for (const A of [0, 90, 270, 180]) {
+          const poses = [];
+          let dx = -Infinity, dy = -Infinity;
+          for (const m of mem) {
+            if (!grainOk(m.t, ss.si, A + (m.a || 0), false)) continue;
+            const q = memberPose({ angle: m.a || 0, flip: false, x: Math.round(m.x * SCALE), y: Math.round(m.y * SCALE) }, A, false, 0, 0);
+            const B = prepFor(m.t, ss.si, q.angle, false);
+            const inner = ifp(ss.si, B);
+            if (!inner.length) continue;
+            poses.push({ m, B, x: q.x, y: q.y, inner });
+            dx = Math.max(dx, inner.bb.minX - q.x); dy = Math.max(dy, inner.bb.minY - q.y);
+          }
+          if (!poses.length) continue;
+          let fits = 0;
+          for (const p of poses) { p.x += dx; p.y += dy; if (seedSpot(p.inner, { X: p.x, Y: p.y })) fits++; }
+          if (!pick || fits > pick.fits) pick = { fits, poses };
+          if (fits === mem.length) break;
+        }
+        if (!pick) continue;
+        // bottom-left first, so the parts already placed are the ones the next part was drawn against
+        pick.poses.sort((u, v) => (u.x + u.y) - (v.x + v.y));
+        for (const p of pick.poses) {
+          if (p.B.area > ss.free + EPS) continue;
+          const at = seedSpot(p.inner, { X: p.x, Y: p.y });
+          if (!at || !seedClear(ss, p.B, at)) continue;
+          addPlaced(ss, p.m.id, p.m.t, p.B, at.X, at.Y);
+          done.add(p.m.id);
+        }
+      }
+      stats.seeded = done.size;
+      return done;
+    }
+
+    /* ---------- Patterns (cfg.patterns, true shape only) ----------
+     * Humans tile repeated parts in a periodic pattern: circles on a grid with a star in every gap,
+     * rows of interlocking parts. patterns() finds such lattices from the part shapes alone (never the
+     * drawn layout, see data.seeds above) and returns candidates [{name, density, place: [{t, angle,
+     * flip, x, y}], info}]: x, y are integer microns, the pose convention of addPlaced, on the first
+     * sheet of the queue. evaluate(..., pat) puts candidate pat on the first sheet before anything
+     * else; the GA (ga.js) starts with one individual per candidate.
+     *
+     * Work in grown shapes (prep), so "not overlapping" is the NFP clearance placeOne uses:
+     * 1. clusters: one type in a few orientations, or a pair of types (B against A at the positions of
+     *    the NFP with the longest contact). A cluster is a fixed set of relative poses.
+     * 2. the lattice of a cluster: N = the translations d where cluster + d overlaps the cluster (the
+     *    union of the member NFPs moved by the pose differences). A basis (v1, v2) of smallest cell
+     *    area with every i v1 + j v2 (|i|, |j| <= 2, not both 0) outside N's interior.
+     * 3. the lattice laid over the sheet at 37 offsets; a cluster member goes where its reference
+     *    point is in the inner-fit region; no more copies per type than there are. Best placed area wins.
+     * Only counts and shapes decide, no clock, no randomness: every worker finds the same candidates
+     * (unless the time budget runs out: then the later, lower-ranked ones are missing). data.counts
+     * (copies per type) is needed; without it there are no candidates. */
+    const patCache = new Map();
+    // candidates found elsewhere (the app's first worker): data.patterns = {si, list}, or setPatterns(si, list). The
+    // finders stop at their time budget, so a busier worker could find fewer or other candidates and an eval's pat
+    // index would then mean another pattern; with the list handed over every worker uses the same ones.
+    function setPatterns(si, list) { if (Array.isArray(list)) patCache.set(si == null ? 0 : si, list); }
+    if (data.patterns) setPatterns(data.patterns.si, data.patterns.list);
+    const patCounts = (data.counts || types.map((ty) => ty.qty || 0)).slice();
+    const PAT_MIN_COPIES = 4, PAT_MIN_DENSITY = 0.70;
+    function patterns(budgetMs, si0) {
+      si0 = si0 === undefined || si0 === null ? 0 : si0;
+      const hit = patCache.get(si0);
+      if (hit) return hit;
+      let res = [];
+      const t0 = Date.now();
+      if (cfg.patterns !== false && cfg.trueShape && sheets[si0] && patCounts.some((n) => n > 0)) {
+        const budget = budgetMs > 0 ? +budgetMs : (cfg.patternMs > 0 ? +cfg.patternMs : 2500);
+        try {
+          // the two exact constructions first (a third of the budget each, null at once when they do not apply),
+          // then the lattice finder with what is left (at least a third); lattice candidates first in the list,
+          // and an exact one is always kept (3 candidates at most)
+          const ex = exactPatterns(si0, budget / 3);
+          let lat = [];
+          if (patCounts.some((n, t) => t < nT0 && n >= PAT_MIN_COPIES)) lat = findPatterns(si0, Date.now(), Math.max(budget / 3, budget - (Date.now() - t0)));
+          res = lat.slice(0, 3 - ex.length).concat(ex);
+        } catch (e) { stats.patternErr = String(e && e.stack || e); res = []; }
+      }
+      stats.patternMs = (stats.patternMs || 0) + Date.now() - t0;
+      patCache.set(si0, res);
+      return res;
+    }
+    // is the integer point strictly inside the region (outer rings positive, holes negative)? On the boundary: no.
+    function makeInside(rings) {
+      const info = rings.map((r) => ({ r, bb: pathsBBox([r]), pos: CL.Clipper.Orientation(r) }));
+      const bb = pathsBBox(rings);
+      return (x, y) => {
+        if (x <= bb.minX || x >= bb.maxX || y <= bb.minY || y >= bb.maxY) return false;
+        const pt = { X: x, Y: y };
+        let w = 0;
+        for (const o of info) {
+          if (x < o.bb.minX || x > o.bb.maxX || y < o.bb.minY || y > o.bb.maxY) continue;
+          const r = CL.Clipper.PointInPolygon(pt, o.r);
+          if (r === -1) return false;
+          if (r === 1) w += o.pos ? 1 : -1;
+        }
+        return w > 0;
+      };
+    }
+    // the point is in the region or on its boundary (ifp regions: the pose is allowed)
+    function inRegion(region, x, y) {
+      const pt = { X: x, Y: y };
+      let w = 0;
+      for (const p of region) {
+        const r = CL.Clipper.PointInPolygon(pt, p);
+        if (r === -1) return true;
+        if (r === 1) w += CL.Clipper.Orientation(p) ? 1 : -1;
+      }
+      return w > 0;
+    }
+    // Lagrange-Gauss reduction of a lattice basis (integers stay integers); returns [u1, u2] with cross > 0
+    function reduceBasis(a, b) {
+      a = a.slice(); b = b.slice();
+      const l2 = (v) => v[0] * v[0] + v[1] * v[1];
+      for (let it = 0; it < 60; it++) {
+        if (l2(b) < l2(a)) { const t = a; a = b; b = t; }
+        const m = Math.round((a[0] * b[0] + a[1] * b[1]) / l2(a));
+        if (!m) break;
+        b = [b[0] - m * a[0], b[1] - m * a[1]];
+      }
+      if (a[0] * b[1] - a[1] * b[0] < 0) b = [-b[0], -b[1]];
+      return [a, b];
+    }
+    // orientations (list indices) of type t on sheet si worth trying: the base ones first, at most max,
+    // and only those that fit the sheet at all
+    function patOris(t, si, max) {
+      const base = [], extra = [];
+      for (const o of allowedOn(t, si)) { if (!ifp(si, prep(t, o)).length) continue; (oris[t][o].extra || oris[t][o].edge ? extra : base).push(o); }
+      return (base.length ? base : extra).slice(0, max);
+    }
+    // the region N of a cluster (members [{B, x, y}]): translations d where cluster + d overlaps the
+    // cluster. Outer rings only (no part-in-part between cells), simplified outward. Candidate
+    // vectors come from its boundary (rings); they are tested against the region 2 microns smaller
+    // (test), so that boundary points rounded to integers still count as outside.
+    function clusterN(mem) {
+      let rings = [];
+      for (const a of mem) for (const b of mem) {
+        const dx = a.x - b.x, dy = a.y - b.y;
+        for (const r of nfp(a.B, b.B)) if (CL.Clipper.Orientation(r)) rings.push(translatePath(r, dx, dy));
+      }
+      const outer = (paths) => paths.filter((r) => r.length > 2 && CL.Clipper.Orientation(r) && pathArea(r) > 0);
+      rings = outer(clip(rings, null, CL.ClipType.ctUnion));
+      const ptol = cfg.tolerance * SCALE / 2;
+      if (ptol > 0) rings = outer(clip(rings.map((r) => simplifyOneSided(r, ptol, true)), null, CL.ClipType.ctUnion));
+      return rings.length ? { rings, test: outer(offsetPaths(rings, -2)) } : null;
+    }
+    // farthest crossing of the ray from the origin in direction (ux, uy) with the rings (0: none)
+    function rayFar(rings, ux, uy) {
+      let best = 0;
+      for (const r of rings) for (let i = 0, n = r.length; i < n; i++) {
+        const a = r[i], b = r[(i + 1) % n], ex = b.X - a.X, ey = b.Y - a.Y;
+        const den = ux * ey - uy * ex;
+        if (!den) continue;
+        const s = (a.X * uy - a.Y * ux) / den, t = (a.X * ey - a.Y * ex) / den;
+        if (s >= 0 && s <= 1 && t > best) best = t;
+      }
+      return best;
+    }
+    // the lattices of a cluster, best three: [{u1, u2, area, rect}]
+    function clusterLattices(mem, deadline) {
+      const N = clusterN(mem);
+      if (!N || !N.test.length) return [];
+      const rings = N.rings, inN = makeInside(N.test);
+      const cand = new Map();
+      const add = (x, y) => {
+        x = Math.round(x); y = Math.round(y);
+        if (!x && !y) return;
+        if (y < 0 || (y === 0 && x < 0)) { x = -x; y = -y; } // v and -v are the same lattice
+        cand.set(x + ',' + y, [x, y]);
+      };
+      for (const r of rings) for (const q of r) add(q.X, q.Y);
+      const axis = [];
+      for (let k = 0; k < 72; k++) {
+        const a = k * 5, ux = a % 90 === 0 ? [1, 0, -1, 0][a / 90 % 4] : Math.cos(a * Math.PI / 180), uy = a % 90 === 0 ? [0, 1, 0, -1][a / 90 % 4] : Math.sin(a * Math.PI / 180);
+        const f = rayFar(rings, ux, uy);
+        if (f > 0) { add(f * ux, f * uy); if (a % 90 === 0) axis.push([Math.round(f * ux), Math.round(f * uy)]); }
+      }
+      const ok1 = (v) => !inN(v[0], v[1]) && !inN(2 * v[0], 2 * v[1]) && !inN(3 * v[0], 3 * v[1]);
+      const len2 = (v) => v[0] * v[0] + v[1] * v[1];
+      let list = [...cand.values()].filter(ok1).sort((p, q) => len2(p) - len2(q) || p[0] - q[0] || p[1] - q[1]);
+      const V1 = 18; // the shortest ones (a lattice's shortest vector is among the shortest touching translations) and the axes
+      const take = list.slice(0, V1);
+      for (const v of axis) { const c = [Math.abs(v[0]), Math.abs(v[1])]; if (ok1(c) && !take.some((q) => q[0] === c[0] && q[1] === c[1])) take.push(c); }
+      const order = [[1, 0], [0, 1], [1, 1], [1, -1], [2, 1], [1, 2], [2, -1], [1, -2], [2, 0], [0, 2], [2, 2], [2, -2]];
+      const full = [];
+      for (const [i, j] of order) { full.push([i, j]); full.push([-i, -j]); }
+      const valid = (u1, u2) => {
+        for (const [i, j] of full) if (inN(i * u1[0] + j * u2[0], i * u1[1] + j * u2[1])) return false;
+        return true;
+      };
+      const out = [], seen = new Set();
+      for (const v1 of take) {
+        if (Date.now() > deadline) break;
+        const copies = [];
+        for (let k = -2; k <= 2; k++) for (const r of rings) copies.push(translatePath(r, k * v1[0], k * v1[1]));
+        const U = clip(copies, null, CL.ClipType.ctUnion);
+        const c2 = [];
+        for (const r of U) for (const q of r) { const cr = v1[0] * q.Y - v1[1] * q.X; if (cr > 0) c2.push([q.X, q.Y, cr]); }
+        for (const a of axis) { const cr = v1[0] * a[1] - v1[1] * a[0]; if (cr > 0) c2.push([a[0], a[1], cr]); }
+        c2.sort((p, q) => p[2] - q[2] || len2(p) - len2(q) || p[0] - q[0] || p[1] - q[1]);
+        const done = new Set();
+        let tried = 0;
+        for (const c of c2) {
+          const key = c[0] + ',' + c[1];
+          if (done.has(key)) continue;
+          done.add(key);
+          if (++tried > 200) break;
+          const [u1, u2] = reduceBasis(v1, [c[0], c[1]]);
+          if (!valid(u1, u2)) continue;
+          // the same lattice again (other v1 led to it): the three shortest vectors tell
+          const vs = [u1, u2, [u1[0] + u2[0], u1[1] + u2[1]], [u1[0] - u2[0], u1[1] - u2[1]]].map((v) => (v[1] < 0 || (v[1] === 0 && v[0] < 0) ? [-v[0], -v[1]] : v)).sort((p, q) => len2(p) - len2(q) || p[0] - q[0]);
+          const sig = vs.slice(0, 3).map((v) => Math.round(v[0] / 20) + ',' + Math.round(v[1] / 20)).join(';');
+          if (!seen.has(sig)) {
+            seen.add(sig);
+            const rect = (!u1[0] && !u2[1]) || (!u1[1] && !u2[0]) || (Math.abs(u1[0]) <= 1 && Math.abs(u2[1]) <= 1) || (Math.abs(u1[1]) <= 1 && Math.abs(u2[0]) <= 1);
+            out.push({ u1, u2, area: u1[0] * u2[1] - u1[1] * u2[0], rect, dev: axisDev(u1) });
+          }
+          break; // the smallest cell for this v1
+        }
+      }
+      return rankLattices(out).slice(0, 3);
+    }
+    // degrees between a vector and the nearest axis
+    function axisDev(v) { const a = Math.abs(Math.atan2(v[1], v[0]) * 180 / Math.PI) % 90; return Math.min(a, 90 - a); }
+    // smallest cell first; cells within 0.5% count as equal, then the rectangular ones (the sheet is
+    // rectangular) and the ones whose shortest vector lies nearest to an axis come first; a rectangular
+    // lattice counts 1% smaller, so it wins when it is within 1% of the best
+    function rankLattices(L) {
+      const k = (l) => Math.round(Math.log(l.area * (l.rect ? 0.99 : 1)) / Math.log(1.005));
+      return L.slice().sort((p, q) => k(p) - k(q) || (q.rect ? 1 : 0) - (p.rect ? 1 : 0) || Math.round(p.dev) - Math.round(q.dev) || p.area - q.area || p.u1[0] - q.u1[0] || p.u1[1] - q.u1[1]);
+    }
+    /* B (at the origin of the cluster) against A: the contact of B's outline with A's outline, in
+     * microns of B's outline within 0.5 mm of A, for B moved to every position in pos. */
+    function contactScorer(A, B) {
+      const segs = [];
+      for (const r of A.rings) for (let i = 0, n = r.length; i < n; i++) { const a = r[i], b = r[(i + 1) % n]; segs.push(a.X, a.Y, b.X, b.Y); }
+      const th = 500 * 1 + EPS, th2 = th * th, ab = A.bb;
+      const samples = []; // B's outline, an end of an edge or a point every <= 5 mm, with the outline it stands for
+      const R = B.rings[0];
+      for (let i = 0, n = R.length; i < n; i++) {
+        const a = R[i], b = R[(i + 1) % n], len = Math.hypot(b.X - a.X, b.Y - a.Y), k = Math.max(1, Math.ceil(len / (5 * SCALE)));
+        for (let s = 0; s < k; s++) samples.push({ x: a.X + (b.X - a.X) * s / k, y: a.Y + (b.Y - a.Y) * s / k, w: len / k });
+      }
+      return (vx, vy) => {
+        let sum = 0;
+        for (const q of samples) {
+          const x = q.x + vx, y = q.y + vy;
+          if (x < ab.minX - th || x > ab.maxX + th || y < ab.minY - th || y > ab.maxY + th) continue;
+          for (let i = 0; i < segs.length; i += 4) {
+            const ax = segs[i], ay = segs[i + 1], dx = segs[i + 2] - ax, dy = segs[i + 3] - ay, l = dx * dx + dy * dy;
+            let s = l ? ((x - ax) * dx + (y - ay) * dy) / l : 0;
+            s = s < 0 ? 0 : s > 1 ? 1 : s;
+            const ex = ax + s * dx - x, ey = ay + s * dy - y;
+            if (ex * ex + ey * ey <= th2) { sum += q.w; break; }
+          }
+        }
+        return sum;
+      };
+    }
+    /* Exact constructions on the job (types, sheets, counts, cfg): Polyomino.solve (rectilinear parts on a
+     * common grid, exact cover) and RingPattern.solve (pinwheel on a rotationally symmetric sheet). Their
+     * poses are the engine's; ring angles are arbitrary (r = -1 placements, as edge matching makes).
+     * No 4-copy rule and no greedy gate: the constructions are exact. Instance ids are dropped. */
+    function exactPatterns(si, ms) {
+      const out = [];
+      const instances = [];
+      for (let t = 0; t < nT0; t++) for (let k = 0; k < (patCounts[t] || 0); k++) instances.push({ id: instances.length, t });
+      if (!instances.length) return out;
+      const job = {
+        types: types.slice(0, nT0).map((ty) => ({ rings: ty.rings, orient: ty.orient })), sheets, instances,
+        cfg: Object.assign({}, cfg, { allowMirror: types.slice(0, nT0).some((ty) => ty.orient && ty.orient.flip) }),
+      };
+      const sheetArea = prepSheet(si).area / (SCALE * SCALE);
+      for (const [name, mod] of [['grid-solve', Polyo], ['ring', RingP]]) {
+        if (!mod || !mod.solve) continue;
+        let r = null;
+        try { r = mod.solve(job, { budgetMs: ms, sheetIndex: si }); } catch (e) { stats.patternErr = (stats.patternErr || '') + name + ': ' + String(e && e.stack || e); }
+        if (!r || !r.place || !r.place.length) continue;
+        const place = r.place.map((q) => ({ t: q.t, angle: q.angle, flip: !!q.flip, x: Math.round(q.x), y: Math.round(q.y) }));
+        const area = place.reduce((a, q) => a + (types[q.t].area || 0), 0);
+        out.push({ name, density: sheetArea ? area / sheetArea : 0, place, info: { exact: true, area } });
+      }
+      return out;
+    }
+    function findPatterns(si, t0, budget) {
+      const S = prepSheet(si);
+      if (!S.rings.length) return [];
+      const tContact = t0 + budget * 0.3, tLattice = t0 + budget * 0.8, tEnd = t0 + budget;
+      const cnt = patCounts, mm2 = (t) => types[t].area || 0;
+      const elig = [];
+      for (let t = 0; t < nT0; t++) if (cnt[t] >= PAT_MIN_COPIES && !types[t].members && patOris(t, si, 1).length) elig.push(t);
+      if (!elig.length) return [];
+      elig.sort((a, b) => cnt[b] * mm2(b) - cnt[a] * mm2(a) || a - b);
+      const mem1 = (t, o, x, y) => { const B = prep(t, o); return { t, o, B, x, y, inner: ifp(si, B) }; };
+      // 1. clusters: single types in up to 4 orientations first, then pairs
+      const clusters = [];
+      for (const t of elig) for (const o of patOris(t, si, 4)) clusters.push({ mem: [mem1(t, o, 0, 0)] });
+      const pairs = [];
+      for (let i = 0; i < elig.length; i++) for (let j = i + 1; j < elig.length; j++) {
+        const [a, b] = mm2(elig[i]) >= mm2(elig[j]) ? [elig[i], elig[j]] : [elig[j], elig[i]]; // the bigger part is the frame
+        pairs.push({ a, b, mat: cnt[a] * mm2(a) + cnt[b] * mm2(b) });
+      }
+      pairs.sort((p, q) => q.mat - p.mat || p.a - q.a || p.b - q.b);
+      for (const P of pairs.slice(0, 6)) {
+        if (Date.now() > tContact) break;
+        const found = [];
+        for (const oa of patOris(P.a, si, 2)) for (const ob of patOris(P.b, si, 2)) {
+          const A = prep(P.a, oa), B = prep(P.b, ob);
+          const verts = [], seen = new Set();
+          for (const r of nfp(A, B)) if (CL.Clipper.Orientation(r)) for (const q of r) { const k = q.X + ',' + q.Y; if (!seen.has(k)) { seen.add(k); verts.push(q); } }
+          const step = Math.max(1, Math.ceil(verts.length / 300));
+          const score = contactScorer(A, B);
+          const sep = 0.05 * Math.max(A.bb.maxX - A.bb.minX, A.bb.maxY - A.bb.minY);
+          const here = [];
+          for (let k = 0; k < verts.length; k += step) here.push({ oa, ob, x: verts[k].X, y: verts[k].Y, s: score(verts[k].X, verts[k].Y) });
+          here.sort((p, q) => q.s - p.s || p.x - q.x || p.y - q.y);
+          const keep = [];
+          for (const c of here) {
+            if (keep.length >= 6 || !(c.s > 0)) break;
+            // other pockets only: not next to a position already kept, not the mirror image of one (equal contact)
+            if (keep.some((k) => Math.hypot(k.x - c.x, k.y - c.y) < sep || Math.abs(k.s - c.s) <= 0.002 * k.s)) continue;
+            keep.push(c);
+          }
+          for (const c of keep) found.push(c);
+        }
+        found.sort((p, q) => q.s - p.s || p.oa - q.oa || p.ob - q.ob || p.x - q.x || p.y - q.y);
+        for (const c of found.slice(0, 6)) clusters.push({ mem: [mem1(P.a, c.oa, 0, 0), mem1(P.b, c.ob, c.x, c.y)], contact: c.s });
+      }
+      // 2. lattices
+      const lats = [];
+      for (const cl of clusters) {
+        if (Date.now() > tLattice) break;
+        const area = cl.mem.reduce((s, m) => s + mm2(m.t), 0) * SCALE * SCALE;
+        for (const L of clusterLattices(cl.mem, tLattice)) {
+          L.density = area / L.area;
+          if (L.density >= PAT_MIN_DENSITY) lats.push(Object.assign({ cl }, L));
+        }
+      }
+      // (a candidate must beat what the plain greedy placement gets from the same parts; a density
+      // of 70% is the cheap proxy for that: no evaluate per candidate, the GA compares for real)
+      const best = lats.slice().sort((p, q) => {
+        const k = (l) => Math.round(Math.log(l.density * (l.rect ? 1.01 : 1)) / Math.log(1.005));
+        return k(q) - k(p) || (q.rect ? 1 : 0) - (p.rect ? 1 : 0) || Math.round(p.dev) - Math.round(q.dev) || q.density - p.density || p.u1[0] - q.u1[0] || p.u1[1] - q.u1[1];
+      }).slice(0, 4);
+      // 3. on the sheet
+      const dir = cfg.placement === 'gravity-y' ? (b, x, y) => y + b.bb.minY : cfg.placement === 'box' ? (b, x, y) => x + y + b.bb.minX + b.bb.minY : (b, x, y) => x + b.bb.minX;
+      const cands = [];
+      for (const L of best) {
+        const real = [];
+        const [u1, u2] = [L.u1, L.u2], det = L.area, mem = L.cl.mem;
+        // where a lattice point p can be: the member's pose p + (x, y) inside its inner-fit region's box
+        const r = { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity };
+        for (const m of mem) {
+          if (!m.inner.length) continue;
+          const b = m.inner.bb;
+          r.minX = Math.min(r.minX, b.minX - m.x); r.maxX = Math.max(r.maxX, b.maxX - m.x);
+          r.minY = Math.min(r.minY, b.minY - m.y); r.maxY = Math.max(r.maxY, b.maxY - m.y);
+        }
+        if (!isFinite(r.minX)) continue;
+        // offsets that line the cluster up with the sheet edges, first (they win ties in placed area): a
+        // member's box flush with the usable area, or its centre on the edge (a half star then fits
+        // against the edge between the parts of the border), per axis, for the min and the max edge;
+        // and the cluster's box in the corner. Then a 6 x 6 grid over the cell.
+        const ax = [[], [], [], []], ay = [[], [], [], []]; // centre on the min edge, on the max edge, flush at min, flush at max
+        for (const m of mem) {
+          if (!m.inner.length) continue;
+          const b = m.B.bb, cx = (b.minX + b.maxX) / 2, cy = (b.minY + b.maxY) / 2;
+          ax[0].push(S.bb.minX - cx - m.x); ax[1].push(S.bb.maxX - cx - m.x); ax[2].push(S.bb.minX - b.minX - m.x); ax[3].push(S.bb.maxX - b.maxX - m.x);
+          ay[0].push(S.bb.minY - cy - m.y); ay[1].push(S.bb.maxY - cy - m.y); ay[2].push(S.bb.minY - b.minY - m.y); ay[3].push(S.bb.maxY - b.maxY - m.y);
+        }
+        let ox0 = -Infinity, oy0 = -Infinity;
+        for (const m of mem) { ox0 = Math.max(ox0, S.bb.minX - m.B.bb.minX - m.x); oy0 = Math.max(oy0, S.bb.minY - m.B.bb.minY - m.y); }
+        const offs = [], seenO = new Set();
+        const addO = (x, y) => { const o = [Math.round(x), Math.round(y)], k = o[0] + ',' + o[1]; if (!seenO.has(k)) { seenO.add(k); offs.push(o); } };
+        for (const X of [].concat(...ax)) for (const Y of [].concat(...ay)) addO(X, Y);
+        addO(ox0, oy0);
+        for (let a = 0; a < 6; a++) for (let b = 0; b < 6; b++) offs.push([Math.round((a * u1[0] + b * u2[0]) / 6), Math.round((a * u1[1] + b * u2[1]) / 6)]);
+        for (const o of offs) {
+          if (Date.now() > tEnd) break;
+          const c = [[r.minX, r.minY], [r.maxX, r.minY], [r.maxX, r.maxY], [r.minX, r.maxY]].map(([x, y]) => { const dx = x - o[0], dy = y - o[1]; return [(u2[1] * dx - u2[0] * dy) / det, (-u1[1] * dx + u1[0] * dy) / det]; });
+          const i0 = Math.floor(Math.min(...c.map((q) => q[0]))), i1 = Math.ceil(Math.max(...c.map((q) => q[0])));
+          const j0 = Math.floor(Math.min(...c.map((q) => q[1]))), j1 = Math.ceil(Math.max(...c.map((q) => q[1])));
+          if ((i1 - i0 + 1) * (j1 - j0 + 1) > 6000) break;
+          const ent = [];
+          for (let i = i0; i <= i1; i++) for (let j = j0; j <= j1; j++) {
+            const px = o[0] + i * u1[0] + j * u2[0], py = o[1] + i * u1[1] + j * u2[1];
+            for (const m of mem) {
+              if (!m.inner.length) continue;
+              const x = px + m.x, y = py + m.y, b = m.inner.bb;
+              if (x < b.minX || x > b.maxX || y < b.minY || y > b.maxY || !inRegion(m.inner, x, y)) continue;
+              ent.push({ m, x, y, k: dir(m.B, x, y) });
+            }
+          }
+          // no more copies than there are: the ones that suit the placement direction
+          ent.sort((p, q) => p.k - q.k || p.x - q.x || p.y - q.y);
+          const used = new Map(), place = [];
+          let area = 0;
+          for (const e of ent) {
+            const n = used.get(e.m.t) || 0;
+            if (n >= cnt[e.m.t]) continue;
+            used.set(e.m.t, n + 1);
+            place.push({ t: e.m.t, angle: e.m.B.angle, flip: e.m.B.flip, x: e.x, y: e.y });
+            area += mm2(e.m.t);
+          }
+          if (place.length >= PAT_MIN_COPIES) real.push({ area, place });
+        }
+        // the best two offsets of this lattice
+        const seen = new Set();
+        real.sort((p, q) => q.area - p.area);
+        for (const x of real) {
+          // two offsets that place the same parts (equal area and count) are one candidate; the second
+          // one is the best that differs in area, so the GA gets an alternative, not a twin
+          const sig = x.place.map((p) => p.t + ':' + p.x + ':' + p.y).sort().join('|'), like = Math.round(x.area) + '/' + x.place.length;
+          if (seen.has(like)) continue;
+          seen.add(like);
+          if (seen.size > 2) break;
+          cands.push({ L, area: x.area, place: x.place, sig });
+        }
+      }
+      cands.sort((p, q) => q.area - p.area || q.L.density - p.L.density);
+      const out = [], sigs = new Set();
+      for (const c of cands) {
+        // the same lattice and the same parts placed again (the mirror image of a cluster): once
+        const same = [Math.round(c.L.area / 1e4), Math.round(c.area), c.place.length].join('/');
+        if (sigs.has(c.sig) || sigs.has(same)) continue;
+        sigs.add(c.sig); sigs.add(same);
+        const L = c.L, mmv = (v) => [Math.round(v[0]) / SCALE, Math.round(v[1]) / SCALE];
+        const cluster = L.cl.mem.map((m) => ({ t: m.t, angle: m.B.angle, flip: m.B.flip, x: m.x, y: m.y }));
+        out.push({
+          name: cluster.map((m) => 't' + m.t + '@' + m.angle + (m.flip ? 'm' : '')).join('+') + ' lattice ' + mmv(L.u1).map((v) => v.toFixed(1)).join(',') + ' / ' + mmv(L.u2).map((v) => v.toFixed(1)).join(','),
+          density: L.density,
+          place: c.place,
+          info: { cluster, v1: mmv(L.u1), v2: mmv(L.u2), cell: L.area / (SCALE * SCALE), rect: L.rect, area: c.area, contact: L.cl.contact },
+        });
+        if (out.length >= 6) break;
+      }
+      // A candidate counts only when its placed area is at least 1.05 x what a quick greedy placement of
+      // the same parts gets on this sheet (evaluate on just those parts, largest first: sets, snug and
+      // lookahead included). Density alone lets weak lattices through (a 45 degree lattice of 8 gussets
+      // that plain nesting beats); the cost is one evaluate per distinct set of parts (~0.4 s for the
+      // 41-part circle pattern). Candidates not checked before the budget ends are dropped.
+      const greedy = new Map(), kept = [];
+      for (const c of out) {
+        if (kept.length >= 3 || Date.now() > tEnd) break;
+        const need = new Map();
+        for (const e of c.place) need.set(e.t, (need.get(e.t) || 0) + 1);
+        const key = [...need].sort((a, b) => a[0] - b[0]).map((x) => x.join('x')).join(',');
+        let g = greedy.get(key);
+        if (g === undefined) {
+          const order = [];
+          for (const t of [...need.keys()].sort((a, b) => mm2(b) - mm2(a) || a - b)) for (let k = 0; k < need.get(t); k++) order.push({ id: order.length, t, r: 0 });
+          g = 0;
+          for (const sh of evaluate(order, [si]).sheets) for (const pl of sh.placements) g += mm2(pl.t);
+          greedy.set(key, g);
+        }
+        c.info.greedy = g;
+        if (c.info.area >= 1.05 * g) kept.push(c);
+      }
+      stats.patternRejected = out.length - kept.length;
+      return kept;
+    }
+
+    // put pattern candidate PL on sheet state ss: entry k takes the first unused instance of its type
+    // in the order; it goes exactly at its spot when that is inside the sheet and clear of what is
+    // there, else the instance stays in the order. Returns the ids placed (a Set).
+    // True-geometry check of an exact construction on sheet si (once per candidate): every pair of parts at least
+    // cfg.spacing apart, every part at least cfg.margin inside the sheet and cfg.keepoutGap from its no-cut zones,
+    // measured on the true outlines (Clipper offsets, 10 microns of slack for rounding).
+    const trueBase = [];
+    let trueWhy = ''; // why the last trueClear said no (tests, adopt)
+    function trueClear(PL, si, info) {
+      const SL = 10, OVL = 100, arc = 2; // microns, square microns, microns
+      const grow = (P, d) => { if (d <= 0) return P; const co = new CL.ClipperOffset(2, arc); co.AddPaths(P, CL.JoinType.jtRound, CL.EndType.etClosedPolygon); const o = new CL.Paths(); co.Execute(o, d); return o; };
+      const area = (P) => Math.abs(P.reduce((a, q) => a + pathArea(q), 0));
+      const sh = sheets[si], S = orient(sh.rings.map(toPath));
+      const kos = (sh.keepouts || []).filter((r) => r && r.length >= 3).map((r) => { const q = toPath(r); return CL.Clipper.Orientation(q) ? q : q.reverse(); });
+      const kGap = cfg.keepoutGap != null && isFinite(cfg.keepoutGap) ? Math.max(0, +cfg.keepoutGap) : Math.max(cfg.spacing, cfg.margin);
+      const half = (cfg.spacing / 2) * SCALE - SL;
+      const P = PL.place.map((e) => {
+        const base = trueBase[e.t] || (trueBase[e.t] = orient(types[e.t].rings.map(toPath)));
+        const a = e.angle * Math.PI / 180, c = Math.cos(a), s = Math.sin(a), f = e.flip ? -1 : 1;
+        const R = base.map((ring) => { const o = ring.map((q) => ({ X: Math.round(f * q.X * c - q.Y * s) + e.x, Y: Math.round(f * q.X * s + q.Y * c) + e.y })); return e.flip ? o.reverse() : o; });
+        return { R, G: grow(R, half), bb: pathsBBox(R) };
+      });
+      const pad = cfg.spacing * SCALE;
+      trueWhy = '';
+      if (info) info.bb = pathsBBox([].concat(...P.map((q) => q.R)));
+      const no = (why, i, j) => { trueWhy = why + ' (part ' + PL.place[i].t + (j !== undefined ? ' and ' + PL.place[j].t : '') + ')'; return false; };
+      for (let i = 0; i < P.length; i++) {
+        const A = P[i];
+        if (area(clip(grow(A.R, cfg.margin * SCALE - SL), S, CL.ClipType.ctDifference)) > OVL) return no('outside the sheet margin', i);
+        if (kos.length && area(clip(grow(A.R, kGap * SCALE - SL), kos, CL.ClipType.ctIntersection)) > OVL) return no('too close to a no-cut zone', i);
+        for (let j = i + 1; j < P.length; j++) {
+          const B = P[j];
+          if (A.bb.minX > B.bb.maxX + pad || B.bb.minX > A.bb.maxX + pad || A.bb.minY > B.bb.maxY + pad || B.bb.minY > A.bb.maxY + pad) continue;
+          if (area(clip(A.G, B.G, CL.ClipType.ctIntersection)) > OVL) return no('parts closer than the spacing', i, j);
+        }
+      }
+      return true;
+    }
+    function patternPlace(ss, PL, order) {
+      const byT = new Map();
+      for (const it of order) { let L = byT.get(it.t); if (!L) byT.set(it.t, (L = [])); L.push(it); }
+      const next = new Map(), done = new Set();
+      // Exact constructions measure the true outlines; the engine's grown ones are a little bigger (outline
+      // simplification, round arcs), so a spot that keeps the spacing exactly looks like an overlap of up to a few
+      // tens of microns to the engine. Moving such a spot onto the inner-fit region shifts edge parts inwards, toward
+      // their neighbours (tetris: 21 microns each side, 1.958 mm left of 2). So: when the true outlines keep
+      // spacing, margin and keepout gap (trueClear, once per candidate and sheet), every part goes exactly at its
+      // spot; when they do not, the spots are checked as drawn seeds are (SEED_TOL).
+      const exact = !!(PL.info && PL.info.exact);
+      let ok = false;
+      if (exact) {
+        const key = '_trueOk' + ss.si;
+        if (PL[key] === undefined) { try { PL[key] = trueClear(PL, ss.si); } catch (e) { PL[key] = false; } }
+        ok = PL[key];
+      }
+      for (const e of PL.place) {
+        const L = byT.get(e.t), k = next.get(e.t) || 0;
+        if (!L || k >= L.length) continue; // no copy of this type left
+        if (!grainOk(e.t, ss.si, e.angle, e.flip)) continue;
+        const B = prepFor(e.t, ss.si, e.angle, e.flip);
+        if (B.area > ss.free + EPS) continue;
+        const inner = ifp(ss.si, B);
+        if (!inner.length) continue;
+        // (a spot up to SEED_TOL outside the inner-fit region is moved onto it)
+        const at = ok ? { X: e.x, Y: e.y } : seedSpot(inner, { X: e.x, Y: e.y });
+        if (!at || (!ok && !seedClear(ss, B, at))) continue;
+        next.set(e.t, k + 1);
+        addPlaced(ss, L[k].id, e.t, B, at.X, at.Y);
+        done.add(L[k].id);
+      }
+      stats.patPlaced = done.size;
+      return done;
+    }
+
+    function evaluate(order, sheetQueue, onPartial, seed, pat) {
+      // with pat (an index into patterns()): that pattern goes on the first sheet before anything else
+      // (the parts it takes leave the order, the rest is nested as usual); pat wins over seed
+      let patSheet = null;
+      if (pat !== undefined && pat !== null && pat >= 0 && sheetQueue.length) {
+        const PL = patterns(undefined, sheetQueue[0])[pat];
+        if (PL) {
+          const ss0 = newSheet(sheetQueue[0]);
+          const done = patternPlace(ss0, PL, order);
+          if (done.size) { patSheet = ss0; order = order.filter((it) => !done.has(it.id)); }
+        }
+        seed = false;
+      }
+      // with seed: the parts of the drawn layout leave the order (no sets); they go on the first sheet
+      // as drawn, those that do not fit there come back as single parts at the front of the order
+      const seedOn = !!seed && seedIds.size > 0;
+      let pendingSeed = seedOn ? new Map(order.filter((it) => seedIds.has(it.id)).map((it) => [it.id, it])) : null;
+      let remaining = groupUnits(seedOn ? order.filter((it) => !seedIds.has(it.id)) : order);
+      const broken = remaining.broken || 0;
+      // largest parts first: the order is fixed by size (stable, so equal sizes keep the GA's order)
+      if (cfg.largestFirst) remaining.sort((a, b) => (types[b.t].area || 0) - (types[a.t].area || 0));
       const states = [];
       let lastPartial = 0;
-      for (const si of sheetQueue) {
-        if (!remaining.length) break;
-        const ss = newSheet(si);
+      for (let qi = 0; qi < sheetQueue.length; qi++) {
+        const si = sheetQueue[qi], lastSheet = qi === sheetQueue.length - 1;
+        if (!remaining.length && !(pendingSeed && pendingSeed.size) && !(qi === 0 && patSheet)) break;
+        const ss = qi === 0 && patSheet ? patSheet : newSheet(si);
+        if (pendingSeed && pendingSeed.size) {
+          const done = seedPlace(ss, pendingSeed);
+          const rest = [...pendingSeed.values()].filter((it) => !done.has(it.id)).map((it) => ({ id: it.id, t: it.t, r: it.r }));
+          remaining = rest.concat(remaining);
+          pendingSeed = null;
+        }
         const left = [];
-        for (let k = 0; k < remaining.length; k++) {
-          const it = remaining[k];
-          const pl = placeOne(ss, it.t, it.r, true);
+        const queue = remaining.slice();
+        while (queue.length) {
+          let pick = 0;
+          let pl = placeOne(ss, queue[0].t, queue[0].r, true);
+          // lookahead: if the next part can't lock in anywhere, the first part further down the
+          // order that can goes first, so a pocket gets its own part. Copies of a shape fit the
+          // same way, so each distinct shape is tested once. The first in order wins (not the
+          // tightest): puzzles often fit in several equally tight ways, and the order is how the
+          // GA chooses between them.
+          if (cfg.snug !== false && cfg.trueShape && ss.placed.length && !(pl && pl.snug)) {
+            const seen = new Set([queue[0].t]);
+            for (let k = 1; k < queue.length && seen.size <= SNUG_TYPES; k++) {
+              if (seen.has(queue[k].t)) continue;
+              seen.add(queue[k].t);
+              const p2 = placeOne(ss, queue[k].t, queue[k].r, true, false, true);
+              if (p2 && p2.snug) { pl = p2; pick = k; break; }
+            }
+          }
+          const it = queue.splice(pick, 1)[0];
+          // a set with no room here stays whole for the next sheet; it is split up (its parts go one
+          // by one, each with its own gene) only on the last sheet or when it fits no empty sheet
+          if (!pl && it.members) {
+            if (ss.placed.length && !lastSheet) { left.push(it); continue; }
+            queue.splice(pick, 0, ...it.members); continue;
+          }
           if (!pl) { left.push(it); continue; }
-          addPlaced(ss, it.id, it.t, pl.B, pl.x, pl.y);
+          addPlaced(ss, it.id, it.t, pl.B, pl.x, pl.y, it.members);
           if (onPartial) {
             const now = Date.now();
             if (now - lastPartial > 120) { lastPartial = now; onPartial({ sheets: states.concat([ss]).map(sheetResult), partial: true }); }
@@ -373,25 +2383,77 @@
         remaining = left;
         if (ss.placed.length) states.push(ss);
       }
-      return finish(states, remaining, sheetQueue);
+      return finish(states, remaining, sheetQueue, broken);
     }
 
     // fitness: sheet area used + compactness on each sheet + heavy penalty for unplaced parts
-    function finish(states, remaining, sheetQueue) {
+    // broken: sets the GA chose to break up (split genes): each costs 0.5% of a sheet, so a set is
+    // only kept broken when that saves real material
+    function finish(states, remaining, sheetQueue, broken) {
+      remaining = [].concat(...remaining.map((it) => it.members || [it]));
       const result = { sheets: states.map(sheetResult), unplaced: remaining.map((it) => it.id), unplacedItems: remaining.map((it) => ({ id: it.id, t: it.t, r: it.r })) };
-      let maxSheetArea = 0;
-      for (const si of sheetQueue) maxSheetArea = Math.max(maxSheetArea, prepSheet(si).area);
-      let fit = 0;
-      for (const ss of states) {
+      let maxSheetArea = 0, minSheetArea = Infinity;
+      for (const si of sheetQueue) { const a = prepSheet(si).area; maxSheetArea = Math.max(maxSheetArea, a); minSheetArea = Math.min(minSheetArea, a); }
+      if (!isFinite(minSheetArea) || !minSheetArea) minSheetArea = maxSheetArea || 1;
+      /* Priorities, strictly in this order: every part placed, then the fewest sheets (material
+       * used), then a large remnant on the last sheet (its parts packed into a small corner / short
+       * strip), then compact earlier sheets, then few broken sets. Everything after the sheets is
+       * capped together below one (smallest) sheet's area, so one sheet less always wins. Earlier
+       * sheets count by how full they are (not how compact): more parts on them means less on the
+       * last sheet, so the score and the material use the app shows move the same way, and the
+       * search is still pulled towards emptying the last sheet. */
+      let fit = 0, others = 0;
+      states.forEach((ss, i) => {
         const S = ss.S;
         const sw = S.bb.maxX - S.bb.minX || 1, sh = S.bb.maxY - S.bb.minY || 1;
         const w = (ss.bb.maxX - S.bb.minX) / sw, h = (ss.bb.maxY - S.bb.minY) / sh;
-        const compact = cfg.placement === 'box' ? w * h : cfg.placement === 'gravity-y' ? h * 0.8 + w * 0.2 : w * 0.8 + h * 0.2;
-        fit += S.area * (1 + 0.5 * compact);
-      }
+        const compact = Math.min(1, cfg.placement === 'box' ? w * h : cfg.placement === 'gravity-y' ? h * 0.8 + w * 0.2 : w * 0.8 + h * 0.2);
+        fit += S.area;
+        if (i === states.length - 1) fit += 0.5 * minSheetArea * compact; // the remnant
+        else others += Math.max(0, Math.min(1, ss.free / S.area)) / (states.length - 1); // free share of an earlier sheet
+      });
+      fit += 0.3 * minSheetArea * others;
       fit += remaining.length * 3 * (maxSheetArea || 1);
+      if (broken) fit += Math.min(0.15, broken * 0.005) * minSheetArea;
       result.fitness = fit / (SCALE * SCALE);
+      result.broken = broken || 0; // sets broken up by split genes (shown in the candidates grid)
       return result;
+    }
+
+    /* The placements of a result sheet as units to place: the parts of a set (tagged g* by
+     * explode) become the set again, at the set's pose, so compaction moves it as one piece.
+     * The set is looked up by its name (gs): a core that has not made it yet (a worker that only
+     * compacts, or that made its plans in another order) makes it from the name. */
+    function setOf(p) {
+      if (typeof p.gs !== 'string' || !setsOn) return null;
+      if (setBySig.has(p.gs)) return setBySig.get(p.gs);
+      let t = null;
+      try {
+        const parts = JSON.parse(p.gs.slice(p.gs.indexOf('['))).map((m) => ({ t: m[0], angle: m[1], flip: !!m[2], x: m[3], y: m[4] }));
+        if (parts.length > 1 && parts.every((m) => m.t >= 0 && m.t < nT0)) t = makeSet(parts, parseInt(p.gs, 10) || 0);
+      } catch (e) { t = null; }
+      return t;
+    }
+    function unitsOf(layout, placements) {
+      const out = [], groups = new Map();
+      for (const p of placements) {
+        const gt = setOf(p), ty = gt !== null ? types[gt] : null;
+        if (ty && ty.members && p.gi < ty.members.length && ty.members[p.gi].t === p.t) {
+          let G = groups.get(p.g);
+          if (!G) { G = { p, gt, list: new Array(ty.members.length).fill(null) }; groups.set(p.g, G); out.push(G); }
+          G.list[p.gi] = p;
+        } else out.push({ single: p });
+      }
+      const res = [];
+      for (const G of out) {
+        if (G.single || G.list.some((q) => !q)) { // a set with a part missing: its parts loose
+          for (const p of G.single ? [G.single] : G.list.filter(Boolean)) res.push({ id: p.id, t: p.t, prep: prepOf(p), x: p.xi, y: p.yi });
+          continue;
+        }
+        const p = G.p;
+        res.push({ id: G.list[0].id, t: G.gt, prep: prepAt(G.gt, p.ga, p.gf), x: p.gx, y: p.gy, members: G.list.map((q) => ({ id: q.id, t: q.t, r: q.r < 0 ? 0 : q.r })) });
+      }
+      return res;
     }
 
     /* Ruin-and-recreate compaction (local search on positions, after the GA found a good order).
@@ -399,10 +2461,10 @@
      * 2. repeatedly cut the used length of the last sheet: remove the parts beyond a shorter limit
      *    plus a few random neighbours, and re-insert them (every rotation, exact NFP positions).
      *    Accept when everything fits, otherwise shrink the step. */
-    function compact(layout, sheetQueue, budgetMs, onImprove) {
+    function compact(layout, sheetQueue, budgetMs, onImprove, onPhase) { // (onPhase({phase, sheet}), optional: what is being done, for display only)
       const t0 = Date.now();
       const axisY = cfg.placement === 'gravity-y';
-      const states = layout.sheets.map((s) => rebuild(s.si, s.placements.map((p) => ({ id: p.id, t: p.t, prep: prep(p.t, p.r), x: p.xi, y: p.yi }))));
+      const states = layout.sheets.map((s) => rebuild(s.si, unitsOf(layout, s.placements)));
       let remaining = (layout.unplacedItems || []).slice();
       const used = new Map();
       for (const si of sheetQueue) used.set(si, (used.get(si) || 0) + 1);
@@ -420,33 +2482,131 @@
         }
         remaining = left;
       }
+      let brokenUp = 0; // sets taken apart to empty the last sheet
+      // sets the layout already had broken (split genes, earlier compactions): their parts stay loose, so
+      // they keep costing (otherwise compacting the same layout again would look better by itself)
+      const broken0 = layout.broken > 0 ? layout.broken | 0 : 0;
       // 1. empty the last sheet into earlier ones
       if (states.length > 1) {
         let last = states[states.length - 1];
+        if (onPhase) onPhase({ phase: 'empty', sheet: states.length, units: last.placed.length });
         const moving = last.placed.slice().sort((a, b) => b.prep.area - a.prep.area);
         let changed = false;
         for (const p of moving) {
           if (Date.now() - t0 > budgetMs * 0.4) break;
           for (let k = 0; k < states.length - 1; k++) {
-            const pl = placeOne(states[k], p.t, p.r, true, true);
+            const pl = placeOne(states[k], p.t, p.r, true, true, false, p.prep);
             if (pl) {
-              addPlaced(states[k], p.id, p.t, pl.B, pl.x, pl.y);
+              addPlaced(states[k], p.id, p.t, pl.B, pl.x, pl.y, p.members);
               last.placed = last.placed.filter((q) => q !== p);
               changed = true;
               break;
             }
           }
         }
+        // a set that did not fit whole may still fit part by part: all of its members go to
+        // earlier sheets or none (a half-moved set would not empty the sheet and still be broken).
+        // Earlier sheets are copied only when first modified, so a failed try changes nothing.
+        const sets = last.placed.filter((p) => p.members).sort((a, b) => b.prep.area - a.prep.area);
+        for (const p of sets) {
+          if (Date.now() - t0 > budgetMs * 0.6) break;
+          const cow = new Map();
+          const order = p.members.slice().sort((a, b) => prep(b.t, 0).area - prep(a.t, 0).area);
+          let ok = true;
+          for (const m of order) {
+            let placedM = false;
+            for (let k = 0; k < states.length - 1; k++) {
+              let sh = cow.get(k) || states[k];
+              const pl = placeOne(sh, m.t, m.r, true, true);
+              if (!pl) continue;
+              if (!cow.has(k)) { sh = rebuild(sh.si, sh.placed.slice()); cow.set(k, sh); }
+              addPlaced(sh, m.id, m.t, pl.B, pl.x, pl.y);
+              placedM = true;
+              break;
+            }
+            if (!placedM) { ok = false; break; }
+          }
+          if (!ok) continue;
+          for (const [k, sh] of cow) states[k] = sh;
+          last.placed = last.placed.filter((q) => q !== p);
+          brokenUp++;
+          changed = true;
+        }
         if (changed) {
           if (!last.placed.length) states.pop(); else states[states.length - 1] = rebuild(last.si, last.placed);
-          if (onImprove) onImprove(finish(states, remaining, sheetQueue));
+          if (onImprove) onImprove(finish(states, remaining, sheetQueue, broken0 + brokenUp));
+        }
+      }
+      // 1c. make room: a few big units are left on the last sheet because no gap on an earlier sheet
+      // is big enough, although that sheet has the area free (scattered). Ruin the units of a window
+      // of an earlier sheet, put the last sheet's units in first, then the ruined ones around them.
+      let madeRoom = 0, roomTries = 0, roomMs = 0;
+      if (states.length > 1 && states[states.length - 1].placed.length <= 3) {
+        const lastS = states[states.length - 1];
+        const movers = lastS.placed.slice().sort((a, b) => b.prep.area - a.prep.area);
+        const bigSide = Math.max(...movers.map((p) => Math.max(p.prep.bb.maxX - p.prep.bb.minX, p.prep.bb.maxY - p.prep.bb.minY)));
+        const cx = (p) => p.x + (p.prep.bb.minX + p.prep.bb.maxX) / 2, cy = (p) => p.y + (p.prep.bb.minY + p.prep.bb.maxY) / 2;
+        const endOf = axisY ? cy : cx;
+        while (Date.now() - t0 < budgetMs * 0.6) {
+          const a0 = Date.now();
+          roomTries++;
+          // earlier sheet, weighted by free area
+          let tot = 0;
+          for (let k = 0; k < states.length - 1; k++) tot += Math.max(1, states[k].free);
+          let r = Math.random() * tot, k = 0;
+          for (; k < states.length - 2; k++) { r -= Math.max(1, states[k].free); if (r <= 0) break; }
+          const sh = states[k];
+          if (onPhase) onPhase({ phase: 'room', sheet: k + 1, last: states.length });
+          if (!sh.placed.length) { roomMs += Date.now() - a0; continue; }
+          // window centre: mostly a unit near the end of the used extent, sometimes anywhere
+          let pool = sh.placed;
+          if (Math.random() < 0.7) pool = sh.placed.slice().sort((a, b) => endOf(b) - endOf(a)).slice(0, Math.max(1, Math.ceil(sh.placed.length * 0.3)));
+          const c = pool[Math.floor(Math.random() * pool.length)];
+          const half = (1.4 + Math.random() * 1.1) * bigSide / 2;
+          const X = cx(c), Y = cy(c);
+          const ruin = sh.placed.filter((p) => Math.abs(cx(p) - X) <= half && Math.abs(cy(p) - Y) <= half);
+          if (!ruin.length || ruin.length > 35) { roomMs += Date.now() - a0; continue; }
+          const rs = new Set(ruin);
+          const trial = rebuild(sh.si, sh.placed.filter((p) => !rs.has(p)));
+          let ok = true, split = 0;
+          for (const p of movers) {
+            const pl = placeOne(trial, p.t, p.r, true, true, false, p.prep);
+            if (pl) { addPlaced(trial, p.id, p.t, pl.B, pl.x, pl.y, p.members); continue; }
+            if (!p.members || Date.now() - t0 > budgetMs) { ok = false; break; }
+            split++;
+            for (const m of p.members.slice().sort((a, b) => prep(b.t, 0).area - prep(a.t, 0).area)) { // the set whole does not fit: its parts one by one
+              const q = placeOne(trial, m.t, m.r, true, true);
+              if (!q) { ok = false; break; }
+              addPlaced(trial, m.id, m.t, q.B, q.x, q.y);
+            }
+            if (!ok) break;
+          }
+          if (ok) {
+            const order = ruin.slice().sort((a, b) => b.prep.area - a.prep.area);
+            for (let i = 0; i + 1 < order.length; i++) if (Math.random() < 0.25) { const tmp = order[i]; order[i] = order[i + 1]; order[i + 1] = tmp; }
+            for (const p of order) {
+              if (Date.now() - t0 > budgetMs) { ok = false; break; } // a big window: do not run far over
+              const pl = placeOne(trial, p.t, p.r, true, true, false, p.prep);
+              if (!pl) { ok = false; break; }
+              addPlaced(trial, p.id, p.t, pl.B, pl.x, pl.y, p.members);
+            }
+          }
+          roomMs += Date.now() - a0;
+          if (!ok) continue;
+          states[k] = rebuild(trial.si, trial.placed); // fresh unions
+          states.pop();
+          madeRoom++;
+          brokenUp += split;
+          if (onImprove) onImprove(finish(states, remaining, sheetQueue, broken0 + brokenUp));
+          break;
         }
       }
       // 2. squeeze the last sheet
       const ext = (p) => (axisY ? p.y + p.prep.bb.maxY : p.x + p.prep.bb.maxX);
       let li = states.length - 1;
-      if (li < 0) return finish(states, remaining, sheetQueue);
+      if (li < 0) return finish(states, remaining, sheetQueue, broken0 + brokenUp);
       let cur = states[li];
+      if (onPhase) onPhase({ phase: 'squeeze', sheet: li + 1 });
       const S = cur.S;
       const span = axisY ? S.bb.maxY - S.bb.minY : S.bb.maxX - S.bb.minX;
       let L = Math.max(...cur.placed.map(ext));
@@ -468,9 +2628,9 @@
         for (let k = 0; k + 1 < order.length; k++) if (Math.random() < 0.25) { const tmp = order[k]; order[k] = order[k + 1]; order[k + 1] = tmp; }
         let ok = true;
         for (const p of order) {
-          const pl = placeOne(trial, p.t, p.r, true, true);
+          const pl = placeOne(trial, p.t, p.r, true, true, false, p.prep);
           if (!pl) { ok = false; break; }
-          addPlaced(trial, p.id, p.t, pl.B, pl.x, pl.y);
+          addPlaced(trial, p.id, p.t, pl.B, pl.x, pl.y, p.members);
           if (Date.now() - t0 > budgetMs * 1.5) { ok = false; break; }
         }
         if (ok) {
@@ -479,13 +2639,160 @@
           states[li] = cur;
           L = Math.max(...cur.placed.map(ext));
           fails = 0;
-          if (onImprove) onImprove(finish(states, remaining, sheetQueue));
+          if (onImprove) onImprove(finish(states, remaining, sheetQueue, broken0 + brokenUp));
         } else if (++fails >= 12) { step /= 2; fails = 0; }
       }
-      const res = finish(states, remaining, sheetQueue);
+      const res = finish(states, remaining, sheetQueue, broken0 + brokenUp);
       res.compacted = true;
+      res.brokenUp = brokenUp;
+      res.madeRoom = madeRoom; res.roomTries = roomTries; res.roomMs = roomMs;
       res.attempts = attempts;
       return res;
+    }
+
+    /* Centre parts that sit inside the holes of other parts: every such part is moved to the
+     * position that maximises its smallest clearance to the hole edge and to the other parts in
+     * the same hole (a few rounds of coordinate ascent spread several parts evenly). Parts on the
+     * sheet itself keep their place; a moved part takes the parts inside its own holes along.
+     * Rotations and which-part-is-in-which-hole never change, so the layout stays valid. */
+    function distribute(layout) {
+      const out = JSON.parse(JSON.stringify(layout));
+      let moved = 0, holesDone = 0;
+      for (const sh of out.sheets) {
+        const P = sh.placements.map((p) => ({ p, B: prepOf(p), x: p.xi, y: p.yi, kids: [] }));
+        // container = smallest hole of another placed part that holds this part
+        for (const c of P) {
+          const cb = { minX: c.B.bb.minX + c.x, minY: c.B.bb.minY + c.y, maxX: c.B.bb.maxX + c.x, maxY: c.B.bb.maxY + c.y };
+          let best = null;
+          for (const a of P) {
+            if (a === c) continue;
+            for (let h = 1; h < a.B.rings.length; h++) {
+              const ring = a.B.rings[h];
+              const hb = ring._bb || (ring._bb = pathsBBox([ring]));
+              if (cb.minX < hb.minX + a.x - EPS || cb.maxX > hb.maxX + a.x + EPS || cb.minY < hb.minY + a.y - EPS || cb.maxY > hb.maxY + a.y + EPS) continue;
+              const area = Math.abs(pathArea(ring));
+              if (best && area >= best.area) continue;
+              const local = c.B.rings[0].map((q) => ({ X: q.X + c.x - a.x, Y: q.Y + c.y - a.y }));
+              if (local.some((q) => CL.Clipper.PointInPolygon(q, ring) === 1)) best = { a, h, area };
+            }
+          }
+          if (best) { c.parent = best.a; c.hole = best.h; best.a.kids.push(c); }
+        }
+        const depth = (c) => (c.parent ? 1 + depth(c.parent) : 0);
+        const shift = (c, dx, dy) => { c.x += dx; c.y += dy; for (const k of c.kids) shift(k, dx, dy); };
+        // group the contained parts per hole, outermost holes first
+        const holes = new Map();
+        for (const c of P) if (c.parent) {
+          const key = P.indexOf(c.parent) + ':' + c.hole;
+          if (!holes.has(key)) holes.set(key, { a: c.parent, h: c.hole, parts: [], d: depth(c) });
+          holes.get(key).parts.push(c);
+        }
+        for (const H of [...holes.values()].sort((u, v) => u.d - v.d)) {
+          holesDone++;
+          const rounds = H.parts.length > 1 ? 12 : 1;
+          for (let round = 0; round < rounds; round++) {
+            let maxMove = 0;
+            for (const c of H.parts) {
+              const pos = bestSpot(H, c, H.parts.filter((s) => s !== c));
+              if (!pos) continue;
+              const dx = pos[0] - c.x, dy = pos[1] - c.y;
+              if (Math.abs(dx) + Math.abs(dy) < 1) continue;
+              shift(c, dx, dy);
+              maxMove = Math.max(maxMove, Math.hypot(dx, dy));
+            }
+            if (maxMove < 0.2 * SCALE) break; // converged: what is left is invisible
+          }
+        }
+        for (const c of P) {
+          if (c.x !== c.p.xi || c.y !== c.p.yi) moved++;
+          c.p.xi = c.x; c.p.yi = c.y; c.p.x = c.x / SCALE; c.p.y = c.y / SCALE;
+        }
+        // refresh the used extent
+        const bb = { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity };
+        for (const c of P) {
+          bb.minX = Math.min(bb.minX, c.B.bb.minX + c.x); bb.minY = Math.min(bb.minY, c.B.bb.minY + c.y);
+          bb.maxX = Math.max(bb.maxX, c.B.bb.maxX + c.x); bb.maxY = Math.max(bb.maxY, c.B.bb.maxY + c.y);
+        }
+        sh.bb = bb;
+        sh.bbMM = { minX: bb.minX / SCALE, minY: bb.minY / SCALE, maxX: bb.maxX / SCALE, maxY: bb.maxY / SCALE };
+      }
+      out.distributed = { moved, holes: holesDone };
+      return out;
+    }
+
+    // Translation of part c inside hole H with the largest smallest clearance to the hole edge and
+    // to the siblings (binary search on the clearance; the centre of what is left at the optimum)
+    // Minkowski sum / erosion with a disc (exact up to the arc tolerance)
+    function roundOffset(paths, delta) {
+      if (!delta || !paths.length) return paths;
+      const co = new CL.ClipperOffset(2, 20); // 0.02 mm arc tolerance
+      co.AddPaths(paths, CL.JoinType.jtRound, CL.EndType.etClosedPolygon);
+      const out = new CL.Paths();
+      co.Execute(out, delta);
+      return out;
+    }
+
+    function bestSpot(H, c, siblings) {
+      const B = c.B, Bo = B.rings[0];
+      let hole = H.a.B.rings[H.h];
+      if (!CL.Clipper.Orientation(hole)) hole = hole.slice().reverse();
+      const hb = pathsBBox([hole]);
+      // translations that keep c inside the hole; the container does not move while its hole
+      // is being worked on, so this is computed once per part and hole.
+      // Clearance d to the hole edge = this region eroded by d (Minkowski algebra).
+      if (!c.fit || c.fit.H !== H) {
+        const f = innerFit(hole, Bo, ringConvex(hole), ringConvex(Bo)).map((p) => translatePath(p, H.a.x, H.a.y));
+        c.fit = { H, paths: f.length ? clip(f, null, CL.ClipType.ctUnion) : [] };
+      }
+      const fit = c.fit.paths;
+      if (!fit.length) return null;
+      // sibling no-fit regions, outer only (never hop into a sibling's hole); clearance d = grown by d
+      const blocks = [];
+      for (const s of siblings) {
+        for (const p of nfp(s.B, B)) if (CL.Clipper.Orientation(p)) blocks.push(translatePath(p, s.x, s.y));
+      }
+      const region = (d) => {
+        let r = roundOffset(fit, -d);
+        if (r.length && blocks.length) r = clip(r, roundOffset(blocks, d), CL.ClipType.ctDifference);
+        return r.filter((p) => p.length > 2 && Math.abs(pathArea(p)) > 0);
+      };
+      let lo = 0, hi = Math.min(hb.maxX - hb.minX - (B.bb.maxX - B.bb.minX), hb.maxY - hb.minY - (B.bb.maxY - B.bb.minY)) / 2 + EPS;
+      if (hi <= 0) return null;
+      let best = region(0);
+      if (!best.length) return null;
+      while (hi - lo > 10) { // 0.01 mm
+        const mid = (lo + hi) / 2;
+        const r = region(mid);
+        if (r.length) { lo = mid; best = r; } else hi = mid;
+      }
+      // the piece nearest the current position, then its centre
+      let pick = null, pd = Infinity;
+      for (const p of best) {
+        const cen = centroid(p);
+        const d = Math.hypot(cen[0] - c.x, cen[1] - c.y);
+        if (d < pd) { pd = d; pick = p; }
+      }
+      let cen = centroid(pick);
+      const ci = { X: Math.round(cen[0]), Y: Math.round(cen[1]) };
+      if (CL.Clipper.PointInPolygon(ci, pick) === 0) { // non-convex leftover: nearest vertex
+        let bv = pick[0], bd = Infinity;
+        for (const q of pick) { const d = Math.hypot(q.X - cen[0], q.Y - cen[1]); if (d < bd) { bd = d; bv = q; } }
+        cen = [bv.X, bv.Y];
+      }
+      return [Math.round(cen[0]), Math.round(cen[1])];
+    }
+
+    function centroid(p) {
+      let a = 0, cx = 0, cy = 0;
+      for (let i = 0, n = p.length, j = n - 1; i < n; j = i++) {
+        const f = p[j].X * p[i].Y - p[i].X * p[j].Y;
+        a += f; cx += (p[j].X + p[i].X) * f; cy += (p[j].Y + p[i].Y) * f;
+      }
+      if (Math.abs(a) < 1e-6) { // degenerate sliver: mean of the vertices
+        let sx = 0, sy = 0; for (const q of p) { sx += q.X; sy += q.Y; }
+        return [sx / p.length, sy / p.length];
+      }
+      return [cx / (3 * a), cy / (3 * a)];
     }
 
     function sheetResult(ss) {
@@ -493,11 +2800,372 @@
         si: ss.si,
         bb: Object.assign({}, ss.bb),
         bbMM: { minX: ss.bb.minX / SCALE, minY: ss.bb.minY / SCALE, maxX: ss.bb.maxX / SCALE, maxY: ss.bb.maxY / SCALE },
-        placements: ss.placed.map((p) => ({ id: p.id, t: p.t, angle: angles[p.r], r: p.r, x: p.x / SCALE, y: p.y / SCALE, xi: p.x, yi: p.y })),
+        placements: [].concat(...ss.placed.map((p) => (p.members ? explode(p).map((q) => Object.assign(q, { x: q.xi / SCALE, y: q.yi / SCALE })) : [{ id: p.id, t: p.t, angle: p.prep.angle, flip: p.prep.flip, r: p.r, x: p.x / SCALE, y: p.y / SCALE, xi: p.x, yi: p.y }]))),
       };
     }
 
-    return { evaluate, compact, prep, nfp, ifp, prepSheet, stats, angles, cfg };
+    /* A layout made elsewhere (the sparrow solver, see sparrow-bridge.js) as a result of this engine, for the first sheet of
+     * sheetQueue: placements [{id, t, angle, flip, x, y}], every instance once, the pose of the engine (the part's rings in mm,
+     * mirrored in x when flip, turned by angle about the origin, times 1000, plus x, y in integer microns). Nothing of the
+     * layout is trusted: it must use an orientation the part may take (its list, or the same shape by symmetry; the sheet's
+     * grain; any angle for a part that turns freely and is marked member: it sits in a hole of another part), and the TRUE outlines (holes included, so parts in holes are measured against the hole edge) must keep the spacing
+     * and the margin: trueClear, the check of exact constructions. A layout that is only a few microns over the edge of a
+     * rectangular sheet is shifted back as a whole. opts: {maxFitness: a layout that does not beat it is refused before the
+     * slow checks, counts: copies per type (default: data.counts), prev: the layout (or its placements) the parts came
+     * from: sets that moved as one piece get their tags g* back, see retag}. Returns what evaluate returns (fitness included), or
+     * null: adoptWhy() says why. */
+    let adoptWhyText = '';
+    const adoptWhy = () => adoptWhyText;
+    // placements of a layout made elsewhere, each looked at alone (id, type, position, the grain of sheet si, orientation): the
+    // entries to build a sheet from, or a text (why not). seen: a flag per instance, the caller's (a part twice).
+    function vetPlacements(placements, si, start, counts, total, seen) {
+      const symOpts = GAh.symmetryOpts(cfg), list = [];
+      for (const p of placements) {
+        if (!Number.isInteger(p.id) || p.id < 0 || p.id >= total) return 'unknown part id ' + p.id;
+        if (seen[p.id]) return 'part ' + p.id + ' twice';
+        seen[p.id] = 1;
+        if (!Number.isInteger(p.t) || p.t < 0 || p.t >= nT0 || p.id < start[p.t] || p.id >= start[p.t] + (counts[p.t] | 0)) return 'part ' + p.id + ' is not of type ' + p.t;
+        if (!isFinite(p.x) || !isFinite(p.y) || !isFinite(p.angle)) return 'part ' + p.id + ': no position';
+        const flip = !!p.flip;
+        if (!grainOk(p.t, si, p.angle, flip)) return 'part ' + p.id + ': against the grain';
+        const ty = types[p.t];
+        // orientation list (angles of the engine, no further tries): symmetric duplicates are left out of it, so a pose is also
+        // good when the part's symmetry maps it onto a listed one; edge-matched angles (cfg.edgeMatch) are not in the list
+        // contents of a hole (p.member) turn with their host: a part that turns freely may sit at any angle there, as in a set
+        const free = p.member && setsOn && GAh.freeTurn(ty.orient) && (!flip || !!(ty.orient && ty.orient.flip));
+        if (!free && !GAh.orientAllowed(oris[p.t], ty.rings, ty.orient, symOpts, p.angle, flip) && !(cfg.edgeMatch && typeRot[p.t] > 1)) return 'part ' + p.id + ': orientation ' + p.angle + (flip ? ' mirrored' : '') + ' not allowed';
+        const r = oris[p.t].findIndex((o) => !!o.flip === flip && Math.abs(canonAngle(p.t, o.angle) - canonAngle(p.t, p.angle)) < 1e-6);
+        const B = r >= 0 ? prep(p.t, r) : prepAt(p.t, p.angle, flip);
+        list.push({ id: p.id, t: p.t, prep: B, x: Math.round(p.x), y: Math.round(p.y) });
+      }
+      return list;
+    }
+    // the true outlines of the entries keep spacing and margin on sheet si (trueClear); a layout that is only a few microns over the
+    // edge of a rectangular sheet is shifted back as a whole. {list, moved} or null (trueWhy says why)
+    function trueFit(list, si) {
+      const PL = (L) => ({ place: L.map((p) => ({ t: p.t, angle: p.prep.angle, flip: p.prep.flip, x: p.x, y: p.y })) });
+      const info = {};
+      if (trueClear(PL(list), si, info)) return { list, moved: false };
+      const sh = sheets[si], rect = sh.rings.length === 1 && sh.rings[0].length === 4 && !(sh.keepouts && sh.keepouts.length) ? pathsBBox([toPath(sh.rings[0])]) : null;
+      if (rect && info.bb) {
+        const m = cfg.margin * SCALE, bb = info.bb;
+        const fix = (lo, hi, a, b) => (a < lo && b <= hi ? lo - a : b > hi && a >= lo ? hi - b : 0);
+        const dx = fix(rect.minX + m, rect.maxX - m, bb.minX, bb.maxX), dy = fix(rect.minY + m, rect.maxY - m, bb.minY, bb.maxY);
+        if ((dx || dy) && Math.abs(dx) <= 30 && Math.abs(dy) <= 30) {
+          const moved = list.map((p) => Object.assign({}, p, { x: p.x + dx, y: p.y + dy }));
+          if (trueClear(PL(moved), si)) return { list: moved, moved: true };
+        }
+      }
+      return null;
+    }
+    const flatPlacements = (v) => (Array.isArray(v) ? v : v && v.sheets ? [].concat(...v.sheets.map((s) => s.placements)) : []);
+
+    /* Sets that moved as one piece get their tags g* back (explode makes them, compact's unitsOf reads them: a set is moved as one
+     * piece, a block of holes stays together). out: placements of a made result (tagged in place), prev: the placements they come from.
+     * The pose of a set follows from the new pose of its first member (the members keep their poses relative to each other, rigid);
+     * it only counts when every other member sits where memberPose puts it (3 microns, 0.02 degrees): parts of one set that went
+     * their own ways (a pair of two units) fail that test and stay loose. Returns the number of sets tagged. */
+    function retag(out, prev) {
+      if (!setsOn || !prev || !prev.length) return 0;
+      const byId = new Map(out.map((p) => [p.id, p]));
+      const groups = new Map();
+      for (const q of prev) {
+        if (typeof q.gs !== 'string' || !byId.has(q.id)) continue;
+        let G = groups.get(q.g);
+        if (!G) groups.set(q.g, (G = []));
+        G.push(q);
+      }
+      let tagged = 0;
+      for (const G of groups.values()) {
+        const gt = setOf(G[0]);
+        if (gt === null) continue;
+        const M = types[gt].members, by = new Array(M.length).fill(null);
+        let ok = G.length === M.length;
+        for (const q of G) { if (!ok) break; if (q.gs !== G[0].gs || !(q.gi >= 0 && q.gi < M.length) || by[q.gi] || M[q.gi].t !== q.t) ok = false; else by[q.gi] = byId.get(q.id); }
+        if (!ok || by.some((p) => !p)) continue;
+        const m0 = M[0], p0 = by[0], gf = !!p0.flip !== !!m0.flip;
+        const ga = Math.round((((p0.angle - (gf ? -m0.angle : m0.angle)) % 360 + 360) % 360) * 1e9) / 1e9;
+        const a = ga * Math.PI / 180, c = Math.cos(a), s = Math.sin(a), mx = gf ? -m0.x : m0.x;
+        const gx = Math.round(p0.xi - (mx * c - m0.y * s)), gy = Math.round(p0.yi - (mx * s + m0.y * c));
+        const good = by.every((p, i) => {
+          const q = memberPose(M[i], ga >= 360 ? 0 : ga, gf, gx, gy), d = Math.abs(q.angle - p.angle) % 360;
+          return q.flip === !!p.flip && Math.min(d, 360 - d) < 0.02 && Math.abs(q.x - p.xi) <= 3 && Math.abs(q.y - p.yi) <= 3;
+        });
+        if (!good) continue;
+        by.forEach((p, i) => Object.assign(p, { g: G[0].g, gt, gs: G[0].gs, ga: ga >= 360 ? 0 : ga, gf, gx, gy, gi: i }));
+        tagged++;
+      }
+      return tagged;
+    }
+
+    function adopt(placements, sheetQueue, opts) {
+      opts = opts || {};
+      const no = (why) => { adoptWhyText = why; return null; };
+      adoptWhyText = '';
+      try {
+        if (!sheetQueue || !sheetQueue.length) return no('no sheet');
+        const si = sheetQueue[0];
+        if (!Array.isArray(placements) || !placements.length) return no('no placements');
+        const counts = opts.counts || patCounts, start = [];
+        let total = 0;
+        for (let t = 0; t < nT0; t++) { start.push(total); total += counts[t] | 0; }
+        if (placements.length !== total) return no(placements.length + ' placements for ' + total + ' parts');
+        const list = vetPlacements(placements, si, start, counts, total, new Uint8Array(total));
+        if (typeof list === 'string') return no(list);
+        const result = (L) => finish([rebuild(si, L)], [], sheetQueue, 0);
+        let res = result(list);
+        if (opts.maxFitness != null && !(res.fitness < opts.maxFitness - 1e-9)) return no('not better');
+        const fit = trueFit(list, si);
+        if (!fit) return no(trueWhy || 'not clear');
+        if (fit.moved) res = result(fit.list);
+        if (opts.prev) retag(res.sheets[0].placements, flatPlacements(opts.prev));
+        return res;
+      } catch (e) {
+        return no('error: ' + (e && e.message || e));
+      }
+    }
+
+    /* One sheet of a layout replaced (for several sheets: sparrow works on one sheet at a time): `layout` is a result of this engine
+     * (the best so far), k the index of the sheet in layout.sheets, placements [{id, t, angle, flip, x, y}] (as adopt) the new content
+     * of that sheet. It must hold every part the sheet holds now (positions may differ) and may hold more: the extras, parts of the other
+     * sheets or unplaced ones, which leave the place they were at (a sheet that is empty then is dropped). All other sheets keep their
+     * placements (tags included) as they are. Checked as adopt does (orientation, the sheet's own grain, the true outlines on sheet k),
+     * and every instance must be in the result exactly once. opts: {maxFitness, counts, prev (as adopt; default the layout)}. Returns the
+     * new layout (fitness from finish; adoptedSheet: where sheet k is now) or null: adoptWhy() says why. */
+    function adoptSheet(layout, k, placements, sheetQueue, opts) {
+      opts = opts || {};
+      const no = (why) => { adoptWhyText = why; return null; };
+      adoptWhyText = '';
+      try {
+        if (!sheetQueue || !sheetQueue.length) return no('no sheet');
+        const sk = layout && layout.sheets && layout.sheets[k];
+        if (!sk) return no('no sheet ' + k);
+        const si = sk.si;
+        if (!Array.isArray(placements) || !placements.length) return no('no placements');
+        const counts = opts.counts || patCounts, start = [];
+        let total = 0;
+        for (let t = 0; t < nT0; t++) { start.push(total); total += counts[t] | 0; }
+        // where every part is now: exactly once in the layout
+        const held = new Uint8Array(total);
+        let n = 0;
+        const hold = (id) => { if (!Number.isInteger(id) || id < 0 || id >= total || held[id]) return false; held[id] = 1; n++; return true; };
+        for (const s of layout.sheets) for (const p of s.placements) if (!hold(p.id)) return no('the layout holds part ' + p.id + ' twice or not at all');
+        for (const id of layout.unplaced || []) if (!hold(id)) return no('the layout holds part ' + id + ' twice or not at all');
+        if (n !== total) return no('the layout holds ' + n + ' of ' + total + ' parts');
+        const list = vetPlacements(placements, si, start, counts, total, new Uint8Array(total));
+        if (typeof list === 'string') return no(list);
+        const now = new Set(sk.placements.map((p) => p.id)), have = new Set(list.map((p) => p.id)), out = new Set(opts.out || []);
+        for (const id of out) if (!now.has(id) || have.has(id)) return no('part ' + id + ' cannot leave the sheet');
+        for (const id of now) if (!have.has(id) && !out.has(id)) return no('part ' + id + ' is no longer on the sheet');
+        const E = new Set(); // the extras
+        for (const id of have) if (!now.has(id)) E.add(id);
+        // the other sheets without the extras (an empty one is dropped); fresh states only for the fitness, the placements stay
+        const base = [];
+        layout.sheets.forEach((s, j) => {
+          if (j === k) { base.push({ k: true }); return; }
+          const keep = E.size ? s.placements.filter((p) => !E.has(p.id)) : s.placements;
+          if (!keep.length) return;
+          base.push({ s, keep, same: keep.length === s.placements.length, state: rebuild(s.si, keep.map((p) => ({ id: p.id, t: p.t, prep: prepOf(p), x: p.xi, y: p.yi }))) });
+        });
+        const ki = base.findIndex((b) => b.k);
+        // a swap: the parts that left sheet k are placed by the engine on the other sheets (the last one first); no place: no swap
+        if (out.size) {
+          const order = base.map((b, i) => i).filter((i) => i !== ki).reverse();
+          for (const p of sk.placements.filter((q) => out.has(q.id)).sort((a, b) => prepOf(b).area - prepOf(a).area)) {
+            if (typeof p.gs === 'string') return no('part ' + p.id + ' belongs to a set');
+            let put = false;
+            for (const i of order) {
+              const pl = placeOne(base[i].state, p.t, p.r, true, true);
+              if (!pl) continue;
+              addPlaced(base[i].state, p.id, p.t, pl.B, pl.x, pl.y);
+              base[i].added = true; base[i].same = false; put = true; break;
+            }
+            if (!put) return no('no place for part ' + p.id);
+          }
+        }
+        const left = layout.unplacedItems || (layout.unplaced || []).map((id) => { let t = 0; while (t + 1 < nT0 && id >= start[t + 1]) t++; return { id, t, r: 0 }; });
+        const remaining = left.filter((it) => !E.has(it.id)).map((it) => ({ id: it.id, t: it.t, r: it.r }));
+        const prev = flatPlacements(opts.prev || layout);
+        const build = (L) => {
+          const res = finish(base.map((b) => (b.k ? rebuild(si, L) : b.state)), remaining, sheetQueue, layout.broken > 0 ? layout.broken | 0 : 0);
+          res.sheets = res.sheets.map((r, i) => {
+            if (base[i].k) return r;
+            if (base[i].same) return Object.assign({}, base[i].s);
+            if (!base[i].added) return Object.assign(r, { placements: base[i].keep });
+            const old = new Map(base[i].keep.map((p) => [p.id, p]));
+            return Object.assign(r, { placements: r.placements.map((p) => old.get(p.id) || p) }); // (the parts that were there keep their tags)
+          });
+          res.adoptedSheet = ki;
+          return res;
+        };
+        let res = build(list);
+        if (opts.maxFitness != null && !(res.fitness < opts.maxFitness - 1e-9)) return no('not better');
+        const fit = trueFit(list, si);
+        if (!fit) return no(trueWhy || 'not clear');
+        if (fit.moved) res = build(fit.list);
+        retag(res.sheets[ki].placements, prev);
+        return res;
+      } catch (e) {
+        return no('error: ' + (e && e.message || e));
+      }
+    }
+
+    /* The cheap way to fill sheet k: the engine puts parts of cands ([{id, t, r}] in the order to try, from other sheets or unplaced) into
+     * the gaps and the free strip of the sheet, one by one where they fit. The result goes through adoptSheet (all its checks); null when
+     * nothing fits (adoptWhy). opts: as adoptSheet. */
+    function fillGaps(layout, k, cands, sheetQueue, opts) {
+      opts = opts || {};
+      adoptWhyText = '';
+      try {
+        const sk = layout && layout.sheets && layout.sheets[k];
+        if (!sk) { adoptWhyText = 'no sheet ' + k; return null; }
+        const ss = rebuild(sk.si, sk.placements.map((p) => ({ id: p.id, t: p.t, prep: prepOf(p), x: p.xi, y: p.yi })));
+        const add = [];
+        for (const c of cands) {
+          const pl = placeOne(ss, c.t, c.r | 0, true, true);
+          if (!pl) continue;
+          addPlaced(ss, c.id, c.t, pl.B, pl.x, pl.y);
+          add.push({ id: c.id, t: c.t, angle: pl.B.angle, flip: !!pl.B.flip, x: pl.x, y: pl.y });
+        }
+        if (!add.length) { adoptWhyText = 'nothing fits'; return null; }
+        const placements = sk.placements.map((p) => Object.assign({}, p, { x: p.xi, y: p.yi, member: typeof p.gs === 'string' && p.gi > 0 })).concat(add);
+        return adoptSheet(layout, k, placements, sheetQueue, { maxFitness: opts.maxFitness, prev: opts.prev || layout, counts: opts.counts });
+      } catch (e) {
+        adoptWhyText = 'error: ' + (e && e.message || e);
+        return null;
+      }
+    }
+
+    // the part types' first ids: [start of type 0, ...] and the total, for counts (default: data.counts)
+    const idRanges = (counts) => { const start = []; let total = 0; for (let t = 0; t < nT0; t++) { start.push(total); total += counts[t] | 0; } return { start, total }; };
+    const typeOfInstance = (id, start) => { let t = 0; while (t + 1 < nT0 && id >= start[t + 1]) t++; return t; };
+
+    /* The content of one sheet made elsewhere, looked at alone (as adopt does: orientation, grain of sheet si, true outlines, a few microns
+     * over the edge shifted back): the placements (moved when shifted) or null (adoptWhy). Parts need not be all of the job. */
+    function fitSheet(placements, si, opts) {
+      opts = opts || {};
+      adoptWhyText = '';
+      const no = (why) => { adoptWhyText = why; return null; };
+      try {
+        if (!Array.isArray(placements) || !placements.length) return no('no placements');
+        const counts = opts.counts || patCounts, R = idRanges(counts);
+        const list = vetPlacements(placements, si, R.start, counts, R.total, new Uint8Array(R.total));
+        if (typeof list === 'string') return no(list);
+        const fit = trueFit(list, si);
+        if (!fit) return no(trueWhy || 'not clear');
+        if (!fit.moved) return placements;
+        const at = new Map(fit.list.map((p) => [p.id, p]));
+        return placements.map((p) => Object.assign({}, p, { x: at.get(p.id).x, y: at.get(p.id).y }));
+      } catch (e) {
+        return no('error: ' + (e && e.message || e));
+      }
+    }
+
+    /* A whole layout made elsewhere (sparrow packed it sheet by sheet): sheets [{si, placements}] in the order of the layout, unplaced: ids
+     * of the parts that have no place. Every instance exactly once, every sheet checked as adopt does. opts: {maxFitness, counts, prev}.
+     * Returns the layout (fitness from finish) or null (adoptWhy). */
+    function adoptLayout(sheetList, unplaced, sheetQueue, opts) {
+      opts = opts || {};
+      adoptWhyText = '';
+      const no = (why) => { adoptWhyText = why; return null; };
+      try {
+        if (!sheetQueue || !sheetQueue.length) return no('no sheet');
+        const counts = opts.counts || patCounts, R = idRanges(counts), seen = new Uint8Array(R.total);
+        const lists = [];
+        for (const sh of sheetList) {
+          if (!Array.isArray(sh.placements) || !sh.placements.length) return no('an empty sheet');
+          const list = vetPlacements(sh.placements, sh.si, R.start, counts, R.total, seen);
+          if (typeof list === 'string') return no(list);
+          lists.push(list);
+        }
+        const remaining = [];
+        for (const id of unplaced || []) {
+          if (!Number.isInteger(id) || id < 0 || id >= R.total || seen[id]) return no('unplaced part ' + id + ' twice or unknown');
+          seen[id] = 1; remaining.push({ id, t: typeOfInstance(id, R.start), r: 0 });
+        }
+        if (seen.some((v) => !v)) return no('a part is missing');
+        const build = (L) => finish(L.map((l, i) => rebuild(sheetList[i].si, l)), remaining, sheetQueue, 0);
+        let res = build(lists);
+        if (opts.maxFitness != null && !(res.fitness < opts.maxFitness - 1e-9)) return no('not better');
+        let moved = false;
+        for (let i = 0; i < lists.length; i++) {
+          const fit = trueFit(lists[i], sheetList[i].si);
+          if (!fit) return no(trueWhy || 'not clear');
+          if (fit.moved) { lists[i] = fit.list; moved = true; }
+        }
+        if (moved) res = build(lists);
+        const prev = opts.prev ? flatPlacements(opts.prev) : null;
+        if (prev) res.sheets.forEach((s) => retag(s.placements, prev));
+        return res;
+      } catch (e) {
+        return no('error: ' + (e && e.message || e));
+      }
+    }
+
+    /* Does each part type fit on at least one sheet in at least one allowed orientation (margin,
+     * keepouts, grain and the part spacing halo included)? why[t] is '' when it fits. */
+    function check() {
+      const fits = [], why = [], turn = [];
+      const mm = (v) => (Math.max(0, v - cfg.spacing * SCALE) / SCALE).toFixed(1); // without the spacing halo
+      for (let t = 0; t < nT0; t++) {
+        let ok = false, anyOri = false, bboxFits = false;
+        let dims = null, usable = null;
+        for (let si = 0; si < sheets.length && !ok; si++) {
+          const L = allowedOn(t, si);
+          if (!L.length) continue;
+          anyOri = true;
+          const S = prepSheet(si);
+          if (!S.rings.length) continue;
+          const sw = S.bb.maxX - S.bb.minX, sh = S.bb.maxY - S.bb.minY;
+          if (!usable || sw * sh > usable[0] * usable[1]) usable = [sw, sh];
+          for (const o of L) {
+            const B = prep(t, o);
+            const bw = B.bb.maxX - B.bb.minX, bh = B.bb.maxY - B.bb.minY;
+            if (!dims || bw * bh < dims[0] * dims[1]) dims = [bw, bh];
+            if (bw <= sw + 2 * EPS && bh <= sh + 2 * EPS) bboxFits = true;
+            if (ifp(si, B).length) { ok = true; break; }
+          }
+        }
+        fits.push(ok);
+        if (ok) { why.push(''); turn.push(null); continue; }
+        // Only for parts that don't fit at their allowed angles: is there an angle at which they
+        // do? Find the angle whose bounding box fits each sheet best (GA.fitAngle), then confirm
+        // with the exact shape there (and turned 180 degrees). Found -> turn[t] = angle; the app
+        // adds it to the part's allowed angles (orient.extraAngles).
+        let found = null, closest = null, blockedBy = '';
+        const base = prepAt(t, 0, false);
+        const ring = base.rings[0].map((q) => [q.X, q.Y]);
+        for (let si = 0; si < sheets.length && !found; si++) {
+          const S = prepSheet(si);
+          if (!S.rings.length) continue;
+          const fa = GAh.fitAngle(ring, S.bb.maxX - S.bb.minX, S.bb.maxY - S.bb.minY);
+          if (!fa) continue;
+          if (!closest || fa.f < closest.f) closest = fa;
+          if (fa.f > 1 + 1e-9) continue;
+          for (const a of [fa.angle, fa.angle + 180]) {
+            if (typeRot[t] === 1) { blockedBy = 'rotation'; break; }
+            if (!grainOk(t, si, a, false)) { blockedBy = 'grain'; continue; }
+            if (ifp(si, prepAt(t, a, false)).length) { found = { angle: Math.round((a % 360) * 100) / 100, si }; break; }
+          }
+        }
+        turn.push(found ? found.angle : null);
+        const deg = (a) => (Math.round(a * 10) / 10) + '°';
+        if (found) why.push(`Only fits turned to ${deg(found.angle)}: that angle is added to this part's rotations.`);
+        else if (!sheets.length) why.push('No sheets.');
+        else if (!anyOri) why.push('No allowed orientation lines the part grain up with a sheet grain.');
+        else if (!usable) why.push('The margin leaves no usable area on any sheet.');
+        else if (blockedBy === 'rotation') why.push(`Would fit turned to ${deg(closest.angle)}, but rotation is off for this part (⟳ to allow it).`);
+        else if (blockedBy === 'grain') why.push(`Would fit turned to ${deg(closest.angle)}, but that goes against the grain.`);
+        else if (closest && closest.f > 1 + 1e-9) why.push(`Too big: even turned to the best angle (${deg(closest.angle)}) the part needs ${mm(closest.w)} × ${mm(closest.h)} mm; the largest sheet area inside the margin is ${mm(usable[0])} × ${mm(usable[1])} mm.`);
+        else if (!bboxFits) why.push(`Too big: the part is ${mm(dims[0])} × ${mm(dims[1])} mm, the largest sheet area inside the margin is ${mm(usable[0])} × ${mm(usable[1])} mm.`);
+        else why.push('Does not fit inside any sheet: blocked by the sheet outline, its holes or keepouts.');
+      }
+      return { fits, why, turn };
+    }
+
+    // the sets made so far (tests, tools): [{t, members, level, blocks, fill, rings}]
+    const setTypes = () => types.slice(nT0).map((ty, i) => ({ t: nT0 + i, members: ty.members, level: ty.level || 0, blocks: ty.blocks || [], fill: infoOf(nT0 + i).fill, rings: ty.rings }));
+    return { evaluate, compact, distribute, check, adopt, adoptSheet, fillGaps, adoptLayout, fitSheet, adoptWhy, patterns, setPatterns, prep, prepAt, prepOf, nfp, ifp, prepSheet, allowedOn, pickOri, freeEdges, stats, angles, oris, nOri, cfg, setTypes, setPlan, nT0 };
   }
 
   const NestCore = { create, SCALE };

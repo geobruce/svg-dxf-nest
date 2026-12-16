@@ -1,38 +1,228 @@
 # SVG/DXF Nest
 
 Free, quick 2D nesting for laser, plasma, waterjet and CNC routers, running entirely in your browser.
-Drop SVG or DXF files, set quantities and sheets, press **Start nesting**, watch the layout improve live, export SVG or DXF.
+Drop SVG or DXF files, set quantities and sheets, press **Start nesting**, watch the layout improve live, export SVG, DXF or a printable report.
 
 **Use it:** https://geobruce.github.io/svg-dxf-nest/
 
-Nothing is uploaded: files are read and nested locally, using as many CPU threads as you allow.
+Nothing is stored in the browser (no cookies, no local storage): every visit starts with the default settings. Nothing is uploaded: files are read and nested locally, using as many CPU threads as you allow.
 
+![Load the example, start nesting, pause and export](docs/media/quickstart.webp)
+
+## See it in action
+
+| | |
+|---|---|
+| **Import a drawing.** The folding chair is read as three parts; **Preview / options** shows every detected part in its own colour (and asks a question only when one applies, e.g. *is the outer outline your sheet?*). The chair back is too big for the 1000 × 500 sheet, so a standard 2440 × 1220 sheet replaces it, and the smaller parts nest inside the holes of the bigger one. | ![Import a DXF, preview it, pick a standard sheet](docs/media/import.webp) |
+| **Not enough material?** Parts that don't fit wait next to the sheets. **＋ Add a sheet** while it runs: the search carries on with it. | ![Too many parts for one sheet, add a sheet on the fly](docs/media/more-sheets.webp) |
+| **Tumble sort**, just for fun: the sheet spins like a fortune wheel and the parts fall in under 2D physics. | ![Tumble sort](docs/media/tumble.webp) |
+| **Four languages**: English, Nederlands, Français, Español. | ![Switching languages](docs/media/languages.webp) |
+
+## No-cut zones
+
+Two common uses, both set per sheet in step 2 (**No-cut zones**):
+
+**Clamps on the edges** (*Automatic*): tick where the machine holds the sheet. Here clamps sit in the corners and the middle of the long edges; their diameter is set to 50 mm and they reach over the edge. The parts keep the no-cut zone clearance from every clamp.
+
+![Automatic no-cut zones as clamps on the edges](docs/media/clamps.webp)
+
+**An L-shaped plate** (*Manual*): the material is missing one quarter, so a rectangle drawn over that corner blocks it. The same works for a damaged area, a screw or a hole in the bed (circle, ellipse or rectangle).
+
+![A manual no-cut zone blocks one quarter of an L-shaped plate](docs/media/lshape.webp)
+
+All clips are 1920 × 1080. GIF and MP4 versions are in [docs/media](docs/media).
+
+## Nesting strategies compared
+
+Each tile runs the same example set (see [Examples](#examples)) for 14 seconds with one setting changed (step 4, *Advanced nesting*). Parts that do not fit wait in the dashed frame next to the sheet.
+
+**True shape and parts inside holes.** Top: *Brackets & gussets* as bounding boxes (5–6 parts left over) and as true shapes (all 29 fit). Bottom: *Frames & coasters* with *Nest parts inside holes* off (two sheets) and on (one sheet: the coasters, knobs and washers go inside the frames and rings).
+
+![Bounding boxes vs true shape; parts inside holes off vs on](docs/media/trueshape-holes.webp)
+
+**Rotations.** *Gussets & wedges* with no rotation, 0 / 180°, 90° and 45° steps. The big step is 0 → 180°: the right-angled gussets pair up into rectangles and everything fits. More angles add little here and give the search more to try in the same time.
+
+![Rotations 1, 2, 4 and 8](docs/media/rotations.webp)
+
+**Placement.** *Shelf kit* on a 2000 × 1000 sheet. The percentage is how much of the rectangle around the placed parts is covered.
+
+![Gravity left, gravity top, smallest box, largest parts first](docs/media/placement.webp)
+
+| Strategy | What it does | Use it when |
+|---|---|---|
+| **Bounding boxes** (*True-shape nesting* off) | Treats every part as its rectangle. Very fast, wastes the space around round and odd shapes. | Mostly rectangular parts, or a quick estimate. |
+| **Gravity along the long side** (default) | Gravity left on a wide or square sheet, gravity top on a tall one, so the free remnant is always a strip across the short side. | Most jobs; you keep a clean offcut strip. |
+| **Gravity left** | True shapes, packed towards the left edge: the right side of the sheet stays free as one long remnant. | Wide sheets, or when you want the remnant on the right. |
+| **Gravity top** | The same, packed towards the top edge: the free part is at the bottom. | A sheet you feed lengthwise, or a remnant you want across the width. |
+| **Smallest box** | Keeps the parts in the smallest rectangle in the corner, growing in both directions. | You want the offcut L-shaped, or the parts close together for handling. |
+| **Largest parts first** | A fixed order, big parts first, instead of the genetic search over the order. | Quick, predictable results with a few large panels and many small parts. |
+
+**Slanted parts and mirrored parts.** Top: *Slanted plates*, drawn at 12–38° like many DXFs from other software. As drawn, they stay slanted and parts are left over; with *Align part edges to the rotation steps* and *Turn parts to match edges of placed parts* they straighten and all 24 fit. Bottom: *Chair legs* (left-hand parts only) with *Allow mirrored parts* off and on: each sabre leg and arm rest locks into its mirror image.
+
+![Slanted parts as drawn vs aligned; mirrored parts off vs on](docs/media/edges-mirror.webp)
+
+**Snug fits.** Top: *Jigsaw coasters* (knob pieces and socket pieces). Normal: knobs meet knobs. With *Prefer snug fits* the pieces lock together in a checkerboard. Bottom: the 9-piece puzzle, the same idea.
+
+![Jigsaw coasters and puzzle, normal vs snug fits](docs/media/snug.webp)
+
+The search is random, so a run can end slightly differently. Snug fits on the puzzle in particular sometimes needs longer than 14 seconds to lock in all nine pieces.
+
+**Academic benchmark.** `benchmark/esicup/` has the 13 standard ESICUP strip packing sets (albano, jakobs, shirts, swim, trousers, ...) as `.svg` and as packages the app opens, for example `index.html?package=benchmark/esicup/swim.zip`, plus `tools/esicup-convert.js` (data to files) and `tools/esicup-bench.js` (runs the search headless and checks the layout with exact geometry). In 60 s the engine reaches 61-88 % density, 4.8 to 12.4 points under the mean of the published reference solver; see [benchmark/esicup/README.md](benchmark/esicup/README.md).
+
+## Examples
+
+Step 1 has three quick examples (**Load example**, **Chair (DXF)**, **Puzzle**) and a **More examples…** list. Each set in that list shows one nesting setting: it loads with the setting on, its sheets and the settings it was tested with; flip the setting named below (step 4) and press **Start nesting** again to compare. The files are in [examples/](examples) and are made by `npm run examples` (`tools/make-showcase.js`); `npm run bench:showcase` (`tools/showcase-bench.js`) nests each set with the setting off and on and prints parts placed, sheets used and material use.
+
+| Set | Parts | Flip | What you see |
+|---|---|---|---|
+| **Brackets & gussets** (`showcase-brackets.svg`) | 29 triangular gussets, curved arms, corner braces, L brackets, flanges; one 1000 × 650 sheet | *True-shape nesting* | Bounding boxes leave about 5 parts over; true shape places all of them. |
+| **Shelf kit** (`showcase-shelf-kit.svg`) | 33 shelves, side panels, gussets, brackets, knobs, tabs; one 2000 × 1000 sheet | *Placement* | Gravity left keeps the right side free, gravity top the bottom strip, smallest box an L-shaped offcut. |
+| **Frames & coasters** (`showcase-frames.svg`) | 44 picture frames, rings, a gasket, a hand wheel, coasters, knobs, washers, tabs; two 1000 × 600 sheets | *Nest parts inside holes* | On: everything on one sheet, the small parts inside the frames. Off: two sheets. |
+| **Gussets & wedges** (`showcase-gussets.svg`) | 32 right-angled gussets, shelf supports, door wedges; one 1000 × 600 sheet | *Rotations* 1 / 2 / 4 / 8 | Without turning the triangles cannot pair up and parts are left over; with 0/180° they pair into rectangles. |
+| **Slanted plates** (`showcase-slanted.svg`) | 24 plates, bars, parallelograms and brackets drawn at 12–38°; one 1000 × 620 sheet | *Align part edges to the rotation steps* and *Turn parts to match edges of placed parts* | Off: the parts stay slanted and some are left over. On: they straighten and all fit. |
+| **Chair legs** (`showcase-chair-legs.svg`) | 16 sabre legs and arm rests (left-hand parts only); one 1000 × 700 sheet | *Allow mirrored parts* | Each part locks into its mirror image (turned end over end), which neither a copy nor a 180° turn can do. |
+| **Jigsaw coasters** (`showcase-jigsaw-coasters.svg`) | 40 puzzle-piece coasters: knobs on every edge or sockets in every edge; one 870 × 570 sheet | *Prefer snug fits* | On: the pieces lock together in a checkerboard. Off: knobs meet knobs and pieces are left over. |
+
+## How to use it: four steps
+
+The bar at the top shows four steps: **Parts → Sheets → Nest → Export**. Each shows a ✓ when it is done and a small badge when something needs a look (drawing problems, parts too big, parts left over). Nothing is locked: click any step at any time. **Easy / Advanced** (top right) hides or shows the expert settings; Easy is enough for most jobs.
+
+1. **Parts** (its own screen): drop SVG / DXF files on the left or load an example. The middle is a table of every part: size, **Use as** (Part or Sheet), quantity with − / + buttons, turning, and a check column (fits, too big, problems). Advanced adds mirror, grain and fill-holes columns. Ctrl+click or Shift+click selects several rows to change them together. Click a row to see the part on the right:
+   - **Too big for your sheets?** Use that shape as a sheet, add a standard sheet that fits, or leave it out.
+   - **Drawing problems?** *Check and fix the drawing* opens the repair dialog on the first problem, zoomed in and highlighted in red (spikes, doubled lines, gaps, open outlines). ◀ ▶ or the arrow keys step through the problems; a small map shows where each one lies in the drawing; *Show points* shows the corner points. After a fix it moves on to the next problem.
+2. **Sheets**: on the nest screen, right panel: the sheets you cut from (any size or a standard size, each with **No-cut zones**: None, Automatic or Manual), and the clearances.
+3. **Nest**: pick a **goal** (Fewest sheets, Long offcut, Square offcut, Tight puzzle, Fast) or set things yourself, then **Start nesting**. The layout improves while it runs; pause when you like. **+ Try another setup** makes a new run (B, C…) with a copy of the settings: change one thing and start it. Each run keeps its own best layout; one run searches at a time. Extra parts can be dropped on the left rail at any time: they are marked NEW and a running search restarts with them.
+4. **Export**: compare the runs side by side (sheets, material use, offcut, placed, time; the best is marked), pick one, then SVG, DXF or a printable report. Cut lines, Distribute evenly and Save remnant are here too.
 ## Features
 
-- **Import SVG and DXF** (drag and drop anywhere in the window, several files at once).
+### Import
+- **SVG and DXF**, drag and drop anywhere in the window, several files at once.
   - SVG: paths (all commands incl. arcs and curves), rect (rounded), circle, ellipse, line, polyline, polygon, groups, transforms, nested `svg`, `use`. Physical units (`mm`, `in`, `pt`…) are honoured; unitless files default to 96 dpi (switchable).
   - DXF (ASCII): LINE, ARC, CIRCLE, ELLIPSE, LWPOLYLINE/POLYLINE with bulges, SPLINE (NURBS), INSERT (blocks, arrays). `$INSUNITS` honoured.
   - Loose lines and arcs that meet are joined into closed outlines.
-- **Multi-shape files are split into parts.** Every closed outline that is not inside another one is a part; everything inside it belongs to it (holes, engravings, inner text, parts drawn inside holes). Identical shapes are merged into one row with a quantity. If a frame was drawn around everything, use **⇲ Separate** on that row.
-- **Quantity per part.**
-- **Multiple sheets**: any number of rectangular sheets with quantities, and **any imported shape can be a sheet** (offcuts, discs, sheets with holes or defects).
-- **Part spacing** and **sheet edge margin** (separately).
+- **Geometry check and repair**: open outlines, small gaps, duplicate and overlapping lines, self-intersections, spikes, tiny noise shapes and suspicious units or scale are detected on import. A repair panel shows each problem on the drawing and fixes it with one click.
+- **Multi-shape files are split into parts.** Every closed outline is a part, an outline inside it is a hole, and a shape inside a hole is a part again. Identical shapes are merged into one row with a quantity, and the file name gets a count of its parts.
+- **Preview / options** after an import: a large preview with every detected part in its own colour, and only the questions that apply to the file:
+  - *Is the outer outline your sheet?* (default: no, it's a part). If yes, it becomes a shape sheet and the shapes inside become the parts.
+  - *Shapes inside holes*: keep each outline whole (logos, signs, deep nesting) or cut them as separate parts.
+  - *Texts*: DXF TEXT and MTEXT can be kept as information: drawn on their part in the view, the report and the exports (layer `INFO`), never cut and never part of the nesting.
+  - Enter confirms, Esc cancels. The **Preview / options** button on the file in step 1 reopens it at any time.
+
+### Parts
+- **Quantity per part** and a multiplier per file.
+- **Per-part orientation** (⟳ on each row): allowed rotations, mirroring and grain direction (along X, along Y or a custom angle). Grain-locked parts only turn by 180°.
+- **Mirrored parts**: the switch **Allow mirrored parts** (step 4) lets the nesting also try parts turned over. Every part row and file bar has a **⇋** button: click to turn mirroring on or off for that part only (a dot shows it overrides the global setting); right-click or Alt+click to follow the global setting again.
+- **Compact sets** (step 4, *Nest parts in compact sets*, on by default): before nesting, parts that fill each other's empty space are joined into sets that are nested as one part. Examples: two triangles into a rectangle, L shapes hooked into each other like 6 and 9, wedges head to tail. Holes come first: for each kind of part with holes, every hole gets the biggest part that fits (into the smallest hole that takes it), several parts per hole, parts inside the holes of those parts, and the small parts that are the only ones fitting small holes are still there for them. Cheap checks (area, smallest width, largest inscribed circle, bounding box) keep the exact fit tests for parts that can really fit. Parts that may turn freely also try angles that lay one of their long edges along an edge of the hole (and a 15 degree sweep) when the normal rotation steps do not fit (not with rotations set to 1). After that, top-up passes try every loose part in every hole that is left, also in the holes of parts inside other parts, until a full pass adds nothing; the engine setting `fillHoles` removes the work limit of this stage (then it ends only when nothing more fits anywhere; `stats.holesDone` tells whether the stage ran to the end). A part whose holes are filled becomes a set (a block) and moves as one piece, for example a washer with a disc in its bore inside a frame; the search never breaks such a block apart with its split genes (a pair of filled parts breaks up into its blocks), only a block with no room left at all is split on the spot. Filled parts and other sets are then paired into compact blocks like the triangles (two rounds: pairs, and pairs of pairs). When nesting starts you first see the empty sheets with their no-cut zones and all parts next to them, the sets in dashed boxes. The search can also break a set apart for one layout (a gene per part, rare at first) and keeps that only when the layout gets better. A set with no room left on a sheet is split up and its parts are placed one by one. Exports, cut lines and reports always show the individual parts. Only parts that may turn freely join sets (no grain, no own rotation limit). Different parts only pair when there are at least two of each, so one-off puzzle pieces are left to the search. On the triangle gussets example, material use goes from about 67% to 81%.
+- **Start from the layout as drawn** (step 4, off by default): when a file's parts are already packed (a tight arrangement the search would hardly find again by itself), each copy's place in the drawing is kept on import. The search also tries that arrangement: the file's parts go on the first sheet as drawn, moved into the corner as one block (turned by 90° if it only fits that way). Parts whose drawn place is not free (off the sheet, in a no-cut zone, spacing larger than the drawn gaps) and everything else are nested around them. It is a gene like the others, so the search drops it when it finds something better.
+- **Look for repeating patterns** (step 4, on by default): finds a repeating arrangement (a lattice) in the part shapes themselves, for example a grid of circles with stars in the gaps or interlocking rows, and the search also starts from it. The pattern goes on the first sheet first, each part exactly at its spot when that is free, and everything else is nested around it. It never uses the drawn layout and needs true-shape nesting. The lattice search needs a part type with at least 4 copies; two exact constructions need no minimum: rectilinear parts that tile a common grid (an exact-cover solve), and copies turned around the centre of a rotationally symmetric sheet (round, square, regular polygon).
+- **Fill all possible holes** (step 4, on by default; needs *Nest parts inside holes* and *Nest parts in compact sets*): the filling of the holes takes the time it needs. Several complete filling plans are made, each repeated until no loose part fits in any hole at the angles tried, and the one with the most material in holes is used. The filled parts are then fixed blocks for the search and for sparrow (a block is only split when it fits nowhere). The status line shows the progress. Off: the work is limited, so holes can stay empty on jobs with many parts. Parts with a grain direction or their own rotation limit are not planned into blocks; the search can still put them in holes.
+- **Also search with sparrow** (step 4, on by default): a second search engine, the strip packing solver *sparrow*, runs next to the genetic search on a few of the threads (a quarter of them, 1 to 4). It slides all parts closer together at once, starting from the best layout found so far (every part inside a hole of another stays with it), and what it finds is checked again on the true outlines before it can become the best layout. When all parts fit on one plain rectangular sheet (no holes, no no-cut zones, 2 to 500 parts) it packs them all together; when the job needs several sheets it works sheet by sheet on the best layout (it moves parts of the last sheet, or parts that did not fit anywhere, onto an earlier sheet and squeezes the last sheet). It needs true-shape nesting and plain rectangular sheets; on other sheets nothing changes. The status line says "found by sparrow" when the best layout came from it. See [sparrow](#sparrow-the-second-search-engine).
+- **Identical parts are really identical**: parts are merged into one entry with a quantity only when their corners match, turned by a multiple of 90°. Mirror images (an S and a Z) and different shapes that happen to share area, perimeter and size (a T and an S tetromino) stay separate parts.
+- **Holes may be filled, per part**: in a part's orientation options, *Holes may be filled* (on by default) can be turned off when a part's holes must stay empty; its holes then count as solid.
+- **Smallest-box pre-rotation** (step 4, on by default): parts drawn at an angle are also tried turned to the angle with the smallest bounding box, with the rotation steps counted from there as well as from the drawn angle. *Align part edges to the rotation steps* (long straight edges parallel to the sheet sides) is now on by default too.
+- **Live progress graph**: while nesting, a small graph shows the material use of the best layout against time or generations, with a marker where the number of sheets drops. When the search stops improving it gets bolder step by step (shown as grey bands and an *exploring n/3* label): a higher mutation rate, more sets broken apart, and restarts with layouts that break many sets. The first improvement calms it down again.
+- **What counts as better**: every part placed first, then the fewest sheets, then the largest remnant on the last sheet (its parts packed into a small corner or short strip), then compact earlier sheets, then few broken sets. Everything after the sheet count is capped below one sheet's area, so one sheet less always wins. *Material use* counts only the used part of the last sheet, so it grows as the remnant grows.
+- **No wasted orientations**: each part's symmetry is detected (round, rectangular, square, regular polygons and gears, point-symmetric and mirror-symmetric parts, holes included when parts may go inside them), and orientations that would give the same shape are skipped. A disc is never turned, a rectangle only tries 0° and 90° and is never mirrored, a mirror-symmetric part is never mirrored. With bounding-box nesting 180° turns and mirroring are always skipped. Grain-locked parts keep every orientation that matters for the grain.
+- **Too big for the sheet?** A part that doesn't fit is flagged at once. Before saying so, the app turns it to the angle with the smallest bounding box (a coarse sweep plus golden-section refinement to 0.01°). If it fits only at that angle, the angle is added to the part's rotations and the row shows **↻ angle**.
+- **Placed / not placed**: every row shows how many copies were placed; parts that did not fit are highlighted and **⤵ Nest leftovers** sets them up for a new run.
+- **Still to nest**: parts that are not placed are laid out next to the sheets, in dashed frames the size of your largest sheet, with the material they need by area. You see at a glance how much more you need.
+
+### Sheets
+- Any number of **rectangular sheets** with quantities, or pick from **standard sheet sizes** (metric and imperial wood sheets, common laser beds).
+- **Any imported shape can be a sheet** (offcuts, discs, sheets with holes or defects).
+- **No-cut zones** for clamps and fixtures per sheet: none, automatic (corner fixtures) or manual (draw rectangles in the sheet editor), with their own clearance.
+- **Grain direction** per sheet.
+
+### Nesting
+- **Part spacing** and **sheet edge margin** (separately), **no-cut zone clearance** (default: the larger of the two).
 - **True-shape nesting** or fast **bounding-box nesting**.
-- **Rotations**: number of allowed angles (1 = none, 2 = 0/180°, 4 = 90° steps, 8 = 45° steps…), optional "try every rotation per part".
+- **Rotations**: number of allowed angles (1 = none, 2 = 0/180°, 4 = 90° steps, 8 = 45° steps…), optional *try every rotation per part*.
+- **Symmetric parts get finer angles**: the rotation count is also spread over the turn after which a part looks the same again (a square or cross: 90°, a rectangle or strip: 180°). With 4 rotations a cross is also tried at 22.5°, 45° and 67.5°, a strip at 45° and 135°. These come on top of the regular steps and are tried less often, so jobs of mostly rectangular parts stay fast.
+- **Many copies of one part**: the search also tries every copy at the same angle, and with *Fine angles for parts with many copies* (on by default) a part with 12 or more copies is also tried in 5° steps. Example: 70 Meccano crosses on a 200 × 400 sheet fit only with every cross at 30° (**More examples… → Meccano crosses**).
+- **Edge alignment** (optional): parts are also tried turned so that one of their edges is parallel to a rotation step, and turned to match the free edges of parts already placed (slower, tighter for slanted shapes).
 - **Part-in-part**: small parts are nested inside the holes of bigger ones.
-- **Threads setting**: number of web workers used in parallel.
-- **Live view** of the nesting process and of every improvement, with generation, layouts tried, parts placed, sheets used and material use.
-- **Export** the result as SVG (mm) or DXF (R12, mm, layers `PARTS` and `SHEETS`).
+- **Largest parts first** (fixed order), **prefer snug fits** (puzzles, matching edges), placement **gravity along the long side / left / top / smallest box**.
+- **Sheets on the fly**: add sheets, change their quantity, size or no-cut zones while nesting runs or is paused. The search carries on with the new sheets instead of starting again (its population of part orders stays). **＋ Add a sheet** (step 5) adds one more of your largest sheet whenever parts are left over.
+- **Pause / Resume / New run**, **Distribute evenly** (spreads parts over the sheets), **Previous nests** list.
+- **Threads setting**: number of web workers used in parallel (with sparrow in use, a quarter of them, 1 to 4, run it and the rest nest).
+- **📋 Copy debug info** (Advanced): copies the settings, sheets, parts and the current result as text, to paste in a bug report.
+- **📦 Debug package** (Advanced): downloads one .zip with the parts, settings, sheets, the current result, a screenshot and the progress graph. To get back to exactly that situation, drop the .zip on the app (or open it with Open files), or put it in the app's `debug/` folder and open `index.html?package=debug/<name>.zip` (for example `http://127.0.0.1:5500/index.html?package=debug/nest-debug-20261213-124953.zip`). The parts, quantities, settings, sheets and the stored result are restored (Undo brings the old list back); press Start to nest again from there.
+- **Live view** with generation, layouts tried, parts placed, sheets used and material use.
+- **🎡 Tumble sort** (just for fun): the sheet spins like a fortune wheel and parts drop in one by one under 2D physics. ← → turn the wheel, Space toggles auto-spin, P pauses (the parts settle and freeze), Esc cancels. Parts that fall out are dropped again. The result is checked for overlaps and becomes a normal layout. Not an efficient nest.
+
+### Cut lines and remnants
+- **Remnant cut**: a straight or stepped line separating the used part of the sheet from the remnant; it steers around the no-cut zones it would cross. **Save remnant as sheet** adds the offcut as a shape sheet.
+- **Skeleton cuts**: a grid, a maximum piece size, or cuts at the thinnest spots of the skeleton, always keeping a gap to the parts.
+
+### Output
+- **SVG** (mm or inches) and **DXF** (R12, layers `PARTS`, `SHEETS`, optional cut lines, `KEEPOUT` and `INFO`).
+- **Report**: a printable HTML page with every sheet, the part list, quantities and material use (print to PDF from the browser).
+
+### Interface
+- **Units**: mm / inch toggle in the top bar; all values are stored in mm.
+- **Languages**: English, Nederlands, Français, Español (top bar; the browser's language at first).
+- **Undo / redo**: Ctrl+Z, Ctrl+Y or Ctrl+Shift+Z (Cmd on a Mac), or the ↶ ↷ buttons in the top bar. They cover the parts list and sheets (import, removing, quantities, orientation, mirror, sheets, no-cut zones, nesting settings, Nest leftovers), not the view, the units or typing inside a field (the browser undoes that). Pause nesting first. Not available while a dialog or the sheet editor is open.
+
+### What is happening now
+While nesting, a panel at the bottom right of the nesting view (next to the graph; foldable the same way) says what the search is really doing. The upper part lists the current activities, one line each, with equal ones merged ("Adding extra parts to sheet 2 (3 threads)"): indexing holes, filling holes (with the percentage and, when two plans are made, which one), finding sets, looking for patterns, filling sheets (round and layouts tried), and the compaction steps (moving parts from the last sheet to earlier ones, making room on sheet *x*, compacting sheet *x*) and the sparrow tasks (adding extra parts to, compressing, filling the gaps of or swapping parts on sheet *x*, re-packing as strips, improving the whole sheet). The lower part is the log, newest first with the run time (m:ss): finished steps with their numbers, and what every new best layout changed per sheet, marked with a check mark in green: "Added 3 parts to sheet 2: coverage 67.4% → 76.1%" (the same coverage as the sheet label in the drawing), "Sheet 4 compacted: 520 → 480 mm used" (length along the gravity direction), "One sheet less: 4 → 3". A wholly different layout is one line ("Better layout found"); failed tries one after the other are one line with a count ("No extra parts fit on sheet 2 (4 tries)"). Pause and Resume keep the log, a new start empties it. It is display only: the engine reports its phases (`onPhase` of `NestCore.create`, an optional argument of `compact`, `hooks.event` of the sparrow driver) and nothing in the search depends on it. The logic is `js/activity.js`; `test/activity.test.js` checks it, and that plans and layouts are the same with and without the reports.
+
+### Keyboard
+
+| Key | Action |
+|---|---|
+| Ctrl+Z / Ctrl+Y / Ctrl+Shift+Z | Undo / redo |
+| Enter / Esc | Confirm / cancel the Preview / options dialog |
+| ← → Space P Esc | Tumble sort: turn, auto-spin, pause, cancel |
 
 ## How it works
 
 The engine combines the classic no-fit-polygon pipeline used by SVGnest/Deepnest with a modern local search:
 
-1. **Preparation**: outlines are simplified to the curve tolerance and grown by half the spacing (plus the simplification error, so parts can never overlap); sheets are shrunk by the edge margin.
-2. **No-fit polygons (NFP)** are computed with Minkowski sums (Clipper), with a fast convex-hull path for convex pairs and exact inner-fit regions for holes, and cached per part pair and rotation.
+1. **Preparation**: outlines are simplified to the curve tolerance and grown by half the spacing (plus the simplification error, so parts can never overlap); sheets are shrunk by the edge margin, no-cut zones grown by their clearance.
+2. **No-fit polygons (NFP)** are computed with Minkowski sums (Clipper), with a fast convex-hull path for convex pairs and exact inner-fit regions for holes, and cached per part pair and orientation.
 3. **Placement**: each part goes to the vertex of the feasible region (inner-fit polygon of the sheet minus the union of NFPs of placed parts) with the best gravity / bounding-box score. NFP unions are kept incrementally per part type.
-4. **Genetic algorithm** over part order and rotations (as in Deepnest), evaluated in parallel by a pool of web workers.
-5. **Ruin-and-recreate compaction**: every new best GA layout is improved further by a local search inspired by recent strip-packing research (Imamichi et al. 2009, Egeblad et al. 2007, and *sparrow*, Gardeyn & Wauters 2025): parts are moved off the last sheet into gaps on earlier sheets, then the used length of the last sheet is repeatedly cut while the displaced parts (plus a few random neighbours) are re-inserted at exact NFP positions in every rotation.
+4. **Genetic algorithm** over part order and orientations (as in Deepnest), evaluated in parallel by a pool of web workers, with restarts when it stagnates.
+5. **Ruin-and-recreate compaction**: every new best GA layout is improved further by a local search inspired by recent strip-packing research (Imamichi et al. 2009, Egeblad et al. 2007, and *sparrow*, Gardeyn & Wauters 2025): parts are moved off the last sheet into gaps on earlier sheets, then the used length of the last sheet is repeatedly cut while the displaced parts (plus a few random neighbours) are re-inserted at exact NFP positions in every orientation.
+
+## sparrow, the second search engine
+
+[sparrow](https://github.com/JeroenGar/sparrow) (Gardeyn & Wauters, KU Leuven) packs irregular parts into a strip of fixed height and makes it as short as it can. A plain rectangular sheet is such a strip, so the app can hand the job (or one sheet of it) to it, in a browser worker of its own (WebAssembly, `lib/sparrow/`). Only the worker code and the bridge are ours: `js/sparrow-bridge.js` turns the job into sparrow's input and back (the strip runs in the placement direction of the job, along the long side for the smallest-box setting; parts that are mirrored in the current best stay mirrored; parts in holes travel with their host; outlines are simplified outwards only, so they always contain the real ones), and `js/sparrow-worker.js` runs it. Every layout sparrow reports is checked by the nesting engine on the true outlines (spacing, edge margin, holes, allowed orientations, grain) and only then offered as a result, so a layout of sparrow can never be worse than it looks. The first sparrow thread starts with a quick run of 30 s and the others with 60 s; after that each runs 120 s at a time, always from the best layout at that moment.
+
+**Several sheets.** When the parts need more than the first sheet (by area), the job is not one strip, and sparrow works on one sheet of the best layout at a time (the scheduling is in `js/sparrow-bridge.js`, shared by the app and the benchmark, so they cannot drift apart):
+
+- A task is one sheet *k* of the best layout plus a few *extra units* from the last sheet and from the parts that found no place (those first: an unplaced part costs most in the fitness). A unit is a part together with everything in its holes, so a block of the nesting engine (a part with others in its holes) is never opened. sparrow gets the units of sheet *k* and the extras as a strip as high as that sheet. If the strip comes out no longer than the sheet, the extras have moved to sheet *k* and the run stops at once; the last sheet gets shorter or disappears. A second kind of task has no extras: it squeezes the last sheet (the same as the one-strip mode on that sheet's parts). The earlier sheets are not touched.
+- The extras fill sheet *k*, by area, up to a density a little above the density it has (the "outer outlines" the strip sees); the margin goes up after a success and down after a failure. Several variants are tried: all of the last sheet at once when it fits, the biggest unit that fits, several medium ones, the biggest ones first. A try that failed is remembered per (units on the sheet, extras) and is not repeated more than twice; a sheet that failed five times with the same units is left alone. Tries last 10 s three times, then 30 s (a success ends the run early, a failure costs the whole time; in the exploratory 120 s runs a success cost about 25 s of a 10 s try against 108 s of a 30 s try and 250 s of a 60 s try, and most successes came within 10 s); the squeeze runs 30, 60, 120 s. Several sparrow threads work on different sheets.
+- The result is a whole layout again (`NestCore.adoptSheet`): sheet *k* is replaced and checked like a layout of the one-strip mode (true outlines, orientations, the grain of that sheet, every part exactly once), the extras leave where they were (an emptied sheet disappears), all other sheets keep their placements and blocks as they are. A run takes a while and the best layout may have changed by then: the finished sheet is merged into the current best when that still holds the same units on that sheet (a worker does this, not the page); otherwise the result counts as a layout of its own and is dropped when it is not better. The nesting search compacts every new best of sparrow (the last sheet has gaps now).
+- Parts of a block or set that sparrow moved as one piece get their set tags back (verified against the engine's own placement of the set within a few microns), so the compaction afterwards moves them as one piece again; sets whose parts went to different units (pairs) are loose. This holds for the one-strip mode too.
+- **Worst sheet first** (`PLAN.schedule = 'worst'`, not the default; `--variants=worst` in the benchmark): the sheet with the lowest efficiency (net area of its parts, holes' contents included, over the sheet area; the last sheet is not ranked, unplaced parts count as part of the last sheet) is the focus, and the ranking is redone after every accepted improvement. Per sheet three stages: (1) compress: sparrow pushes the sheet's units together; the shorter arrangement is kept as working state for the next tasks of that sheet (not offered as a layout, it brings no fitness by itself); (2) fill: first the cheap way, the engine puts single parts of the last sheet into the gaps and the free strip (`NestCore.fillGaps`, three orders), then the sparrow fill tasks with different extras per worker; (3) swaps (`kind: 'swap'`): a bigger unit of the last sheet comes in, one or two smaller single parts go out, only when the net area on the sheet rises; the parts that leave are placed by the engine on another sheet (the last one first) inside `adoptSheet(..., {out})`, and the swap is refused when one has no place. Every try ends when its progress (the shortest strip so far) has not improved for 15 s (`PLAN.stallS`), not after a fixed time. A sheet that got nowhere is done, and open again when its units or the last sheet's units change (a compressed sheet stays compressed when units were only added). When all sheets are done: squeeze the last sheet, one strip try, then the threads go back. Several workers work on the focus sheet with different tasks; when it has nothing left for them they take the next sheet. The status line names the sheet (`sparrow works on sheet 2 (64.5%)`). Measured (120 s, 12 threads, 3 jobs x 3 seeds, mean fitness against sparrow off): fill schedule -0.42%, fill + strip -0.57%, worst sheet first -0.33%, so the fill schedule stays the default (see the benchmark notes below).
+- **Strip method** (the second method, `solveStrip`): all units that have no sheet yet go into one strip as high as the next sheet of the queue (its own height, margin and grain) and without a length limit. The strip is cut at the usable sheet length *L*: the units that end before *L* are a valid sheet by themselves (the fallback); the units that end before 1.10 *L* (also those crossing the cut) are packed again with the target *L* and an early stop. If that fails, the unit that sticks out most is dropped and it is tried again; after a success a larger overshoot (1.15, 1.20) is tried, after failures a smaller one (1.05); the valid set with the most area wins. What is left goes into a new strip for the next sheet; the last strip is the last sheet. The result is a whole layout (`NestCore.adoptLayout`, every sheet checked as above), offered when its fitness is better. Over 500 units a selection of about 1.8 sheets of area is used (big ones mixed with small ones). It needs every sheet of the queue to be a plain rectangle, else it is not used on that job (the fill and squeeze tasks still work on the rectangular sheets). The first sparrow workers (one, or two from four) start with this method, the others fill and squeeze; the first run of it only cuts (no retries), the next ones retry. After two failed strip tasks in a row the method is not repeated. It is off in the default schedule: on its own it won 1 of 9 runs (frames worse in 2 of 3), see the benchmark notes; the worst-sheet schedule tries it once at the end.
+- When nothing is left to try (no sheet with a task that has not failed), or when no method has improved the best for 90 s, the threads go back to the nesting search. They come back to sparrow when the number of sheets or the parts of the last sheet of the best layout change (after at least 5 s, and only with idle nesting threads, so no running evaluation is lost).
+- Not done: swapping a big unit of the last sheet in for smaller units of sheet *k* (the smaller ones would need a second place, which the engine would have to find). Sheets may differ in size and grain: every task uses the size and the grain of its own sheet *k*.
+
+- **Limits**: one strip: a rectangular first sheet (no holes, no no-cut zones) that all parts fit on by area, 2 to 500 parts, true shapes. Several sheets: only plain rectangular sheets (no holes, no no-cut zones) are worked on, at most 500 units on a sheet; the other sheets stay as they are. sparrow never mirrors, it only offers the part's rotation list. Without SIMD support in the browser, or when the file does not load, it is switched off for that run (one message in the browser console) and its threads go back to the nesting search.
+- **Licence**: sparrow is MIT (Jeroen Gardeyn, KU Leuven); the browser build comes from [sparrow studio](https://github.com/JeroenGar/sparrow-studio) (MIT) and contains jagua-rs 0.8.3 (MPL-2.0, unmodified, source: see `lib/sparrow/README.md`). The three files are included unchanged, with their licence texts in `lib/sparrow/THIRD_PARTY_NOTICES.txt`; see also [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+- **Works offline**: the files are part of the app and run on your own computer; nothing is sent anywhere.
+- **Benchmark**: `node tools/sparrow-bench.js [job] --time=60 --sparrow=compare [--fill]` runs the search with and without it (jobs that need several sheets: `m-frames`, `m-gussets`, `m-brackets`, `m-shirts`, `m-shapes1`, `m-unplaced`, or `multi` for all), and checks the best layout on the true outlines of every sheet; the report has the sheets used, the used length of the last sheet, the fill of the earlier sheets, the unplaced parts and the fitness. `--variants=off,fill,strip,both,worst` picks the schedules (`fill` = fill and squeeze only, `strip` = strip method only, `both` = both, `worst` = worst sheet first) and prints the efficiency of every sheet at the start (first best layout) and at the end. Measured, 120 s, 12 threads, seeds 1000/2000/3000, mean fitness against off: frames fill +0.11%, strip +0.26%, both +0.10%, worst +0.07%; gussets -0.26%, -0.19%, -0.58%, -0.53%; brackets -1.12%, 0.00%, -1.21%, -0.51%. Runs vary between repeats (gussets seed 1000 with both: last sheet 261 mm, repeated 337 mm), so differences below about 0.3% are noise; frames is not helped by any schedule.
+
+## Project layout
+
+| Path | What |
+|---|---|
+| `index.html`, `css/` | The page and its styles |
+| `js/app.js` | User interface, state, undo, guided steps |
+| `js/nest-core.js`, `js/ga.js`, `js/minkowski.js`, `js/geometry.js`, `js/nest-worker.js` | Nesting engine (runs in web workers) |
+| `js/activity.js` | The "What is happening now" panel's lanes, log and layout comparison (pure logic) |
+| `js/sparrow-bridge.js`, `js/sparrow-worker.js` | The second search engine: job to sparrow's strip and back, and its web worker |
+| `js/import-svg.js`, `js/import-dxf.js`, `js/shapes.js`, `js/geom-check.js` | Import, part building, geometry check and repair |
+| `js/import-panel.js`, `js/import-options.js`, `js/sheet-editor.js` | Repair panel, preview / options dialog, sheet editor |
+| `js/cutlines.js`, `js/cuts.js` | Remnant and skeleton cut lines |
+| `js/export.js`, `js/report.js`, `js/units.js` | SVG/DXF export, report, units |
+| `js/tumble.js`, `css/tumble.css` | Tumble sort |
+| `js/i18n.js`, `js/i18n/` | Translations |
+| `lib/` | Third-party libraries (see below); `lib/sparrow/` is the sparrow solver (WebAssembly) |
+| `test/` | Node tests (`npm test`) |
+| `examples/`, `tools/` | Example files, the scripts that make them, the showcase and sparrow benchmarks |
+| `docs/media/` | The demo clips in this README (1920 × 1080; WebP, GIF and MP4) |
 
 ## Run locally
 
@@ -45,104 +235,36 @@ npx http-server -c-1 .
 
 (Opening `index.html` straight from disk does not work because browsers block web workers on `file://`.)
 
-Tests: `npm test` (Node 18+).
+Tests: `npm test` (Node 18+, no dependencies to install).
 
-## License
+## External code and licences
 
-SVG/DXF Nest is released under the **MIT License**, see [`LICENSE`](LICENSE). Copyright (c) 2026 geobruce and contributors.
+There are no npm dependencies and no build tools. Three third-party components are included unchanged in `lib/`:
 
-The MIT License covers the code in this repository except the third-party file listed below, which keeps its own license.
+| Library | Used for | Licence |
+|---|---|---|
+| [Javascript Clipper](https://sourceforge.net/projects/jsclipper/) 6.4.2.2 by Angus Johnson, JavaScript port by Timo (`lib/clipper.js`) | Polygon union/difference, offsetting, Minkowski sums | Boost Software License 1.0 |
+| [planck.js](https://github.com/piqnt/planck.js) 1.5.1 by Erin Catto and Ali Shakiba (`lib/planck.min.js`) | 2D physics for Tumble sort only, loaded on demand | MIT |
+| [sparrow](https://github.com/JeroenGar/sparrow) by Jeroen Gardeyn (KU Leuven), WebAssembly build of [sparrow studio](https://github.com/JeroenGar/sparrow-studio), with [jagua-rs](https://github.com/JeroenGar/jagua-rs) 0.8.3 (`lib/sparrow/`) | The second search engine (strip packing) | MIT (sparrow, sparrow studio), MPL-2.0 (jagua-rs, unmodified) |
 
-## Third-party notices
+All these licences are compatible with this project's licence. Their full texts are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md), `lib/planck.LICENSE.txt` and `lib/sparrow/THIRD_PARTY_NOTICES.txt`.
 
-The only third-party code bundled in this repository is `lib/clipper.js`. There are no npm dependencies, CDN scripts or web fonts; everything else (`js/`, `css/`, `index.html`, `test/`, `tools/`, `examples/`) is original to this project.
+Credits (ideas, no code):
+- Approach inspired by [SVGnest](https://github.com/Jack000/SVGnest) (MIT) and [Deepnest](https://github.com/Jack000/Deepnest) (GPL-3.0) by Jack Qiao. No code was copied; the algorithms were re-implemented from their descriptions.
+- Research: J. Gardeyn, T. Wauters, *An open-source heuristic to reboot 2D nesting research* (sparrow, 2025); T. Imamichi, M. Yagiura, H. Nagamochi, *An iterated local search algorithm based on nonlinear programming for the irregular strip packing problem* (2009); J. Egeblad, B. K. Nielsen, A. Odgaard, *Fast neighborhood search for two- and three-dimensional nesting problems* (2007).
 
-### Clipper (`lib/clipper.js`)
+## Licence
 
-- [Javascript Clipper](https://sourceforge.net/projects/jsclipper/) 6.4.2.2, a JavaScript translation by Timo of [Clipper](http://www.angusj.com) 6.4.2.
-- Copyright (c) Angus Johnson 2010-2017.
-- License: [Boost Software License 1.0](https://www.boost.org/LICENSE_1_0.txt) (full text below).
-- Used for polygon offsetting, boolean operations and Minkowski sums. Its original header, with copyright and attributions, is kept intact in the file.
+Copyright © 2026 geobruce.
 
-Clipper includes a subset of **JSBN** (Basic JavaScript BN library) for 128-bit integer maths:
+SVG/DXF Nest is licensed under the **GNU Affero General Public License v3.0 or later** (AGPL-3.0-or-later), see [LICENSE](LICENSE).
 
-- [JSBN](http://www-cs-students.stanford.edu/~tjw/jsbn/), Copyright (c) 2003-2005 Tom Wu, All Rights Reserved.
-- License: permissive JSBN license (MIT-style, full text below).
+In short:
+- **Anyone may use it for free**, for any purpose, including commercial cutting work. The files you nest and export are yours; the licence does not apply to them.
+- **You may copy, change and share it**, as long as you keep this licence and the copyright notices.
+- **If you put this code (or a changed version) in other software, that software must be released under the AGPL too, with its full source code.** This also applies when it is only offered as a website or online service: its users must be able to get the source.
+- There is no warranty.
 
-<details>
-<summary>Boost Software License 1.0 (Clipper)</summary>
+Versions published before this change were released under the MIT licence; copies of those versions keep that licence.
 
-```
-Boost Software License - Version 1.0 - August 17th, 2003
-
-Permission is hereby granted, free of charge, to any person or organization
-obtaining a copy of the software and accompanying documentation covered by
-this license (the "Software") to use, reproduce, display, distribute,
-execute, and transmit the Software, and to prepare derivative works of the
-Software, and to permit third-parties to whom the Software is furnished to
-do so, all subject to the following:
-
-The copyright notices in the Software and this entire statement, including
-the above license grant, this restriction and the following disclaimer,
-must be included in all copies of the Software, in whole or in part, and
-all derivative works of the Software, unless such copies or derivative
-works are solely in the form of machine-executable object code generated by
-a source language processor.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE, TITLE AND NON-INFRINGEMENT. IN NO EVENT
-SHALL THE COPYRIGHT HOLDERS OR ANYONE DISTRIBUTING THE SOFTWARE BE LIABLE
-FOR ANY DAMAGES OR OTHER LIABILITY, WHETHER IN CONTRACT, TORT OR OTHERWISE,
-ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
-DEALINGS IN THE SOFTWARE.
-```
-
-</details>
-
-<details>
-<summary>JSBN license (Tom Wu)</summary>
-
-```
-/*
- * Copyright (c) 2003-2005  Tom Wu
- * All Rights Reserved.
- *
- * Permission is hereby granted, free of charge, to any person obtaining
- * a copy of this software and associated documentation files (the
- * "Software"), to deal in the Software without restriction, including
- * without limitation the rights to use, copy, modify, merge, publish,
- * distribute, sublicense, and/or sell copies of the Software, and to
- * permit persons to whom the Software is furnished to do so, subject to
- * the following conditions:
- *
- * The above copyright notice and this permission notice shall be
- * included in all copies or substantial portions of the Software.
- *
- * THE SOFTWARE IS PROVIDED "AS-IS" AND WITHOUT WARRANTY OF ANY KIND, 
- * EXPRESS, IMPLIED OR OTHERWISE, INCLUDING WITHOUT LIMITATION, ANY 
- * WARRANTY OF MERCHANTABILITY OR FITNESS FOR A PARTICULAR PURPOSE.  
- *
- * IN NO EVENT SHALL TOM WU BE LIABLE FOR ANY SPECIAL, INCIDENTAL,
- * INDIRECT OR CONSEQUENTIAL DAMAGES OF ANY KIND, OR ANY DAMAGES WHATSOEVER
- * RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER OR NOT ADVISED OF
- * THE POSSIBILITY OF DAMAGE, AND ON ANY THEORY OF LIABILITY, ARISING OUT
- * OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
- *
- * In addition, the following condition applies:
- *
- * All redistributions must retain an intact copy of this copyright notice
- * and disclaimer.
- */
-```
-
-</details>
-
-## Credits
-
-- **SVGnest and Deepnest** by Jack Qiao ([SVGnest](https://github.com/Jack000/SVGnest), [Deepnest](https://github.com/Jack000/Deepnest), both MIT). The overall approach (no-fit polygons plus a genetic algorithm over part order and rotation) is inspired by these projects. No code was copied; the algorithms were reimplemented from scratch.
-- **Research** that shaped the compaction step:
-  - J. Gardeyn, T. Wauters, *An open-source heuristic to reboot 2D nesting research* (2025), the paper behind [sparrow](https://github.com/JeroenGar/sparrow).
-  - T. Imamichi, M. Yagiura, H. Nagamochi, *An iterated local search algorithm based on nonlinear programming for the irregular strip packing problem*, Discrete Optimization 6(4), 2009.
-  - J. Egeblad, B. K. Nielsen, A. Odgaard, *Fast neighborhood search for two- and three-dimensional nesting problems*, European Journal of Operational Research 183(3), 2007.
-- **Clipper's own attributions** (Vatti's clipping algorithm, Agoston, and the polygon offsetting paper) are listed in the `lib/clipper.js` header.
+For a different licence (for example to use the engine in closed-source software), contact the author.

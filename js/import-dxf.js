@@ -1,10 +1,30 @@
 /* Minimal ASCII DXF reader: LINE, ARC, CIRCLE, ELLIPSE, LWPOLYLINE, POLYLINE, SPLINE, INSERT (blocks).
- * Returns contours [{pts:[[x,y]], closed}] in millimetres, y pointing down. */
+ * Returns {contours, unitMM, insunits, format: 'dxf', report}.
+ *  - contours: [{pts:[[x,y]], closed, src, layer}] in millimetres, y pointing down
+ *    (src = DXF entity type the contour came from, layer = its layer name)
+ *  - report: what was not imported or only approximated, for GeomCheck:
+ *    { entities: {TYPE: n}      every entity seen (block contents counted once per INSERT),
+ *      skipped: {TYPE: n}       entities that produce no geometry (TEXT, HATCH, IMAGE, 3DFACE, ...),
+ *      approximated: {TYPE: n}  curves turned into line segments that are worth mentioning (SPLINE),
+ *      notes: {missingBlocks, deepBlocks, paperSpace, flattened, splineFallback},
+ *      skippedAt: [{type, x, y}] positions (mm, y down) of skipped top-level entities, max 500,
+ *      texts: n                 TEXT / MTEXT entities read into raw.texts (block copies counted each) }
+ *  - texts: [{x, y, h, rot, str, layer, anchor, g}] TEXT and MTEXT (top level and inside blocks), one record per
+ *    line, never cut. x, y = left / centre / right end of the base line (anchor 'start' | 'middle' | 'end'), mm, y down;
+ *    h = text height in mm; rot = degrees, clockwise on screen (same sense as SVG rotate()); g = the entity it came from.
+ *    MTEXT formatting codes are stripped (fonts, colours, heights); line spacing and attachment are approximate. */
 (function (root) {
   'use strict';
   const Geo = root.Geo || (typeof require !== 'undefined' ? require('./geometry.js') : null);
 
   const UNIT_TO_MM = { 0: 1, 1: 25.4, 2: 304.8, 4: 1, 5: 10, 6: 1000, 8: 0.0000254, 9: 0.0254, 10: 914.4, 13: 0.001, 14: 100 };
+  // entity types that never produce cut geometry; skipped without counting
+  const SILENT = new Set(['VIEWPORT', 'SEQEND', 'VERTEX', 'ENDBLK', 'BLOCK', 'ATTDEF']);
+
+  function newReport() {
+    return { entities: {}, skipped: {}, approximated: {}, notes: { missingBlocks: 0, deepBlocks: 0, paperSpace: 0, flattened: 0, splineFallback: 0 }, skippedAt: [] };
+  }
+  function bump(obj, k) { obj[k] = (obj[k] || 0) + 1; }
 
   function parsePairs(text) {
     const lines = text.split(/\r\n|\r|\n/);
@@ -92,11 +112,18 @@
     return pts;
   }
 
-  function entityToContours(e, tol, out, blocks, depth) {
+  function entityToContours(e, tol, out, blocks, depth, ctx) {
+    const rep = ctx.report;
+    if (SILENT.has(e.type)) return;
+    bump(rep.entities, e.type);
+    const n0 = out.length;
     const extr = num(e, 230, 1); // OCS z-direction; -1 mirrors x
     const fx = (x) => (extr < 0 ? -x : x);
+    // extrusion not along ±Z: the entity lies in a tilted plane and is flattened (approximately) onto XY
+    if (Math.abs(num(e, 210, 0)) > 1e-6 || Math.abs(num(e, 220, 0)) > 1e-6) rep.notes.flattened++;
     switch (e.type) {
       case 'LINE':
+        if (Math.abs(num(e, 30, 0) - num(e, 31, 0)) > 1e-6) rep.notes.flattened++;
         out.push({ pts: [[num(e, 10, 0), num(e, 20, 0)], [num(e, 11, 0), num(e, 21, 0)]], closed: false });
         break;
       case 'CIRCLE': {
@@ -141,6 +168,12 @@
         break;
       }
       case 'POLYLINE': {
+        const pflags = parseInt(get(e, 70, '0'), 10);
+        if (pflags & (16 | 64)) { bump(rep.skipped, 'MESH'); break; } // polygon mesh / polyface mesh: 3D
+        if (pflags & 8) { // 3D polyline: flattened; note it if it is not flat
+          const zs = (e.vertices || []).map((v) => num(v, 30, 0));
+          if (zs.some((z) => Math.abs(z - zs[0]) > 1e-6)) rep.notes.flattened++;
+        }
         const verts = (e.vertices || []).map((v) => [fx(num(v, 10, 0)), num(v, 20, 0)]);
         const bulges = (e.vertices || []).map((v) => num(v, 42, 0) * (extr < 0 ? -1 : 1));
         const closed = (parseInt(get(e, 70, '0'), 10) & 1) === 1;
@@ -159,9 +192,11 @@
           let len = 0; for (let i = 1; i < ctrl.length; i++) len += Math.hypot(ctrl[i][0] - ctrl[i - 1][0], ctrl[i][1] - ctrl[i - 1][1]);
           const n = Math.min(4000, Math.max(ctrl.length * 8, Math.ceil(len / Math.max(0.5, tol * 5))));
           pts = nurbs(degree, knots, ctrl, w.length === ctrl.length ? w : null, n);
+          bump(rep.approximated, 'SPLINE');
         } else {
           const fxs = all(e, 11), fys = all(e, 21);
           pts = fxs.length ? fxs.map((x, i) => [x, fys[i]]) : ctrl;
+          rep.notes.splineFallback++;
         }
         if (extr < 0) pts = pts.map((p) => [-p[0], p[1]]);
         const closed = (flags & 1) === 1 || (pts.length > 2 && Geo.dist2(pts[0], pts[pts.length - 1]) < 1e-10);
@@ -171,12 +206,18 @@
       }
       case 'INSERT': {
         const blk = blocks[get(e, 2, '')];
-        if (!blk || depth > 8) break;
+        if (!blk) { rep.notes.missingBlocks++; break; }
+        if (depth > 8) { rep.notes.deepBlocks++; break; }
         const ix = num(e, 10, 0), iy = num(e, 20, 0), sx = num(e, 41, 1), sy = num(e, 42, 1), rot = num(e, 50, 0);
         const cols = parseInt(get(e, 70, '1'), 10) || 1, rows = parseInt(get(e, 71, '1'), 10) || 1;
         const cs = num(e, 44, 0), rs = num(e, 45, 0);
         const sub = [];
-        for (const be of blk.ents) entityToContours(be, tol / Math.max(1e-9, Math.min(Math.abs(sx), Math.abs(sy))), sub, blocks, depth + 1);
+        const outerTexts = ctx.texts;
+        const subTexts = outerTexts ? [] : null;
+        ctx.texts = subTexts;
+        for (const be of blk.ents) entityToContours(be, tol / Math.max(1e-9, Math.min(Math.abs(sx), Math.abs(sy))), sub, blocks, depth + 1, ctx);
+        ctx.texts = outerTexts;
+        const insLayer = get(e, 8, '0');
         for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
           let m = Geo.M.translate(fx(ix), iy);
           m = Geo.M.mul(m, Geo.M.rotate(extr < 0 ? -rot : rot));
@@ -184,14 +225,114 @@
           m = Geo.M.mul(m, Geo.M.scale(extr < 0 ? -sx : sx, sy));
           m = Geo.M.mul(m, Geo.M.translate(-blk.bx, -blk.by));
           for (const s of sub) {
-            out.push({ pts: s.pts.map((p) => Geo.M.apply(m, p)), closed: s.closed });
+            out.push({ pts: s.pts.map((p) => Geo.M.apply(m, p)), closed: s.closed, src: s.src, layer: s.layer === '0' ? insLayer : s.layer });
+          }
+          if (subTexts && subTexts.length) {
+            // texts in the block: move the base point, turn the direction and scale the height with the block
+            const o = Geo.M.apply(m, [0, 0]);
+            const gmap = new Map();
+            for (const t of subTexts) {
+              const p = Geo.M.apply(m, [t.x, t.y]);
+              const r = (t.rot * Math.PI) / 180;
+              const d = Geo.M.apply(m, [Math.cos(r), Math.sin(r)]), u = Geo.M.apply(m, [-Math.sin(r), Math.cos(r)]);
+              const k = Math.hypot(u[0] - o[0], u[1] - o[1]);
+              if (!gmap.has(t.g)) gmap.set(t.g, ctx.textSeq++);
+              outerTexts.push({ x: p[0], y: p[1], h: t.h * k, rot: (Math.atan2(d[1] - o[1], d[0] - o[0]) * 180) / Math.PI, str: t.str, layer: t.layer === '0' ? insLayer : t.layer, anchor: t.anchor, g: gmap.get(t.g) });
+            }
           }
         }
         break;
       }
+      case 'TEXT':
+      case 'MTEXT':
+        if (ctx.texts) for (const t of readText(e, fx, extr)) { t.g = ctx.textSeq; ctx.texts.push(t); }
+        ctx.textSeq++;
+        // fall through: still counted as skipped (texts are never cut), so GeomCheck can report them
       default:
+        bump(rep.skipped, e.type);
+        if (depth === 0 && rep.skippedAt.length < 500) {
+          const x = num(e, 10), y = num(e, 20);
+          if (isFinite(x) && isFinite(y)) rep.skippedAt.push({ type: e.type, x, y });
+        }
         break;
     }
+    if (out.length > n0) {
+      const layer = get(e, 8, '0');
+      for (let k = n0; k < out.length; k++) {
+        if (!out[k].src) out[k].src = e.type;
+        if (out[k].layer == null) out[k].layer = layer;
+      }
+    }
+  }
+
+  // ---------- texts (TEXT / MTEXT), kept as information only ----------
+  // %%c, %%d, %%p, %%nnn, \U+XXXX; %%u / %%o (underline / overline switches) are dropped
+  function percentCodes(s) {
+    return s
+      .replace(/\\U\+([0-9a-fA-F]{4})/g, (m, h) => String.fromCharCode(parseInt(h, 16)))
+      .replace(/%%(\d{3})/g, (m, d) => String.fromCharCode(parseInt(d, 10)))
+      .replace(/%%([cCdDpPuUoO%])/g, (m, c) => ({ c: 'Ø', d: '°', p: '±', u: '', o: '', '%': '%' }[c.toLowerCase()]));
+  }
+  // MTEXT inline formatting: \P new line, {\fArial|b0;...} fonts, \H2.5; height, \C1; colour, \S1^2; stacking, ...
+  function stripMText(s) {
+    let out = '';
+    for (let i = 0; i < s.length; i++) {
+      const ch = s[i];
+      if (ch === '{' || ch === '}') continue;
+      if (ch !== '\\' || i + 1 >= s.length) { out += ch; continue; }
+      const c = s[++i];
+      if (c === 'P' || c === 'X') out += '\n';
+      else if (c === '~') out += ' ';
+      else if (c === '\\' || c === '{' || c === '}') out += c;
+      else if (c === 'U' && s[i + 1] === '+' && /^[0-9a-fA-F]{4}/.test(s.slice(i + 2, i + 6))) { out += String.fromCharCode(parseInt(s.slice(i + 2, i + 6), 16)); i += 5; }
+      else if (c === 'S') { const e = s.indexOf(';', i); const v = s.slice(i + 1, e < 0 ? s.length : e); out += v.replace(/[\^#]/g, '/'); i = e < 0 ? s.length : e; }
+      else if ('fFHCcTQWApa'.includes(c)) { const e = s.indexOf(';', i); i = e < 0 ? s.length : e; }
+      else if ('LlOoKkN'.includes(c)) { /* switches without a value */ }
+      else out += c;
+    }
+    return out;
+  }
+  // returns one record per line: {x, y, h, rot, str, layer, anchor}; x, y = base line of that line at the
+  // anchor ('start' | 'middle' | 'end'), rot in degrees counter-clockwise (DXF, y up; flipped later)
+  function readText(e, fx, extr) {
+    const layer = get(e, 8, '0');
+    const int = (c, d) => parseInt(get(e, c, String(d)), 10) || 0;
+    let x = num(e, 10, 0), y = num(e, 20, 0), rot, h, lines, anchor = 'start', first = 0, ls = 0;
+    if (e.type === 'TEXT') {
+      h = num(e, 40, 1); rot = num(e, 50, 0);
+      lines = [percentCodes(get(e, 1, ''))];
+      const ha = int(72, 0), va = int(73, 0);
+      if (ha === 3 || ha === 5) { // aligned / fit: the text runs from 10/20 to 11/21
+        const x2 = num(e, 11, x), y2 = num(e, 21, y);
+        if (Math.hypot(x2 - x, y2 - y) > 1e-9) rot = (Math.atan2(y2 - y, x2 - x) * 180) / Math.PI;
+      } else if (ha || va) {
+        x = num(e, 11, x); y = num(e, 21, y);
+        anchor = ha === 1 || ha === 4 ? 'middle' : ha === 2 ? 'end' : 'start';
+        first = ha === 4 || va === 2 ? -h / 2 : va === 3 ? -h : 0;
+      }
+    } else {
+      h = num(e, 40, 2.5);
+      const dx = num(e, 11), dy = num(e, 21);
+      rot = isFinite(dx) && isFinite(dy) && Math.hypot(dx, dy) > 1e-12 ? (Math.atan2(dy, dx) * 180) / Math.PI : num(e, 50, 0);
+      const txt = e.codes.filter((p) => p[0] === 3).map((p) => p[1]).join('') + get(e, 1, '');
+      lines = percentCodes(stripMText(txt)).split('\n');
+      const att = Math.min(9, Math.max(1, int(71, 1)));
+      anchor = ['start', 'middle', 'end'][(att - 1) % 3];
+      ls = (h * 5) / 3; // AutoCAD's default line spacing
+      const n = lines.length, total = h + (n - 1) * ls, row = Math.floor((att - 1) / 3);
+      first = row === 0 ? -h : row === 1 ? total / 2 - h : (n - 1) * ls;
+    }
+    if (!(h > 0)) h = 1;
+    if (extr < 0) { x = fx(x); rot = 180 - rot; }
+    const a = (rot * Math.PI) / 180, ux = -Math.sin(a), uy = Math.cos(a);
+    const out = [];
+    lines.forEach((str, i) => {
+      str = str.replace(/[\u0000-\u001f]/g, '').trimEnd();
+      if (!str.trim()) return;
+      const v = first - i * ls;
+      out.push({ x: x + ux * v, y: y + uy * v, h, rot, str, layer, anchor });
+    });
+    return out;
   }
 
   function bulgedPolyline(verts, bulges, closed, tol) {
@@ -247,14 +388,21 @@
     let unitMM = opts.unitMM || (insunits != null && UNIT_TO_MM[insunits]) || 1;
     if (insunits === 0 && !opts.unitMM) unitMM = 1;
     const contours = [];
+    const report = newReport();
+    const ctx = { report, texts: [], textSeq: 0 };
     for (const e of entities) {
       // skip paper-space entities
-      if (get(e, 67, '0') === '1') continue;
-      entityToContours(e, tol / unitMM, contours, blocks, 0);
+      if (get(e, 67, '0') === '1') { if (!SILENT.has(e.type)) report.notes.paperSpace++; continue; }
+      entityToContours(e, tol / unitMM, contours, blocks, 0, ctx);
     }
     // scale to mm and flip y (DXF is y-up)
     for (const c of contours) c.pts = c.pts.map((p) => [p[0] * unitMM, -p[1] * unitMM]);
-    return { contours, unitMM, insunits };
+    for (const s of report.skippedAt) { s.x *= unitMM; s.y *= -unitMM; }
+    // texts: mm, y down; rot becomes clockwise-on-screen degrees like SVG rotate() (DXF angles turn the other way once y is flipped)
+    const norm = (a) => { a = Math.round(a * 1e6) / 1e6 % 360; if (a > 180) a -= 360; if (a <= -180) a += 360; return a === 0 ? 0 : a; };
+    const texts = ctx.texts.map((t) => ({ x: t.x * unitMM, y: -t.y * unitMM, h: t.h * unitMM, rot: norm(-t.rot), str: t.str, layer: t.layer, anchor: t.anchor, g: t.g }));
+    report.texts = new Set(texts.map((t) => t.g)).size;
+    return { contours, unitMM, insunits, format: 'dxf', report, texts };
   }
 
   root.parseDXF = parseDXF;

@@ -1,9 +1,17 @@
 /* SVG reader: path, rect, circle, ellipse, line, polyline, polygon, nested svg, use.
- * Curves are flattened to a chord tolerance. Returns contours in millimetres. */
+ * Curves are flattened to a chord tolerance. Returns {contours, format: 'svg', unitSource, userUnitMM, report}.
+ *  - contours: [{pts, closed, src}] in millimetres (src = element name)
+ *  - unitSource: 'absolute' when width/height carry real units (mm, in, ...), else 'unitless'
+ *    (then opts.unitlessMM, default 1 px = 25.4/96 mm, was assumed)
+ *  - userUnitMM: mm per SVG user unit at the root
+ *  - report: {entities: {tag: n}, skipped: {tag: n}, approximated: {}, notes: {hidden, missingRefs, clipped}} */
 (function (root) {
   'use strict';
-  const Geo = root.Geo;
+  const Geo = root.Geo || (typeof require !== 'undefined' ? require('./geometry.js') : null);
   const M = Geo.M;
+  const GEOM = new Set(['path', 'rect', 'circle', 'ellipse', 'line', 'polyline', 'polygon']);
+  // containers and non-drawing elements that are skipped without being reported
+  const QUIET = new Set(['defs', 'clipPath', 'mask', 'pattern', 'marker', 'symbol', 'title', 'desc', 'metadata', 'style', 'linearGradient', 'radialGradient', 'filter', 'script', 'sodipodi:namedview', 'namedview']);
 
   const UNIT_MM = { mm: 1, cm: 10, in: 25.4, pt: 25.4 / 72, pc: 25.4 / 6, px: 25.4 / 96, '': null, m: 1000 };
 
@@ -139,7 +147,8 @@
       lastCmd = C;
       if (C !== 'C' && C !== 'S' && C !== 'Q' && C !== 'T') lastCtrl = null;
     }
-    return subs;
+    // a bare moveto ("M20,20 m-4,0 ...") leaves a one-point subpath: not geometry
+    return subs.filter((s) => s.pts.length > 1);
   }
 
   function ellipsePts(cx, cy, rx, ry, tol) {
@@ -222,14 +231,18 @@
     const out = [];
     const byId = {};
     doc.querySelectorAll('[id]').forEach((e) => { byId[e.getAttribute('id')] = e; });
-    const skip = new Set(['defs', 'clipPath', 'mask', 'pattern', 'marker', 'symbol', 'title', 'desc', 'metadata', 'style', 'text', 'linearGradient', 'radialGradient', 'filter', 'image']);
+    const report = { entities: {}, skipped: {}, approximated: {}, notes: { hidden: 0, missingRefs: 0, clipped: 0 } };
+    const bump = (o, k) => { o[k] = (o[k] || 0) + 1; };
 
     function walk(el, m, depth) {
       if (depth > 30) return;
       for (const ch of el.children) {
         const tag = ch.localName;
-        if (skip.has(tag)) continue;
-        if (ch.getAttribute('display') === 'none' || /display\s*:\s*none/.test(ch.getAttribute('style') || '')) continue;
+        if (QUIET.has(tag)) continue;
+        if (ch.getAttribute('display') === 'none' || /display\s*:\s*none/.test(ch.getAttribute('style') || '')) { report.notes.hidden++; continue; }
+        if (ch.getAttribute('clip-path') || ch.getAttribute('mask')) report.notes.clipped++;
+        if (!GEOM.has(tag) && !['g', 'a', 'switch', 'svg', 'use'].includes(tag)) { bump(report.skipped, tag); continue; } // text, image, foreignObject, ...
+        bump(report.entities, tag);
         let cm = M.mul(m, parseTransform(ch.getAttribute('transform')));
         if (tag === 'g' || tag === 'a' || tag === 'switch') walk(ch, cm, depth + 1);
         else if (tag === 'svg') {
@@ -240,7 +253,7 @@
         } else if (tag === 'use') {
           const href = (ch.getAttribute('href') || ch.getAttributeNS('http://www.w3.org/1999/xlink', 'href') || '').replace(/^#/, '');
           const ref = byId[href];
-          if (!ref) continue;
+          if (!ref) { report.notes.missingRefs++; continue; }
           cm = M.mul(cm, M.translate(attr(ch, 'x', 0), attr(ch, 'y', 0)));
           if (ref.localName === 'symbol' || ref.localName === 'g' || ref.localName === 'svg') {
             const vbm = ref.localName === 'g' ? parseTransform(ref.getAttribute('transform')) : viewBoxMatrix(ref, null, null);
@@ -253,15 +266,17 @@
           const s = M.scaleFactor(cm);
           for (const c of shapeContours(ch, tol / s)) {
             const pts = c.pts.map((p) => M.apply(cm, p));
-            out.push({ pts, closed: c.closed });
+            out.push({ pts, closed: c.closed, src: tag });
           }
         }
       }
     }
     walk(svg, rootM, 0);
-    return { contours: out };
+    const unitSource = (W && W.u && W.u !== 'px' && W.u !== '%' && UNIT_MM[W.u] != null) || (H && H.u && H.u !== 'px' && H.u !== '%' && UNIT_MM[H.u] != null) ? 'absolute' : 'unitless';
+    return { contours: out, format: 'svg', unitSource, userUnitMM: M.scaleFactor(rootM), report };
   }
 
   root.parseSVG = parseSVG;
   root.SVGPathParse = parsePath;
+  if (typeof module !== 'undefined' && module.exports) module.exports = parseSVG;
 })(typeof self !== 'undefined' ? self : globalThis);

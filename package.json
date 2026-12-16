@@ -3,10 +3,13 @@
   "version": "1.0.0",
   "description": "Free browser-based true-shape nesting for SVG and DXF parts",
   "private": true,
-  "license": "MIT",
+  "license": "AGPL-3.0-or-later",
   "scripts": {
-    "test": "node test/core.test.js && node test/stress.test.js && COMPACT=2000 node test/stress.test.js",
-    "examples": "node tools/make-examples.js",
+    "test": "node test/minkowski.test.js && node test/core.test.js && node test/distribute.test.js && node test/puzzle.test.js && node test/stress.test.js && node test/stress.test.js --compact=2000 && node test/orient.test.js && node test/symmetry.test.js && node test/sets.test.js && node test/holes.test.js && node test/holefill.test.js && node test/blocks.test.js && node test/breakup.test.js && node test/seed.test.js && node test/edges.test.js && node test/fitangle.test.js && node test/geomcheck.test.js && node test/nested.test.js && node test/texts.test.js && node test/report.test.js && node test/cutlines.test.js && node test/zip.test.js && node test/pattern.test.js && node test/polyomino.test.js && node test/ring.test.js && node test/activity.test.js && node --no-warnings test/sparrow.test.js && node --no-warnings test/sparrow-multi.test.js",
+    "examples": "node tools/make-examples.js && node tools/make-showcase.js",
+    "showcase": "node tools/make-showcase.js",
+    "bench:showcase": "node tools/showcase-bench.js",
+    "bench": "node benchmark/benchmark.js",
     "serve": "npx http-server -c-1 ."
   }
 }
