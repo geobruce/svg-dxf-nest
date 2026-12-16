@@ -1,6 +1,7 @@
 /* Web worker: evaluates GA individuals (part order + orientations) into a nested layout.
  * Messages in: init {data}, eval, compact, distribute, check, plan {counts}.
- * plan -> {type: 'plan', groups: [{k, members: [{t, angle, flip, x, y}]}]}: the sets (cfg.sets).
+ * plan -> {type: 'plan', groups: [{k, members: [{t, angle, flip, x, y}]}], counts, holes}: the sets (cfg.sets); holes (the hole
+ *   fillings, see core.holeTrees) go to the other workers with setHoles {counts, holes}, so only this one spends the time on them.
  * init -> {type: 'ready', nOri: [genes per type]}: the length of each type's orientation list,
  *   edge-aligned angles included (cfg.edgeAlign), symmetric duplicates left out; equal to
  *   GA.orientationCount(orient, rotations, rings, edgeAlign, GA.symmetryOpts(cfg)) in the UI thread.
@@ -54,6 +55,8 @@ self.onmessage = (e) => {
     } catch (err) {
       self.postMessage({ type: 'patterns', result: [], error: String(err && err.stack || err) });
     }
+  } else if (m.type === 'setHoles') {
+    core.setHoleTrees(m.counts, m.holes);
   } else if (m.type === 'setPatterns') {
     core.setPatterns(m.si, m.list);
   } else if (m.type === 'plan') {
@@ -65,7 +68,7 @@ self.onmessage = (e) => {
       try { plan = core.setPlan(m.counts); } finally { if (initData) delete initData.onPhase; }
       const byT = new Map(core.setTypes().map((s) => [s.t, s]));
       const groups = plan.map((g) => ({ k: g.k, members: byT.get(g.t).members.map((x) => ({ t: x.t, angle: x.angle, flip: x.flip, x: x.x / 1000, y: x.y / 1000 })) }));
-      self.postMessage({ type: 'plan', groups });
+      self.postMessage({ type: 'plan', groups, counts: m.counts, holes: core.holeTrees(m.counts) });
     } catch (err) {
       self.postMessage({ type: 'plan', error: String(err && err.stack || err) });
     }
