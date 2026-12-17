@@ -27,7 +27,14 @@
  *
  * What sparrow gets: one item per (part type, mirrored or not, allowed angles); the outline is the true outer outline
  * (mirrored when the part is mirrored in `layout`: sparrow cannot mirror, so a part that is mirrored there stays mirrored),
- * simplified outwards (it always contains the true outline) when it has many points. Parts that lie in a hole of another part
+ * simplified outwards (it always contains the true outline) when it has many points.
+ *
+ * No-cut zones near the two ends of the strip (corners, short sides) are handled by one extra item, the key: a thin full-height spine
+ * with a bump on each side per zone (the zone grown by its gap, swept sideways to the spine). sparrow may put the key anywhere; afterwards
+ * the strip is unrolled at the spine: what lies right of it goes to the start of the sheet, what lies left of it to the end, so the bumps
+ * sit exactly where the zones are (see zonesOf, buildKey, fromSolution). Zones elsewhere (their swept area is more than 3% of the sheet, or
+ * the two ends overlap) are not supported: such a sheet is left to the nesting search. The engine checks every layout on the true outlines
+ * and the real zones anyway (NestCore adopt: trueClear). Parts that lie in a hole of another part
  * in `layout` travel with the outermost such part ("contents") and keep their place relative to it, so the holes stay used;
  * their orientation must stay allowed whatever angle the host takes (grain, own rotation limits), which restricts the host's
  * angles, or gives that host an item of its own. Everything else, placed or not, is a loose part of its type. */
@@ -41,6 +48,9 @@
   const SIMPLIFY_ABOVE = 60;    // outlines with more points than this are simplified
   const SIMPLIFY_TOL = 0.05;    // mm
   const SC = 1e4;               // clipper grid while simplifying: 0.1 micron
+  // the key item for no-cut zones: spine thickness, how much shorter than the strip it is (it cannot move in y then), extra growth of a
+  // zone, rings with more points are simplified, the swept area that may be wasted (share of the sheet), the reach of the zones at both ends
+  const KEY = { spine: 0.2, slack: 0.02, extra: 0.03, simplify: 24, maxWaste: 0.03, maxReach: 0.8 };
 
   // ---------- affine maps [a, b, c, d, e, f]: x' = a x + c y + e, y' = b x + d y + f (as the engine's pose: mirror, turn, move) ----------
   const mul = (A, B) => [A[0] * B[0] + A[2] * B[1], A[1] * B[0] + A[3] * B[1], A[0] * B[2] + A[2] * B[3], A[1] * B[2] + A[3] * B[3], A[0] * B[4] + A[2] * B[5] + A[4], A[1] * B[4] + A[3] * B[5] + A[5]];
@@ -98,17 +108,19 @@
   const clearanceOf = (cfg) => Math.max(0, +(cfg && cfg.spacing) || 0) + EXTRA;
 
   /* null when sparrow may be used on this job, else a short reason. Needs the setting, true shapes, a first sheet that is a
-   * plain rectangle (no holes, no no-cut zones: sparrow packs a strip), room for the parts' material on it, and 2 to 500 parts
-   * (sparrow's limit). The first sheet is where sparrow's layouts go: the best layout of the job stays what it is otherwise. */
+   * rectangle (no holes; no-cut zones only near its two ends, see zonesOf: sparrow packs a strip), room for the parts' material on it
+   * (what the zones sweep is not counted), and 2 to 500 parts (sparrow's limit). The first sheet is where sparrow's layouts go: the best
+   * layout of the job stays what it is otherwise. */
   function reason(job) {
     const cfg = job.cfg || {};
     if (cfg.sparrow === false) return 'switched off';
     if (cfg.trueShape === false) return 'bounding boxes only';
     if (!job.queue || !job.queue.length) return 'no sheet';
     const sh = job.sheets[job.queue[0]];
-    if (sh.keepouts && sh.keepouts.length) return 'the sheet has no-cut zones';
     const rc = rectOf(sh);
     if (!rc) return 'the first sheet is not a plain rectangle';
+    const Z = zonesOf(job, job.queue[0]);
+    if (Z && !Z.ok) return Z.why;
     const n = job.instances.length;
     if (n < 2) return 'fewer than 2 parts';
     if (n > MAX_ITEMS) return 'more than ' + MAX_ITEMS + ' parts';
@@ -117,11 +129,11 @@
     let total = 0;
     for (const t of job.types) if (!t.rings || !t.rings[0] || t.rings[0].length < 3) return 'a part has no outline';
     for (const i of job.instances) total += netArea(job.types[i.t].rings);
-    if (total > W * H) return 'the parts need more than one sheet';
+    if (total > W * H - (Z ? Z.area : 0)) return 'the parts need more than one sheet';
     return null;
   }
   /* Which way sparrow works on this job: {mode: 'single'} when reason(job) is null; {mode: 'multi'} when the parts need more than the
-   * first sheet (by area: its usable area when it is a rectangle) and some sheet of the job is a plain rectangle; else {mode: null, why}.
+   * first sheet (by area: its usable area when it is a rectangle) and some sheet of the job is a rectangle sparrow can work on; else {mode: null, why}.
    * In multi mode the best layout of the job is improved one sheet at a time (see planTasks), so the job has no limit on parts, only
    * every sheet it works on (500 units). */
   function modeOf(job) {
@@ -130,19 +142,30 @@
     const cfg = job.cfg || {};
     if (cfg.sparrow === false || cfg.trueShape === false || !job.queue || !job.queue.length || job.instances.length < 2) return { mode: null, why };
     if (job.types.some((t) => !t.rings || !t.rings[0] || t.rings[0].length < 3)) return { mode: null, why: 'a part has no outline' };
-    const sh = job.sheets[job.queue[0]], rc = rectOf(sh), m = Math.max(0, +cfg.margin || 0);
-    const cap = rc && !(sh.keepouts && sh.keepouts.length) ? (rc.x1 - rc.x0 - 2 * m) * (rc.y1 - rc.y0 - 2 * m) : +sh.area || Math.abs(ringArea(sh.rings[0]));
+    const sh = job.sheets[job.queue[0]], m = Math.max(0, +cfg.margin || 0), rc = sheetRect(job, job.queue[0]);
+    const cap = rc ? (rc.x1 - rc.x0 - 2 * m) * (rc.y1 - rc.y0 - 2 * m) - zoneArea(job, job.queue[0]) : +sh.area || Math.abs(ringArea(sh.rings[0]));
     let total = 0;
     for (const i of job.instances) total += netArea(job.types[i.t].rings);
     if (!(total > cap)) return { mode: null, why };
-    if (!job.queue.some((si) => sheetRect(job, si))) return { mode: null, why: 'no sheet is a plain rectangle' };
+    if (!job.queue.some((si) => sheetRect(job, si))) return { mode: null, why: 'no sheet is a rectangle sparrow can work on' };
     return { mode: 'multi' };
   }
-  /* The rectangle of a sheet sparrow can work on (plain rectangle, no no-cut zones, room inside the margin), else null. */
+  /* The rectangle of a sheet sparrow can work on (a rectangle, room inside the margin, no-cut zones none or near its ends only), else null. */
   function sheetRect(job, si) {
     const sh = job.sheets[si], rc = sh && rectOf(sh), m = Math.max(0, +(job.cfg && job.cfg.margin) || 0);
-    if (!rc || (sh.keepouts && sh.keepouts.length)) return null;
-    return rc.x1 - rc.x0 - 2 * m > 0 && rc.y1 - rc.y0 - 2 * m > 0 ? rc : null;
+    if (!rc || rc.x1 - rc.x0 - 2 * m <= 0 || rc.y1 - rc.y0 - 2 * m <= 0) return null;
+    const Z = zonesOf(job, si);
+    return Z && !Z.ok ? null : rc;
+  }
+  // as sheetRect, and no active no-cut zone at all: the sheets of the strip method (one long strip cut per sheet) and its rectQueue
+  function plainRect(job, si) {
+    const rc = sheetRect(job, si);
+    return rc && !zonesOf(job, si) ? rc : null;
+  }
+  // the area (mm2) of sheet si that its no-cut zones take away from sparrow (what they sweep, see zonesOf); 0 without zones
+  function zoneArea(job, si) {
+    const Z = zonesOf(job, si);
+    return Z && Z.ok ? Z.area : 0;
   }
   // as reason, for the units of one sheet (queue[0]) of a job that needs several: no area test
   function reasonSub(job) {
@@ -150,7 +173,7 @@
     if (cfg.sparrow === false) return 'switched off';
     if (cfg.trueShape === false) return 'bounding boxes only';
     if (!job.queue || !job.queue.length) return 'no sheet';
-    if (!sheetRect(job, job.queue[0])) return 'the sheet is not a plain rectangle';
+    if (!sheetRect(job, job.queue[0])) return 'the sheet is not a rectangle sparrow can work on';
     if (!job.instances.length) return 'no parts';
     if (job.instances.length > MAX_ITEMS) return 'more than ' + MAX_ITEMS + ' parts on the sheet';
     for (const t of job.types) if (!t.rings || !t.rings[0] || t.rings[0].length < 3) return 'a part has no outline';
@@ -158,8 +181,9 @@
   }
 
   // the strip: its direction, size and the map from the sheet's frame (mm) into the strip's
-  function frameOf(job) {
-    const cfg = job.cfg || {}, rc = rectOf(job.sheets[job.queue[0]]);
+  function frameOf(job) { return frameFor(job, job.queue[0]); }
+  function frameFor(job, si) {
+    const cfg = job.cfg || {}, rc = rectOf(job.sheets[si]);
     const m = Math.max(0, +cfg.margin || 0), c = clearanceOf(cfg);
     const Wu = rc.x1 - rc.x0 - 2 * m, Hu = rc.y1 - rc.y0 - 2 * m;
     const alongY = cfg.placement === 'gravity-y' || (cfg.placement === 'box' && Hu > Wu);
@@ -250,6 +274,102 @@
     return { pts: pts.map((p) => [Math.round((p[0] - b.x0) * SC) / SC, Math.round((p[1] - b.y0) * SC) / SC]), min: [b.x0, b.y0] };
   }
 
+  // ---------- no-cut zones near the ends: the key item ----------
+  const orientCCW = (p) => (CL.Clipper.Orientation(p) ? p : p.slice().reverse());
+  function clipPaths(subj, clip, type) {
+    const c = new CL.Clipper();
+    c.AddPaths(subj, CL.PolyType.ptSubject, true);
+    if (clip.length) c.AddPaths(clip, CL.PolyType.ptClip, true);
+    const sol = new CL.Paths();
+    c.Execute(type, sol, CL.PolyFillType.pftNonZero, CL.PolyFillType.pftNonZero);
+    return sol;
+  }
+  const unionArea = (paths) => (paths.length ? pathsArea(clipPaths(paths, [], CL.ClipType.ctUnion)) : 0);
+  /* The no-cut zones of sheet si for the strip, in the strip's frame (after F.G; u = x - clearance, so the usable area is [0, L] x [0, H]):
+   * each zone grown by (keepout gap - clearance + 0.03) (the parts keep the clearance from the key; the 0.03 covers the key's play of
+   * 0.02 in y), cut to u in [0, L], y in [0, H - 0.02]; a zone that is gone then (it lies in the margin) is ignored. A zone belongs to the end
+   * it is nearer to; its bump is the convex hull of the zone and its projection on the spine (the key is the spine with the bumps of the
+   * start zones on its right and of the end zones on its left). Cached per sheet object and the settings it depends on.
+   *   null: no zones (or none that matters, or no usable sheet);
+   *   {ok: false, why}: zones the key cannot stand for: what the bumps sweep without zones in it is more than 3% of the sheet, or the
+   *      reaches of the start and the end zones together are 0.8 of the length or more;
+   *   {ok: true, start, end (bump rings, spine = x from 0 to the spine thickness, counter-clockwise), area (swept by all bumps, mm2),
+   *      areaStart (swept by the start bumps), endFrom (smallest u of the end zones, Infinity when there are none), nStart, nEnd, L, H}. */
+  const zonesCache = new WeakMap();
+  function zonesOf(job, si) {
+    const sh = job.sheets[si];
+    if (!sh || !sh.keepouts || !sh.keepouts.length) return null;
+    const cfg = job.cfg || {}, key = [cfg.margin, cfg.spacing, cfg.keepoutGap, cfg.placement, sh.keepouts.length].join('|');
+    let e = zonesCache.get(sh);
+    if (!e || e.ko !== sh.keepouts || e.rings !== sh.rings) zonesCache.set(sh, (e = { ko: sh.keepouts, rings: sh.rings, by: new Map() }));
+    if (!e.by.has(key)) e.by.set(key, computeZones(job, si));
+    return e.by.get(key);
+  }
+  function computeZones(job, si) {
+    const sh = job.sheets[si], cfg = job.cfg || {};
+    const rings = sh.keepouts.filter((r) => r && r.length >= 3);
+    if (!rectOf(sh) || !rings.length) return null;
+    const F = frameFor(job, si), c = F.clearance, L = F.length, H = F.height, HH = H - KEY.slack, sp = KEY.spine;
+    if (!(L > 0 && H > KEY.slack * 10)) return null;
+    const kGap = cfg.keepoutGap != null && isFinite(cfg.keepoutGap) ? Math.max(0, +cfg.keepoutGap) : Math.max(+cfg.spacing || 0, +cfg.margin || 0);
+    const grow = kGap - c + KEY.extra;
+    const box = toPath([[0, 0], [L, 0], [L, HH], [0, HH]]);
+    const zones = [];
+    for (const r of rings) {
+      let p = orientCCW(toPath(r.map((q) => { const t = app(F.G, q); return [t[0] - c, t[1] - c]; })));
+      if (Math.abs(CL.Clipper.Area(p)) === 0) continue;
+      if (grow !== 0) {
+        const o = new CL.ClipperOffset(2, 0.005 * SC);
+        o.AddPath(p, CL.JoinType.jtRound, CL.EndType.etClosedPolygon);
+        const g = new CL.Paths(); o.Execute(g, grow * SC);
+        g.sort((a, b) => Math.abs(CL.Clipper.Area(b)) - Math.abs(CL.Clipper.Area(a)));
+        if (!g[0]) continue;
+        p = orientCCW(g[0]);
+      }
+      const cut = clipPaths([p], [box], CL.ClipType.ctIntersection);
+      cut.sort((a, b) => Math.abs(CL.Clipper.Area(b)) - Math.abs(CL.Clipper.Area(a)));
+      if (!cut[0] || Math.abs(CL.Clipper.Area(cut[0])) / (SC * SC) < 1e-4) continue;
+      const ring = cleanRound(orientCCW(cut[0]));
+      if (ring.length >= 3) zones.push(ring);
+    }
+    if (!zones.length) return null;
+    const start = [], end = [], startZ = [], endZ = [];
+    let reachS = 0, reachE = 0, endFrom = Infinity;
+    for (const z of zones) {
+      const b = bboxOf(z), toStart = b.x0 <= L - b.x1, off = toStart ? sp + c : -c - L;
+      const pts = [];
+      for (const q of z) { pts.push([Math.round((q[0] + off) * SC) / SC, q[1]]); pts.push([sp / 2, q[1]]); }
+      (toStart ? start : end).push(GAh.hull(pts));
+      (toStart ? startZ : endZ).push(z);
+      if (toStart) reachS = Math.max(reachS, b.x1); else { reachE = Math.max(reachE, L - b.x0); endFrom = Math.min(endFrom, b.x0); }
+    }
+    const bumps = start.concat(end).map((r) => toPath(r));
+    const swept = unionArea(bumps), own = unionArea(startZ.concat(endZ).map((r) => toPath(r)));
+    if (swept - own > KEY.maxWaste * L * H) return { ok: false, why: 'the sheet has no-cut zones away from its ends' };
+    if (reachS + reachE >= KEY.maxReach * L) return { ok: false, why: 'the no-cut zones at the two ends of the sheet reach too far along it' };
+    return { ok: true, start, end, area: swept, areaStart: unionArea(start.map((r) => toPath(r))), endFrom, nStart: startZ.length, nEnd: endZ.length, L, H, HH, c };
+  }
+  /* The key item for zones Z: the spine (sp thick, as high as the strip less the play) with the bumps of the start zones (useStart) and of the
+   * end zones (useEnd), as one counter-clockwise ring that starts at (0, 0); null when that is not one simple ring. {pts, sL}: sL is where the
+   * spine's left face lies in the item (the end bumps are left of it), its right face is at sL + spine. Rings with many points are simplified outwards. */
+  function buildKey(Z, useStart, useEnd) {
+    const k = (useStart ? 's' : '') + (useEnd ? 'e' : '');
+    Z.keys = Z.keys || {};
+    if (k in Z.keys) return Z.keys[k];
+    const sp = KEY.spine, paths = [toPath([[0, 0], [sp, 0], [sp, Z.HH], [0, Z.HH]])];
+    for (const r of (useStart ? Z.start : []).concat(useEnd ? Z.end : [])) paths.push(orientCCW(toPath(r.length > KEY.simplify ? simplifyOutward(r) : r)));
+    const slab = toPath([[-1e5, 0], [1e5, 0], [1e5, Z.HH], [-1e5, Z.HH]]); // (simplifying grows a ring a little: not beyond the spine's height)
+    const res = clipPaths(clipPaths(paths, [], CL.ClipType.ctUnion), [slab], CL.ClipType.ctIntersection);
+    let out = null;
+    if (res.length === 1 && CL.Clipper.Orientation(res[0])) {
+      const x0 = Math.min(...res[0].map((q) => q.X)), y0 = Math.min(...res[0].map((q) => q.Y));
+      const pts = cleanRound(res[0].map((q) => ({ X: q.X - x0, Y: q.Y - y0 })));
+      if (pts.length >= 3 && y0 === 0 && ringArea(pts) > 0) out = { pts, sL: -x0 / SC };
+    }
+    Z.keys[k] = out;
+    return out;
+  }
+
   // ---------- the layout: which parts travel together ----------
   const grainOf = (v) => (v === null || v === undefined || v === '' || !isFinite(+v) ? null : +v);
   const mod180 = (a) => ((a % 180) + 180) % 180;
@@ -323,8 +443,12 @@
   }
 
   /* sub: the job holds only some of the parts (the units of one sheet, see subJob): reasonSub instead of reason, and only the roots of
-   * the layout that are among job.instances count. */
-  function toInput(job, oris, layout, extra, sub) {
+   * the layout that are among job.instances count.
+   * purpose: what the run is for, when the first sheet has no-cut zones (see zonesOf): 'fill' (extras go onto the sheet: the key has the
+   * bumps of the zones at both ends); anything else ('single', 'squeeze', 'compress'; the default): only the bumps of the zones at the start,
+   * or no key at all when there are none, so that the strip can get short; both when the parts' outer area is more than 85% of what is
+   * free before the first end zone. T.lenOf(solution) is the used length of a solution of this input (the key takes spine + clearance). */
+  function toInput(job, oris, layout, extra, sub, purpose) {
     const why = sub ? reasonSub(job) : reason(job);
     if (why) throw new Error('sparrow cannot be used: ' + why);
     const cfg = job.cfg || {}, F = frameOf(job), Ginv = inv(F.G);
@@ -382,10 +506,26 @@
       info.push({ t: g.t, flip: g.flip, min: o.min, angles, slots: g.slots.map((s) => ({ id: s.id, members: s.members })) });
       id++;
     }
+    // the key item of the no-cut zones at the ends
+    let key = null;
+    const Z = zonesOf(job, job.queue[0]);
+    if (Z && Z.ok) {
+      let outer = 0;
+      for (const i of job.instances) outer += outerArea(job, i.t);
+      const useEnd = Z.nEnd > 0 && (purpose === 'fill' || outer > 0.85 * (F.height * Z.endFrom - Z.areaStart)), useStart = Z.nStart > 0;
+      if (useStart || useEnd) {
+        const K = buildKey(Z, useStart, useEnd);
+        if (!K) throw new Error('sparrow cannot be used: the no-cut zones make no key');
+        key = { id: items.length, sL: K.sL, sp: KEY.spine, hasEnd: useEnd, L: F.length, c: F.clearance, itemPts: items.map((it) => it.shape.data) };
+        items.push({ id: key.id, demand: 1, allowed_orientations: [0], shape: { type: 'simple_polygon', data: K.pts } });
+      }
+    }
+    const lenCut = key ? KEY.spine + F.clearance : 0;
     return {
       input: { name: 'nest', strip_height: round3(F.height + 2 * F.clearance), items },
-      clearance: F.clearance, length: F.length, height: F.height, alongY: F.alongY,
-      ctx: { items: info, Ginv, clearance: F.clearance, length: F.length, total: job.instances.length, roots: slots.length, oris: oris.map((l) => l.map((o) => ({ angle: o.angle, flip: !!o.flip }))) },
+      clearance: F.clearance, length: F.length, height: F.height, alongY: F.alongY, key: !!key,
+      lenOf: (sol) => sol.strip_width - 2 * F.clearance - lenCut, // used length: the outlines start and end a clearance inside the strip
+      ctx: Object.assign({ items: info, Ginv, clearance: F.clearance, length: F.length, total: job.instances.length, roots: slots.length, oris: oris.map((l) => l.map((o) => ({ angle: o.angle, flip: !!o.flip }))) }, key ? { key } : {}),
     };
   }
 
@@ -395,7 +535,8 @@
    * (0, 0)); the engine's pose then follows by undoing the strip's frame. */
   function fromSolution(solution, ctx) {
     const placed = solution && solution.layout && solution.layout.placed_items;
-    if (!Array.isArray(placed) || placed.length !== ctx.roots) return null;
+    const K = ctx.key || null;
+    if (!Array.isArray(placed) || placed.length !== ctx.roots + (K ? 1 : 0)) return null;
     const next = new Array(ctx.items.length).fill(0), out = [], seen = new Set();
     const put = (id, t, angle, flip, M, member) => {
       if (seen.has(id)) return false;
@@ -407,7 +548,11 @@
       out.push(p);
       return true;
     };
+    // first every item's pose in the strip (and, with a key, how far it reaches along the strip)
+    const rows = [];
+    let kp = null;
     for (const pl of placed) {
+      if (K && pl.item_id === K.id) { if (kp) return null; kp = pl; continue; }
       const it = ctx.items[pl.item_id];
       if (!it || !pl.transformation) return null;
       const slot = it.slots[next[pl.item_id]++];
@@ -418,7 +563,32 @@
       if (!ent || !tr || !isFinite(tr[0]) || !isFinite(tr[1])) return null;
       // (item point q of the part, mirrored when flip) -> strip: R(theta)(q - min) + translation, with theta the listed value
       const Ms = mul(poseOf(ent.theta, false, tr[0], tr[1]), mul([1, 0, 0, 1, -it.min[0], -it.min[1]], [it.flip ? -1 : 1, 0, 0, 1, 0, 0]));
-      const Me = mul(ctx.Ginv, Ms);
+      const row = { it, slot, ent, Ms, dx: 0 };
+      if (K) { // the item's outline in the strip: x from x0 to x1
+        const Mi = poseOf(ent.theta, false, tr[0], tr[1]);
+        let x0 = Infinity, x1 = -Infinity;
+        for (const q of K.itemPts[pl.item_id]) { const x = app(Mi, q)[0]; if (x < x0) x0 = x; if (x > x1) x1 = x; }
+        row.x0 = x0; row.x1 = x1;
+      }
+      rows.push(row);
+    }
+    if (K) {
+      // unroll the strip at the spine: what is right of it goes to the start of the sheet, what is left of it to the end (or behind the right part)
+      if (!kp || !kp.transformation || !kp.transformation.translation || angDiff(norm360(+kp.transformation.rotation), 0) > 0.02) return null;
+      const tx = kp.transformation.translation[0], ty = kp.transformation.translation[1];
+      if (!isFinite(tx) || !isFinite(ty) || ty < K.c - 1e-3 || ty > K.c + KEY.slack + 1e-3) return null; // (it is as high as the strip less 0.02)
+      const spL = tx + K.sL, spR = spL + K.sp, tol = 1e-3;
+      let rEnd = 0, lMin = Infinity;
+      for (const r of rows) {
+        r.right = (r.x0 + r.x1) / 2 > (spL + spR) / 2;
+        if (r.right ? r.x0 < spR - tol : r.x1 > spL + tol) return null; // (across the spine)
+        if (r.right) { r.dx = -spR; rEnd = Math.max(rEnd, r.x1 + r.dx); } else lMin = Math.min(lMin, r.x0);
+      }
+      for (const r of rows) if (!r.right) r.dx = K.hasEnd ? -spL + 2 * K.c + K.L : rEnd + K.c - lMin; // (spL - c is the end of the sheet / what is left of the spine follows the right part)
+    }
+    for (const r of rows) {
+      const { it, slot, ent } = r;
+      const Me = mul(ctx.Ginv, K ? mul([1, 0, 0, 1, r.dx, 0], r.Ms) : r.Ms);
       const Mhost = poseOf(ent.a, it.flip, Me[4], Me[5]); // the linear part is that of angle a (the exact value of the list)
       if (!put(slot.id, it.t, ent.a, it.flip, Mhost)) return null;
       for (const m of slot.members) {
@@ -443,7 +613,7 @@
   function solve(job, core, wasm, msg, post) {
     const t0 = Date.now();
     const j2 = Object.assign({}, job, { queue: msg.sheetQueue });
-    const T = toInput(j2, core.oris, msg.layout || null, !!msg.extra);
+    const T = toInput(j2, core.oris, msg.layout || null, !!msg.extra, false, 'single');
     const info = { seen: 0, fits: 0, tried: 0, adopted: 0, rejected: {}, width: null, items: T.input.items.length, ms: 0 };
     let best = msg.bestFitness === undefined || msg.bestFitness === null ? Infinity : msg.bestFitness, shortest = Infinity;
     const reject = (why) => { why = String(why).replace(/[0-9.]+/g, '#'); info.rejected[why] = (info.rejected[why] || 0) + 1; };
@@ -451,7 +621,7 @@
       const m = JSON.parse(text);
       if (m.type !== 'candidate') return;
       info.seen++;
-      const len = m.solution.strip_width - 2 * T.clearance; // used length: the outlines start and end a clearance inside the strip
+      const len = T.lenOf(m.solution); // used length: the outlines start and end a clearance inside the strip (the key, if any, is not counted)
       if (!(len <= T.length + 1e-6)) return;
       info.fits++;
       if (!(len < shortest - 1e-6)) return;
@@ -522,7 +692,7 @@
     for (let k = 0; k < n; k++) {
       const sh = layout.sheets[k], rc = sheetRect(job, sh.si), units = U.sheets[k];
       if (!rc || !units.length || units.length > MAX_ITEMS) continue;
-      const A = (rc.x1 - rc.x0 - 2 * m) * (rc.y1 - rc.y0 - 2 * m), used = units.reduce((s, u) => s + u.area, 0), d0 = used / A, sig = sigOf(sh.si, units) + (plan.byLast ? '@' + lastSigOf(U) : '');
+      const A = (rc.x1 - rc.x0 - 2 * m) * (rc.y1 - rc.y0 - 2 * m) - zoneArea(job, sh.si), used = units.reduce((s, u) => s + u.area, 0), d0 = used / A, sig = sigOf(sh.si, units) + (plan.byLast ? '@' + lastSigOf(U) : '');
       const nf = plan.fails.get(sig) || 0;
       const cand = k === last ? heap : heap.concat(tail); // (the unplaced parts first: they cost most)
       if (cand.length && nf < PLAN.fails && d0 < PLAN.maxDens) {
@@ -626,7 +796,7 @@
     try {
       if (msg.work) { const W = applyWork(core, layout, msg.work, msg.sheetQueue); if (W) layout = W; } // (the compressed state of the sheet)
       if (task.kind === 'gaps') { solveGaps(job, core, msg, layout, info, post); info.ms = now() - t0; return info; }
-      const S = subJob(job, layout, task), T = toInput(S.job, core.oris, layout, !!msg.extra, true);
+      const S = subJob(job, layout, task), T = toInput(S.job, core.oris, layout, !!msg.extra, true, squeeze || compress ? task.kind : 'fill');
       info.items = T.input.items.length;
       // every item must fit the strip's height at one of its angles, else sparrow cannot even start
       const room = T.input.strip_height - 2 * T.clearance + 1e-6;
@@ -647,7 +817,7 @@
         const m = JSON.parse(text);
         if (m.type !== 'candidate') return;
         info.seen++;
-        const len = m.solution.strip_width - 2 * T.clearance;
+        const len = T.lenOf(m.solution);
         stall.see(len);
         if (compress) { if (len < shortest - 1e-6) { shortest = len; sol = m.solution; } return; }
         if (!(len <= (squeeze ? Math.min(T.length, cur) : T.length) + 1e-6)) return;
@@ -717,7 +887,7 @@
   function sheetEff(job, layout, k) {
     const sh = layout.sheets[k], rc = sh && sheetRect(job, sh.si);
     if (!rc) return null;
-    return sh.placements.reduce((s, p) => s + instNet(job, p.id), 0) / ((rc.x1 - rc.x0) * (rc.y1 - rc.y0));
+    return sh.placements.reduce((s, p) => s + instNet(job, p.id), 0) / ((rc.x1 - rc.x0) * (rc.y1 - rc.y0) - zoneArea(job, sh.si));
   }
   // the sheets but the last one that can be worked on, least efficient first: [{k, eff}]
   function rankSheets(job, layout) {
@@ -747,7 +917,7 @@
   function swapTasks(job, layout, plan, k) {
     const U = layoutUnits(job, layout), n = layout.sheets.length, last = n - 1, sh = layout.sheets[k], rc = sheetRect(job, sh.si);
     if (!rc || k >= last) return [];
-    const m = Math.max(0, +(job.cfg && job.cfg.margin) || 0), A = (rc.x1 - rc.x0 - 2 * m) * (rc.y1 - rc.y0 - 2 * m);
+    const m = Math.max(0, +(job.cfg && job.cfg.margin) || 0), A = (rc.x1 - rc.x0 - 2 * m) * (rc.y1 - rc.y0 - 2 * m) - zoneArea(job, sh.si);
     const units = U.sheets[k], used = units.reduce((s, u) => s + u.area, 0), loose = new Set(sh.placements.filter((p) => typeof p.gs !== 'string').map((p) => p.id));
     const sig = sigOf(sh.si, units) + '@' + lastSigOf(U), cap = Math.min(PLAN.maxDens, used / A + Math.max(PLAN.stepMin, plan.step)) * A;
     const outs = units.filter((u) => u.ids.length === 1 && loose.has(u.id)).map((u) => ({ u, net: unitNet(job, u) })).sort((a, b) => a.net - b.net).slice(0, 8);
@@ -826,7 +996,7 @@
    * again (twice), then with a smaller overshoot (1.05); after a success a larger one (1.15, 1.20); the valid set with the most area wins.
    * The sheet is done, what is left goes into a new strip as high as the next sheet, until nothing is left (the last strip is the last sheet:
    * it is as short as sparrow made it) or the sheets are used up (the rest is unplaced). The result is a whole layout (NestCore adoptLayout),
-   * independent of how the best layout divides the parts over the sheets. Every sheet of the queue must be a plain rectangle (else the
+   * independent of how the best layout divides the parts over the sheets. Every sheet of the queue must be a plain rectangle without no-cut zones (else the
    * method is not used on that job; the engine's own search is not affected). */
   const STRIP = { overshoot: [1.10, 1.15, 1.20], small: 1.05, drops: 2, fillArea: 1.8 };
   // at most MAX_ITEMS units: about fillArea sheets of area, biggest ones first mixed with small ones (two big, one small, ...)
@@ -886,12 +1056,12 @@
     let seed = +msg.seed;
     const nextSeed = () => String(seed++);
     try {
-      if (!queue.every((si) => sheetRect(job, si))) throw new Error('a sheet is not a plain rectangle');
+      if (!queue.every((si) => plainRect(job, si))) throw new Error('a sheet is not a plain rectangle');
       const U = layoutUnits(job, base), m = Math.max(0, +(job.cfg && job.cfg.margin) || 0);
       let rest = U.sheets.reduce((a, l) => a.concat(l), []).concat(U.unplaced);
       const done = [];
       for (let q = 0; q < queue.length && rest.length; q++) {
-        const si = queue[q], rc = sheetRect(job, si), A = (rc.x1 - rc.x0 - 2 * m) * (rc.y1 - rc.y0 - 2 * m);
+        const si = queue[q], rc = plainRect(job, si), A = (rc.x1 - rc.x0 - 2 * m) * (rc.y1 - rc.y0 - 2 * m);
         const pick = pickUnits(rest, A);
         const first = stripRun(job, core, wasm, base, pick, si, { seconds: msg.seconds, seed: nextSeed(), extra: msg.extra });
         if (!first) throw new Error('no strip');
@@ -969,12 +1139,14 @@
       const t = w.task;
       try { hooks.event(Object.assign({ type, worker: w.index, kind: t ? t.kind : 'single', k: t && t.k !== undefined ? t.k : -1, parts: t && t.extras ? t.extras.length : 0, task: t || null }, extra)); } catch (e) { /* a broken listener must not stop the search */ }
     };
+    // adaptive threads (js/allocator.js): hooks.maxRun() -> seconds, the longest a run may take while other techniques compete for the threads (else no limit)
+    const capSec = (sec) => { const m = typeof hooks.maxRun === 'function' ? hooks.maxRun() : 0; return m > 0 ? Math.min(sec, m) : sec; };
     const D = { mode: modeOf(job).mode, plan: newPlan(), focus: null, idleSince: null, methods, strip: { runs: 0, wins: 0, fails: 0 }, lastWin: null };
     D.plan.byLast = !!methods.worst;
-    const rectQueue = () => job.queue.every((si) => sheetRect(job, si));
+    const rectQueue = () => job.queue.every((si) => plainRect(job, si));
     const work = (b) => nextWork(job, b.layout, D.plan, running(wsAll), { strip: methods.strip && rectQueue() });
     let wsAll = [];
-    const stripOk = () => methods.strip && !methods.worst && D.mode === 'multi' && job.queue.every((si) => sheetRect(job, si)) && (!methods.fill || D.strip.fails < PLAN.stripFails);
+    const stripOk = () => methods.strip && !methods.worst && D.mode === 'multi' && job.queue.every((si) => plainRect(job, si)) && (!methods.fill || D.strip.fails < PLAN.stripFails);
     const stripWorker = (w, ws) => (!methods.fill ? true : w.index < (ws.length >= 4 ? 2 : PLAN.stripWorkers));
     const running = (ws) => ws.filter((x) => x.busy && x.task).map((x) => x.task);
     D.pump = (ws) => {
@@ -987,7 +1159,7 @@
           if (hooks.trivial() && w.runs > 0) continue; // (a trivial search ends after sparrow's first run)
           w.busy = true; w.improved = false; w.kind = 'single';
           emit('start', w);
-          hooks.post(w, { type: 'solve', layout: b.layout, seconds: runSeconds(w.runs, w.index), extra: extraAngles(w.runs, w.index), seed: hooks.seed(), bestFitness: b.layout.fitness, sheetQueue: job.queue });
+          hooks.post(w, { type: 'solve', layout: b.layout, seconds: capSec(runSeconds(w.runs, w.index)), extra: extraAngles(w.runs, w.index), seed: hooks.seed(), bestFitness: b.layout.fitness, sheetQueue: job.queue });
         } else if (methods.worst) {
           const task = work(b);
           if (!task) continue;
@@ -995,19 +1167,19 @@
           emit('start', w);
           if (task.kind === 'strip') {
             D.plan.stripDone = true; D.strip.runs++;
-            hooks.post(w, { type: 'solveStrip', layout: b.layout, seconds: PLAN.stripSeconds, tries: 1, extra: extraAngles(w.runs, w.index), seed: hooks.seed(), bestFitness: b.layout.fitness, sheetQueue: job.queue });
+            hooks.post(w, { type: 'solveStrip', layout: b.layout, seconds: capSec(PLAN.stripSeconds), tries: 1, extra: extraAngles(w.runs, w.index), seed: hooks.seed(), bestFitness: b.layout.fitness, sheetQueue: job.queue });
             continue;
           }
           const kept = task.k >= 0 && b.layout.sheets[task.k] ? D.plan.work.get(workKey(b.layout, task.k)) : null;
           const top = rankSheets(job, b.layout).find((r) => !recFor(job, b.layout, D.plan, r.k).done); // (what the status line names: the worst sheet that is not done)
           D.focus = top ? { k: top.k, eff: top.eff, kind: task.kind } : null;
-          hooks.post(w, { type: 'solveSheet', layout: b.layout, task, work: kept || null, seconds: task.seconds || 10, stallMs: PLAN.stallS * 1000, extra: extraAngles(w.runs, w.index), seed: hooks.seed(), bestFitness: b.layout.fitness, sheetQueue: job.queue });
+          hooks.post(w, { type: 'solveSheet', layout: b.layout, task, work: kept || null, seconds: capSec(task.seconds || 10), stallMs: PLAN.stallS * 1000, extra: extraAngles(w.runs, w.index), seed: hooks.seed(), bestFitness: b.layout.fitness, sheetQueue: job.queue });
         } else {
           if (stripOk() && stripWorker(w, ws)) {
             D.strip.runs++;
             w.busy = true; w.improved = false; w.kind = 'multi'; w.task = { kind: 'strip', key: 'strip' + D.strip.runs, k: -1 }; w.base = b.layout; w.pending = null; D.idleSince = null;
             emit('start', w);
-            hooks.post(w, { type: 'solveStrip', layout: b.layout, seconds: PLAN.stripSeconds, tries: D.strip.runs === 1 ? 0 : 1, extra: extraAngles(w.runs, w.index), seed: hooks.seed(), bestFitness: b.layout.fitness, sheetQueue: job.queue });
+            hooks.post(w, { type: 'solveStrip', layout: b.layout, seconds: capSec(PLAN.stripSeconds), tries: D.strip.runs === 1 ? 0 : 1, extra: extraAngles(w.runs, w.index), seed: hooks.seed(), bestFitness: b.layout.fitness, sheetQueue: job.queue });
             continue;
           }
           if (!methods.fill) continue;
@@ -1015,7 +1187,7 @@
           if (!task) continue;
           w.busy = true; w.improved = false; w.kind = 'multi'; w.task = task; w.base = b.layout; w.pending = null; D.idleSince = null;
           emit('start', w);
-          hooks.post(w, { type: 'solveSheet', layout: b.layout, task, seconds: task.seconds, extra: extraAngles(w.runs, w.index), seed: hooks.seed(), bestFitness: b.layout.fitness, sheetQueue: job.queue });
+          hooks.post(w, { type: 'solveSheet', layout: b.layout, task, seconds: capSec(task.seconds), extra: extraAngles(w.runs, w.index), seed: hooks.seed(), bestFitness: b.layout.fitness, sheetQueue: job.queue });
         }
       }
       if (D.mode === 'multi' && ws.length) { // nothing to try for a while, or nothing won for a while: the threads go back to the nesting search
@@ -1081,7 +1253,7 @@
     return D;
   }
 
-  const SparrowBridge = { solve, solveSheet, solveGaps, applyWork, makeStall, sheetEff, rankSheets, focusTasks, swapTasks, gapsTask, nextWork, reportWork, recFor, solveStrip, pickUnits, unitReach, mergeSheet, runSeconds, extraAngles, seedFor, threadSplit, reason, modeOf, sheetRect, toInput, fromSolution, rectOf, frameOf, clearanceOf, outline, simplifyOutward, rootsOf, layoutUnits, newPlan, planTasks, reportTask, nextTask, createDriver, PLAN, MAX_ITEMS };
+  const SparrowBridge = { poseOf, decompose, mul, angDiff, solve, solveSheet, solveGaps, applyWork, makeStall, sheetEff, rankSheets, focusTasks, swapTasks, gapsTask, nextWork, reportWork, recFor, solveStrip, pickUnits, unitReach, mergeSheet, runSeconds, extraAngles, seedFor, threadSplit, reason, modeOf, sheetRect, plainRect, zonesOf, zoneArea, buildKey, toInput, fromSolution, rectOf, frameOf, clearanceOf, outline, simplifyOutward, rootsOf, layoutUnits, newPlan, planTasks, reportTask, nextTask, createDriver, PLAN, MAX_ITEMS };
   root.SparrowBridge = SparrowBridge;
   if (typeof module !== 'undefined' && module.exports) module.exports = SparrowBridge;
 })(typeof self !== 'undefined' ? self : globalThis);

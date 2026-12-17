@@ -1227,6 +1227,7 @@
       const key = A.uid * 67108864 + B.uid;
       let res = outerNfpCache.get(key);
       if (!res) {
+        if (outerNfpCache.size > 40000) outerNfpCache.clear(); // (bounded: the overlap-and-separate step asks for many angle pairs)
         res = offsetPaths(outlineNfp(A.rings[0], B.rings[0]), -EPS).filter((p) => p.length > 2);
         outerNfpCache.set(key, res);
       }
@@ -3268,7 +3269,7 @@
 
     // the sets made so far (tests, tools): [{t, members, level, blocks, fill, rings}]
     const setTypes = () => types.slice(nT0).map((ty, i) => ({ t: nT0 + i, members: ty.members, level: ty.level || 0, blocks: ty.blocks || [], fill: infoOf(nT0 + i).fill, rings: ty.rings }));
-    return { holeTrees, setHoleTrees, evaluate, compact, distribute, check, adopt, adoptSheet, fillGaps, adoptLayout, fitSheet, adoptWhy, patterns, setPatterns, prep, prepAt, prepOf, nfp, ifp, prepSheet, allowedOn, pickOri, freeEdges, stats, angles, oris, nOri, cfg, setTypes, setPlan, nT0 };
+    return { holeTrees, setHoleTrees, evaluate, compact, distribute, check, adopt, adoptSheet, fillGaps, adoptLayout, fitSheet, adoptWhy, patterns, setPatterns, prep, prepAt, prepOf, nfp, outerNfp, ifp, prepSheet, allowedOn, pickOri, freeEdges, stats, angles, oris, nOri, cfg, setTypes, setPlan, nT0 };
   }
 
   const NestCore = { create, SCALE };

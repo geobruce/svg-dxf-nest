@@ -1219,7 +1219,7 @@
     spacing: +settings.spacing || 0, margin: +settings.margin || 0, rotations: Math.max(1, settings.rotations | 0),
     trueShape: settings.trueShape, partInPart: settings.partInPart, tolerance: Math.max(0, +settings.tolerance || 0),
     placement: settings.placement, allRotations: settings.allRotations, snug: settings.snug, sets: settings.sets !== false, fillHoles: settings.fillHoles !== false, preRotate: settings.preRotate !== false, largestFirst: !!settings.largestFirst,
-    edgeAlign: !!settings.edgeAlign, edgeMatch: !!settings.edgeMatch, seedDrawn: settings.seedDrawn !== false, patterns: settings.patterns !== false, sparrow: settings.sparrow !== false,
+    edgeAlign: !!settings.edgeAlign, edgeMatch: !!settings.edgeMatch, seedDrawn: settings.seedDrawn !== false, patterns: settings.patterns !== false, sparrow: settings.sparrow !== false, separate: settings.separate !== false, adaptive: settings.adaptive !== false,
     keepoutGap: settings.keepoutGap != null && settings.keepoutGap >= 0 ? +settings.keepoutGap : autoKeepoutGap(),
   });
   // Everything that decides what the search computes: parts (shape, quantity, orientation), sheets (size, quantity,
@@ -1299,7 +1299,7 @@
     const makeGA = (patterns) => new GA(job.instances, { rotations: job.cfg.rotations, population: settings.population, mutation: settings.mutation, largestFirst: job.cfg.largestFirst, splitGenes: job.cfg.sets !== false && job.cfg.trueShape !== false, seedGene: job.seeds.length > 0, patterns });
     const ga = makeGA(0);
     run = { job, ga, workers: [], spW: [], spSeq: 0, spBase: 100000 + Math.floor(Math.random() * 900000), spOff: false, threads: nWorkers, t0: performance.now(), elapsed: 0, evaluated: 0, jobSeq: 0, pending: new Map(), timer: null, act: window.Activity ? Activity.create({ cap: 200 }) : null, userView: false,
-      gaBest: Infinity, quietAt: performance.now(), bestAt: performance.now(), promotedAt: 0, compactQueue: null, compacting: false, compactLayout: null, compactions: 0, sig: jobSig(), partsSig: partsSig(),
+      gaBest: Infinity, quietAt: performance.now(), bestAt: performance.now(), promotedAt: 0, searchAt: performance.now(), compactQueue: null, compacting: false, compactLayout: null, compactions: 0, sig: jobSig(), partsSig: partsSig(),
       trace: [], heatTrace: [{ t: 0, gen: 0, heat: 0 }], settingsAt: Object.assign({}, settings) };
     chartRun = run;
     hideRestart();
@@ -1393,16 +1393,28 @@
     run.threads = n; run.spIdle = null; run.planPending = false;
     run.workers = []; run.spW = [];
     const k = sparrowThreads(job, n);
+    if (run.alloc !== undefined && !(window.Allocator && job.cfg.adaptive !== false)) run.alloc = null;
+    if (window.Allocator && job.cfg.adaptive !== false) { // adaptive threads (js/allocator.js): every thread is a nesting worker, sparrow's own workers come when it is given threads
+      for (let i = 0; i < n; i++) addNestWorker(data);
+      run.sp = k ? SparrowBridge.createDriver(job, sparrowHooks()) : null;
+      run.sep = window.Separate && !Separate.usable(job) ? Separate.createDriver(job, sepHooks()) : null;
+      run.spMax = Math.max(1, Math.floor(n * 0.6)); run.targets = { search: n, separate: 0, sparrow: 0 };
+      run.alloc = Allocator.create({ techs: techsNow(), total: n, now: performance.now() });
+      if (best && !best.stale && best.job === run.job) run.alloc.start(performance.now());
+      return;
+    }
+    run.alloc = null;
     for (let i = 0; i < n - k; i++) addNestWorker(data);
     const sdata = { types: job.types, sheets: job.sheets, cfg: job.cfg, counts: job.counts };
     run.sp = k ? SparrowBridge.createDriver(job, sparrowHooks()) : null;
     addSparrowWorkers(k);
+    run.sep = window.Separate && !Separate.usable(job) ? Separate.createDriver(job, sepHooks()) : null; // (overlap and separate: after the search has been quiet for a while)
   }
   function addSparrowWorkers(k) {
     const job = run.job, sdata = { types: job.types, sheets: job.sheets, cfg: job.cfg, counts: job.counts };
     for (let i = 0; i < k; i++) {
       const w = new Worker('js/sparrow-worker.js');
-      w.busy = false; w.ready = false; w.index = i; w.runs = 0; w.noFit = 0; w.improved = false;
+      w.busy = false; w.ready = false; w.index = run.spW.length; w.runs = 0; w.noFit = 0; w.improved = false;
       w.onmessage = (e) => onSparrowMessage(w, e.data);
       w.onerror = (e) => { if (!run || !run.spW.includes(w)) return; e.preventDefault(); stopSparrow(e.message || 'the worker did not load'); };
       w.postMessage({ type: 'init', data: sdata });
@@ -1414,7 +1426,7 @@
   function stopWorkers(r) {
     for (const w of r.workers) w.terminate();
     for (const w of r.spW || []) w.terminate();
-    r.spW = []; r.sp = null;
+    r.spW = []; r.sp = null; r.sep = null;
   }
 
   // Pause: the workers are stopped, the search state is kept in `paused` (run is null, so everything that waits
@@ -1541,7 +1553,7 @@
     run = paused.run; paused = null;
     run.partsSig = partsSig(); // canResume(): the job's parts are the same as now
     run.t0 = performance.now() - run.elapsed;
-    run.pending = new Map(); run.compacting = false; run.quietAt = run.bestAt = performance.now(); run.promotedAt = 0;
+    run.pending = new Map(); run.compacting = false; run.quietAt = run.bestAt = run.searchAt = performance.now(); run.promotedAt = 0;
     const nWorkers = Math.max(1, Math.min(64, settings.workers | 0));
     spawnWorkers(nWorkers);
     if (run.waitPat) askPatterns(); // paused before the pattern answer came: the new workers are asked again
@@ -1760,10 +1772,13 @@
     if (!run.compactQueue && !run.compacting && best && !best.stale && best.job === run.job && best.layout.sheets.length > 1 && performance.now() - run.quietAt > 8000) {
       run.compactQueue = best.layout; run.quietAt = performance.now();
     }
+    // adaptive threads: how many more the search may use (the others are for overlap and separate and for sparrow)
+    let room = run.alloc ? (run.targets.search | 0) - run.workers.filter((x) => x.busy && !x.sep).length : Infinity;
     // compaction of the newest GA best gets priority on one worker
     if (run.compactQueue && !run.compacting) {
-      const w = run.workers.find((x) => !x.busy);
+      const w = room > 0 ? run.workers.find((x) => !x.busy) : null;
       if (w) {
+        room--;
         w.busy = true; run.compacting = true; w.compacting = true; run.compImproved = false;
         actLane('compact', { key: 'act.compact', params: {} });
         const layout = run.compactQueue; run.compactQueue = null; run.compactLayout = layout;
@@ -1771,15 +1786,17 @@
         w.postMessage({ type: 'compact', job: ++run.jobSeq, layout, sheetQueue: run.job.queue, budget: Math.min(10000, 1500 + 60 * n) });
       }
     }
+    if (run.sep) run.sep.pump(run.workers); // (tasks of overlap and separate take free workers, up to half of them, when the search is quiet)
     for (const w of run.workers) {
       if (w.busy) continue;
+      if (room <= 0) break;
       // the first worker makes the hole plan and hands it to the others (setHoles): until then they would only make the same one,
       // so they only take the drawn layout (its other parts make a plan of their own)
       const wait = run.planPending && w.index !== 0;
       const ind = pop.find((p) => p.fitness === undefined && !p.running && (!wait || p.seed));
       if (!ind) { if (wait) continue; break; }
       ind.running = true;
-      w.busy = true;
+      w.busy = true; room--;
       const jobId = ++run.jobSeq;
       run.pending.set(jobId, ind);
       const order = ind.order.map((id) => (ind.sp && ind.sp[id] ? { id, t: run.job.instances[id].t, r: ind.rot[id] || 0, s: 1 } : { id, t: run.job.instances[id].t, r: ind.rot[id] || 0 }));
@@ -1791,7 +1808,7 @@
     if (done === pop.length) {
       if (run.ga.trivial) { // one orientation per part and a fixed order: more generations cannot change anything
         // (sparrow gets its first run first: it is the one engine that can still find something here)
-        if (!run.compactQueue && !run.compacting && !run.workers.some((w) => w.busy) && !sparrowWaiting()) {
+        if (!run.compactQueue && !run.compacting && !run.workers.some((w) => w.busy) && !sparrowWaiting() && !sepWaiting()) {
           endRun();
           setStatus(() => T('status.trivial') + ' ' + (best ? summary(best.layout) : ''));
         }
@@ -1806,6 +1823,7 @@
   function onWorkerMessage(w, m) {
     if (!run || !run.workers.includes(w)) return; // a worker of an earlier job (sheets changed) may still have posted
     if (m.type === 'phase') { onPhase(m); return; }
+    if (w.sep && (m.type === 'improve' || m.type === 'separated')) { run.sep.onMessage(run.workers, w, m); return; } // (a task of overlap and separate)
     if (m.type === 'holes') { // the holes are filled before the first layout (setting fillHoles)
       if (!best) setStatus(() => T('status.fillHoles', { pct: Math.round((100 * m.done) / Math.max(1, m.total)), parts: T('n.parts', { n: m.parts }) }));
       return;
@@ -1868,6 +1886,62 @@
     }
   }
 
+  // ---------- adaptive threads (js/allocator.js) ----------
+  // Every thread is a nesting worker; the allocator says how many of them the search, overlap and separate and sparrow may use (the one that
+  // makes the fastest progress gets more, one that stalls hands threads over). Running work is never stopped: tasks end by themselves and
+  // the free thread goes where it is short. sparrow has workers of its own, made when it gets threads (at most 60% of the total).
+  const techsNow = () => ['search'].concat(run.sep ? ['separate'] : [], run.sp ? ['sparrow'] : []);
+  function syncTechs() { if (run && run.alloc) run.alloc.setTechs(techsNow()); }
+  // the longest a sparrow run may take while other techniques compete: 30 s, unless sparrow is clearly the leader (twice the score of any other)
+  function sparrowMaxRun(r) {
+    if (!r.alloc || run !== r) return 0;
+    return Allocator.maxRun(r.alloc, r.targets);
+  }
+  function allocTick() {
+    const A = run && run.alloc;
+    if (!A || run.waitPat) return;
+    const now = performance.now();
+    syncTechs();
+    A.sample(now, { search: run.workers.filter((w) => w.busy && !w.sep).length, separate: run.workers.filter((w) => w.sep).length, sparrow: run.spW.filter((w) => w.busy).length });
+    const work = { separate: !!run.sep && run.sep.hasWork(run.workers), sparrow: !!run.sp && (run.spW.length === 0 || run.sp.mode === 'single' || run.sp.waiting(run.spW)) };
+    const T = A.update(now, work);
+    run.targets = Allocator.capSparrow(Object.assign({ search: 0, separate: 0, sparrow: 0 }, T), run.spMax, work.separate);
+    const want = Math.min(run.spMax, run.targets.sparrow);
+    if (run.sp) { while (run.spW.length < want) addSparrowWorkers(1); }
+    if (run.act) run.act.set('threads', { key: 'act.threads', params: { search: run.targets.search, separate: run.sep ? run.targets.separate : null, sparrow: run.sp ? run.targets.sparrow : null } });
+    pump();
+  }
+
+  // ---------- overlap and separate (js/separate.js): our own engine's second step ----------
+  // When the best layout has not been improved by the normal search for 4 s (and no compaction runs), up to half of the nesting threads
+  // (one when sparrow works on the job, and then only on sheets sparrow cannot take) let the parts overlap and push them apart again, to make
+  // the last sheet shorter or to make room for parts of the last sheet on an earlier one. The scheduling is Separate.createDriver (the
+  // benchmark uses the same); what it finds goes through offerBest like everything else (already checked by NestCore adoptSheet).
+  function sepHooks() {
+    const r = run;
+    return {
+      best: () => (run === r && sparrowCanStart() ? { layout: best.layout } : null),
+      offer: (layout) => offerBest(layout),
+      post: (w, m) => w.postMessage(m),
+      pump: () => pump(),
+      now: () => performance.now(),
+      seed: () => Math.floor(Math.random() * 1e9),
+      quietFor: () => performance.now() - run.searchAt,
+      compacting: () => run.compacting || !!run.compactQueue,
+      sparrowActive: () => !!run.sp && run.spW.length > 0,
+      event: (e) => onSepEvent(r, e),
+      cap: window.Allocator && r.job.cfg.adaptive !== false ? () => (run === r && r.targets ? r.targets.separate | 0 : 0) : undefined,
+    };
+  }
+  const sepWaiting = () => !!run.sep && (run.alloc ? run.sep.hasWork(run.workers) : run.sep.waiting(run.workers));
+  // its tasks: a line while a thread works on one, a line in the log when it found nothing
+  function onSepEvent(r, e) {
+    if (run !== r || !r.act || !e.task) return;
+    const params = { sheet: e.k + 1 }, squeeze = e.kind === 'squeeze';
+    if (e.type === 'start') actLane('se' + e.worker, { key: squeeze ? 'act.separate' : 'act.makeRoom', params });
+    else { actLane('se' + e.worker, null); if (!e.ok && !e.improved) actNote(squeeze ? 'log.noPush' : 'log.noRoom', params, 'fail'); }
+  }
+
   // ---------- sparrow (setting sparrow): a second search engine, see js/sparrow-bridge.js ----------
   // Its workers take a few of the threads (a quarter, 1 to 4; none when there is only one thread). When all parts fit one rectangular
   // sheet they solve for 30 or 60 s, then for 120 s at a time, every run with a new seed and from the layout that is the best at that moment
@@ -1894,11 +1968,18 @@
       trivial: () => run.ga.trivial,
       now: () => performance.now(),
       event: (e) => onSparrowEvent(r, e),
+      maxRun: () => sparrowMaxRun(r),
     };
   }
   // a worker is solving, or has work to start (a trivial search waits for that)
-  const sparrowWaiting = () => !!run.sp && run.spW.length > 0 && run.sp.waiting(run.spW);
-  function pumpSparrow() { if (run.sp && run.spW.length) run.sp.pump(run.spW); }
+  const sparrowWaiting = () => !!run.sp && (run.alloc ? run.spW.length === 0 || run.sp.waiting(run.spW) : run.spW.length > 0 && run.sp.waiting(run.spW));
+  function pumpSparrow() {
+    if (!run.sp || !run.spW.length) return;
+    if (!run.alloc) { run.sp.pump(run.spW); return; }
+    // adaptive: the busy workers and as many free ones as sparrow may use now
+    let room = (run.targets.sparrow | 0) - run.spW.filter((w) => w.busy).length;
+    run.sp.pump(run.spW.filter((w) => w.busy || !w.ready || room-- > 0));
+  }
   function onSparrowMessage(w, m) {
     if (!run || !run.spW.includes(w)) return; // of an earlier run or job
     if (m.type === 'ready') clearTimeout(w.loadTimer);
@@ -1908,6 +1989,12 @@
   const layoutSig = (l) => l.sheets.length + ':' + l.sheets[l.sheets.length - 1].placements.map((p) => p.id).sort((a, b) => a - b).join(',');
   // sparrow handed its threads back (nothing left to try): when the best layout has a new last sheet or another number of sheets, idle nesting threads go back to it
   function restartSparrow() {
+    if (run.alloc) { // adaptive: a new driver, its workers come when it gets threads
+      run.spIdle = null; run.spOff = false; run.spNoFit = false;
+      run.sp = SparrowBridge.createDriver(run.job, sparrowHooks());
+      run.sp.mode = 'multi';
+      return;
+    }
     const I = run.spIdle, idle = run.workers.filter((w) => !w.busy);
     if (idle.length < I.k + 1) return; // (the nesting search keeps at least one thread; busy ones are not stopped)
     for (const w of idle.slice(-I.k)) { w.terminate(); run.workers.splice(run.workers.indexOf(w), 1); }
@@ -1922,32 +2009,44 @@
     return f && f.eff !== null && f.eff !== undefined ? ' · ' + T('status.sparrowSheet', { n: f.k + 1, pct: (100 * f.eff).toFixed(1) }) : '';
   }
   const tick = () => {
-    updateStats(); actSearch(); if (run && run.sp && run.spW.length) pumpSparrow();
+    updateStats(); actSearch(); allocTick(); if (run && run.sp && run.spW.length) pumpSparrow();
+    if (run && run.sep && !run.waitPat) run.sep.pump(run.workers);
     if (run && run.spIdle && best && !best.stale && best.job === run.job && performance.now() - run.spIdle.at > 5000 && layoutSig(best.layout) !== run.spIdle.sig) restartSparrow();
     if (run && run.sp && statusFn && statusFn === bestStatus) { const t = statusFn(); if ($('status').textContent !== t) $('status').title = $('status').textContent = t; }
   }; // (sparrow's idle time is watched here too)
   // sparrow is off for the rest of this run (no SIMD in this browser, a file that did not load, input it refused, nothing left that it can
   // improve...): once to the console (not for quiet), never a toast, and its threads go to the nesting search
   function stopSparrow(why, quiet) {
-    if (!run || !run.spW.length) return;
+    if (!run || (!run.spW.length && !(run.alloc && run.sp))) return;
     if (!quiet && !run.spWarned) { run.spWarned = true; console.warn('sparrow is not used: ' + why); }
     const k = run.spW.length;
     if (run.act) { for (const w of run.spW) run.act.clear('sp' + w.index); actNote('log.sparrowOff'); }
     if (quiet && run.sp && run.sp.mode === 'multi' && best && !best.stale) run.spIdle = { k, sig: layoutSig(best.layout), at: performance.now() }; // (starts again when the best layout changes)
     for (const w of run.spW) { w.terminate(); clearTimeout(w.loadTimer); }
     run.spW = []; run.sp = null; run.spOff = true; run.spNoFit = !!quiet;
+    if (run.alloc) { run.targets.sparrow = 0; syncTechs(); pump(); return; } // (adaptive: every thread is a nesting worker already)
     const data = nestData();
     for (let i = 0; i < k; i++) addNestWorker(data);
     pump();
   }
-  const foundBy = (l) => (l && l.by === 'sparrow' ? ' · ' + T('status.bySparrow') : '');
-  function paintFoundBy() { $('stBy').hidden = !(best && best.layout.by === 'sparrow'); }
+  const foundBy = (l) => (l && l.by === 'sparrow' ? ' · ' + T('status.bySparrow') : l && l.by === 'separate' ? ' · ' + T('status.bySeparate') : '');
+  function paintFoundBy() {
+    const by = best && best.layout.by === 'separate' ? 'separate' : best && best.layout.by === 'sparrow' ? 'sparrow' : null, b = $('stBy').querySelector('b');
+    $('stBy').hidden = !by;
+    if (by) { b.setAttribute('data-i18n', by === 'separate' ? 'stats.foundBy.v2' : 'stats.foundBy.v'); b.textContent = T(by === 'separate' ? 'stats.foundBy.v2' : 'stats.foundBy.v'); }
+  }
 
   function offerBest(layout) {
     if (best && !best.stale && layout.fitness >= best.layout.fitness - 1e-9) return false;
     actBest(layout, best && !best.stale && best.job === run.job ? best.layout : null);
+    if (run.alloc) { // adaptive threads: the gain goes to whoever found it (a compaction counts for the one whose layout it compacted)
+      const now = performance.now();
+      if (best && !best.stale && best.job === run.job) run.alloc.credit(layout.by === 'sparrow' ? 'sparrow' : layout.by === 'separate' ? 'separate' : 'search', best.layout.fitness - layout.fitness, best.layout.fitness, now);
+      else run.alloc.start(now);
+    }
     best = { layout, lookup: run.job.lookup, job: run.job };
     run.quietAt = run.bestAt = performance.now();
+    if (!layout.by) run.searchAt = run.bestAt; // (the normal search found it: not sparrow, not overlap and separate)
     traceBest(layout);
     drawWhenStarted(layout, run.job.lookup);
     $('btnSVG').disabled = $('btnDXF').disabled = $('btnReport').disabled = false;
@@ -2043,7 +2142,7 @@
   // the nesting search is evaluating layouts (a worker that is compacting is not)
   function actSearch() {
     if (!run || !run.act) return;
-    const on = !run.waitPat && run.workers.some((w) => w.busy && !w.compacting);
+    const on = !run.waitPat && run.workers.some((w) => w.busy && !w.compacting && !w.sep);
     run.act.set('search', on ? { key: 'act.search', params: { round: run.ga.generation + 1, tried: run.evaluated } } : null);
   }
   function actPatterns() { if (run && run.waitPat && !run.planPending) actLane('prepare', { key: 'act.patterns', params: {} }); }
@@ -2082,13 +2181,14 @@
       used: (s) => (pl === 'gravity-y' ? s.bbMM.maxY : s.bbMM.maxX),
       util: (l) => utilValue(l, lk, pl) || 0,
     };
-    for (const e of Activity.diff(prev, layout, ctx)) run.act.add(runElapsed(run), e.key, e.params, e.kind, layout.by === 'sparrow' ? 'sparrow' : null);
+    for (const e of Activity.diff(prev, layout, ctx)) run.act.add(runElapsed(run), e.key, e.params, e.kind, layout.by === 'sparrow' || layout.by === 'separate' ? layout.by : null);
     actPoke();
   }
   // the text of a line from its key and parameters (so that a language or unit switch can draw it again)
   function actText(key, p, kind) {
     const v = Object.assign({}, p), f1 = (x) => (+x).toFixed(1), f2 = (x) => (+x).toFixed(2), dg = { digits: Units.isInch() ? 2 : 0 };
-    if (key === 'act.holes' || key === 'act.holes2') v.parts = T('n.parts', { n: p.parts });
+    if (key === 'act.threads') v.list = ['search', 'separate', 'sparrow'].filter((k) => p[k] !== null && p[k] !== undefined).map((k) => T('act.thr.' + k, { n: p[k] })).join(' · ');
+    else if (key === 'act.holes' || key === 'act.holes2') v.parts = T('n.parts', { n: p.parts });
     else if (key === 'act.search') v.tried = T('n.layoutsTried', { n: p.tried });
     else if (key === 'log.started') { v.parts = T('n.parts', { n: p.parts }); v.sheets = T('n.sheets', { n: p.sheets }); v.threads = T('n.threads', { n: p.threads }); }
     else if (key === 'log.holeIndex') { v.holes = T('n.holes', { n: p.holes }); v.hosts = T('n.partTypes', { n: p.hosts }); }
@@ -2132,7 +2232,7 @@
     for (let i = L.length - 1; i >= 0; i--) {
       const e = L[i], li = document.createElement('li');
       li.className = e.kind;
-      let text = actText(e.key, e.params, e.kind) + (e.by === 'sparrow' ? ' · ' + T('status.bySparrow') : '');
+      let text = actText(e.key, e.params, e.kind) + (e.by === 'sparrow' ? ' · ' + T('status.bySparrow') : e.by === 'separate' ? ' · ' + T('status.bySeparate') : '');
       if (e.count > 1) text += e.kind === 'fail' ? ' (' + T('log.tries', { n: e.count }) + ')' : ' (×' + e.count + ')';
       li.appendChild(span('act-t', Activity.fmtTime(e.t)));
       li.appendChild(span('act-ic', e.kind === 'ok' ? '✓' : ''));

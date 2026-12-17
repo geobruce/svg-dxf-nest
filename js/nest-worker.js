@@ -11,11 +11,13 @@
  * holes {done, total, parts}: sent while the holes are being filled (init's data.tellHoles), parts = parts in holes so far.
  * phase {phase, ...}: what the work is at the moment, for the activity panel only (see NestCore onPhase). 'holeIndex', 'holes', 'sets' while a
  *   plan is made (only from the worker that has init's tellHoles), 'empty', 'room', 'squeeze' (+ sheet) while compact runs.
+ * separate {job, layout, task, sheetQueue, ms, seed, bestFitness} -> improve {job, result} for every better layout (result.by = 'separate'), then
+ *   separated {job, ok, info}: one task of the overlap-and-separate step (js/separate.js), synchronous, at most ms.
  * check -> {type: 'checked', result: {fits: [bool per type], why: [string per type]}, nOri}
  * Placements carry angle and flip as the truth; r is the index into the type's orientation list,
  * or -1 for an angle found by edge matching (cfg.edgeMatch) that is not in the list. */
-importScripts('../lib/clipper.js', 'geometry.js', 'minkowski.js', 'ga.js', 'polyomino.js', 'ring-pattern.js', 'nest-core.js');
-let core = null, initData = null;
+importScripts('../lib/clipper.js', 'geometry.js', 'minkowski.js', 'ga.js', 'polyomino.js', 'ring-pattern.js', 'nest-core.js', 'sparrow-bridge.js', 'separate.js');
+let core = null, initData = null, sepJob = null;
 // phases of the work (data.onPhase / compact's onPhase), for the activity panel only: {type: 'phase', ...}. Plan phases come from the worker
 // that was asked to tell (init's tellHoles); compaction phases from the worker that compacts, a few a second at most
 let phaseAt = 0, phaseKey = '';
@@ -31,6 +33,7 @@ self.onmessage = (e) => {
     if (m.data.tellHoles) m.data.onHoleProgress = (p) => self.postMessage({ type: 'holes', done: p.done, total: p.total, parts: p.parts });
     initData = m.data;
     core = NestCore.create(m.data);
+    sepJob = null;
     self.postMessage({ type: 'ready', nOri: core.nOri });
   } else if (m.type === 'check') {
     try {
@@ -77,6 +80,20 @@ self.onmessage = (e) => {
       self.postMessage({ type: 'distributed', result: core.distribute(m.layout) });
     } catch (err) {
       self.postMessage({ type: 'distributed', error: String(err && err.stack || err) });
+    }
+  } else if (m.type === 'separate') {
+    // one task of the overlap-and-separate step: the job as the bridge knows it (types, sheets, cfg, the instances from the counts)
+    try {
+      if (!sepJob) {
+        const instances = [];
+        (initData.counts || []).forEach((n, t) => { for (let k = 0; k < n; k++) instances.push({ id: instances.length, t }); });
+        sepJob = { types: initData.types, sheets: initData.sheets, cfg: initData.cfg, instances, queue: m.sheetQueue };
+      }
+      sepJob.queue = m.sheetQueue;
+      const info = Separate.run(core, sepJob, m, (x) => self.postMessage(x));
+      self.postMessage({ type: 'separated', job: m.job, ok: !!info.ok, info });
+    } catch (err) {
+      self.postMessage({ type: 'separated', job: m.job, ok: false, info: { error: String(err && err.stack || err) } });
     }
   } else if (m.type === 'compact') {
     try {

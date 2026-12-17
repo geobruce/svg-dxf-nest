@@ -5,7 +5,10 @@
  * Their layouts are checked and adopted by the engine (NestCore adopt, adoptSheet) and offered like every other result.
  *
  *   node tools/sparrow-bench.js [frames|gussets|chairlegs|circle|tetris|octagon|m-frames|m-gussets|m-brackets|m-shirts|m-shapes1|m-unplaced|<esicup name>|all|multi]
- *                               [--time=60] [--threads=8] [--seed=1000] [--sparrow=compare|on|off] [--variants=off,fill,strip,both] [--fill] [--log] [--dump=dir]
+ *                               [--time=60] [--threads=8] [--seed=1000] [--sparrow=compare|on|off] [--separate=on|off] [--zones=none|corners|mid]
+ *                               [--adaptive=on|off] [--variants=off,app,fill,strip,both,worst] [--fill] [--log] [--dump=dir]
+ * --adaptive=on|off (default on): adaptive threads (js/allocator.js, as the app); off = the fixed rules (a quarter of the threads for sparrow, overlap
+ * and separate after 4 s of quiet). Variant 'app' = the sparrow schedule of the app (the default of --sparrow=on).
  *
  * jobs  frames, gussets, chairlegs: the showcase sets on one strip of 2.5 times the long side of their sheet (all parts on one sheet,
  *       as sparrow needs); circle, tetris, octagon: the pattern jobs as they are (octagon is no rectangle: sparrow is not used);
@@ -15,6 +18,10 @@
  * --sparrow=compare (default) runs every job without and with sparrow on the same total number of threads; on / off run one of them.
  * --variants: for the jobs that need several sheets: off = no sparrow, fill = fill/squeeze tasks only, strip = the strip method only, both = as
  * the app schedules them (default of 'on'); other jobs: off / on. --dump=dir writes the best layout of every run (json).
+ * --separate=on|off (default on): the overlap-and-separate step of our own engine (js/separate.js, scheduled by Separate.createDriver as the app does),
+ * on the nesting threads once the search has been quiet for 4 s. --zones: no-cut zones on every sheet (none: default; corners: a circle of ZS mm,
+ * default 40, in each corner; mid: a circle of 200 mm in the middle of the sheet (at 400 mm on a sheet longer than 1500 mm)); ZM=none|corners|mid
+ * in the environment does the same, ZS is the corner size; the check of the best layout also measures the distance to the zones.
  * --fill: the setting "Fill all possible holes". --log: every sparrow task and its outcome.
  * Math.random is seeded (main thread, workers, sparrow seeds follow --seed); timing still makes runs differ a little.
  *
@@ -39,8 +46,18 @@ if (!isMainThread && workerData && workerData.kind) {
   const NestCore = require(path.join(ROOT, 'js/nest-core.js'));
   const core = NestCore.create(workerData.data);
   if (workerData.kind === 'nest') {
+    const Separate = require(path.join(ROOT, 'js/separate.js'));
+    let sepJob = null;
     parentPort.on('message', (m) => {
-      if (m.type === 'eval') parentPort.postMessage({ type: 'result', job: m.job, result: core.evaluate(m.order, m.sheetQueue, null, false, m.pat) });
+      if (m.type === 'separate') {
+        if (!sepJob) {
+          const instances = [];
+          workerData.data.counts.forEach((n, t) => { for (let k = 0; k < n; k++) instances.push({ id: instances.length, t }); });
+          sepJob = { types: workerData.data.types, sheets: workerData.data.sheets, cfg: workerData.data.cfg, instances, queue: m.sheetQueue };
+        }
+        const info = Separate.run(core, sepJob, m, (x) => parentPort.postMessage(x));
+        parentPort.postMessage({ type: 'separated', job: m.job, ok: !!info.ok, info });
+      } else if (m.type === 'eval') parentPort.postMessage({ type: 'result', job: m.job, result: core.evaluate(m.order, m.sheetQueue, null, false, m.pat) });
       else if (m.type === 'compact') {
         const onImprove = (r) => parentPort.postMessage({ type: 'improve', job: m.job, result: r });
         parentPort.postMessage({ type: 'compacted', job: m.job, result: core.compact(m.layout, m.sheetQueue, m.budget, onImprove) });
@@ -141,8 +158,20 @@ function jobOf(name) {
   const sheets = [{ rings: [[[0, 0], [sheet.w, 0], [sheet.w, sheet.h], [0, sheet.h]]], area: sheet.w * sheet.h, bbW: sheet.w, bbH: sheet.h }];
   return finish(name, types, sheets, instances, cfg, sheet);
 }
+// no-cut zones on every sheet (--zones, or ZM in the environment; ZS: the size of the corner zones, mm)
+function addZones(sheets) {
+  const a = process.argv.find((x) => x.startsWith('--zones=')), zm = a ? a.slice(8) : process.env.ZM || 'none';
+  if (zm === 'none') return;
+  if (!['corners', 'mid'].includes(zm)) throw new Error('--zones=none|corners|mid');
+  const ZS = +(process.env.ZS || 40), circ = (x, y, r) => Array.from({ length: 64 }, (_, i) => [x + r * Math.cos(i * Math.PI / 32), y + r * Math.sin(i * Math.PI / 32)]);
+  for (const s of sheets) {
+    const W = s.bbW, H = s.bbH, r = ZS / 2;
+    s.keepouts = zm === 'mid' ? [circ(W > 1500 ? 400 : W / 2, H / 2, 100)] : [circ(r, r, r), circ(W - r, r, r), circ(r, H - r, r), circ(W - r, H - r, r)];
+  }
+}
 function finish(name, types, sheets, instances, cfg, sheet, queue) {
   if (process.argv.includes('--fill')) cfg = Object.assign({}, cfg, { fillHoles: true }); // setting "Fill all possible holes"
+  addZones(sheets);
   const counts = new Array(types.length).fill(0);
   for (const i of instances) counts[i.t]++;
   return { name, types, sheets, queue: queue || [0], instances, cfg, counts, sheet };
@@ -205,6 +234,15 @@ function validate(job, layout, tol) {
       for (const q of rings[0]) { if (q[0] < x0) x0 = q[0]; if (q[0] > x1) x1 = q[0]; if (q[1] < y0) y0 = q[1]; if (q[1] > y1) y1 = q[1]; }
       return { id: pl.id, t: pl.t, rings, bb: { x0, y0, x1, y1 }, edges: edgesOf(rings) };
     });
+    const kg = job.cfg.keepoutGap != null && isFinite(job.cfg.keepoutGap) ? +job.cfg.keepoutGap : Math.max(sp, m); // the distance to a no-cut zone
+    for (const z of sh.keepouts || []) {
+      const ze = edgesOf([z]);
+      for (const p of P) {
+        let d = Infinity;
+        for (const e of p.edges) for (const f of ze) d = Math.min(d, segDist(e, f));
+        if (d < kg - tol || inMaterial(z[0], p)) err('part ' + p.id + ' is ' + d.toFixed(3) + ' mm from a no-cut zone (gap ' + kg + ')');
+      }
+    }
     let used = 0;
     for (const p of P) {
       const b = p.bb;
@@ -237,12 +275,16 @@ function validate(job, layout, tol) {
 }
 
 // ---------- one run: the app's search loop with sparrow workers ----------
-function runOne(job, o) { // o: {seed, timeMs, threads, sparrow, log}; resolves with the result record
+function runOne(job, o) { // o: {seed, timeMs, threads, sparrow, separate, log}; resolves with the result record
   const NestCore = require(path.join(ROOT, 'js/nest-core.js'));
-  const cfg = Object.assign({}, job.cfg, { sparrow: !!o.sparrow });
+  const Separate = require(path.join(ROOT, 'js/separate.js'));
+  const cfg = Object.assign({}, job.cfg, { sparrow: !!o.sparrow, separate: o.separate !== false });
   const bj = { types: job.types, sheets: job.sheets, queue: job.queue, instances: job.instances, cfg };
   const mode = SB.modeOf(bj);
-  const split = o.sparrow && mode.mode ? SB.threadSplit(o.threads) : { sparrow: 0, nest: o.threads };
+  const Allocator = require(path.join(ROOT, 'js/allocator.js'));
+  // adaptive threads (js/allocator.js, as the app): every thread is a nesting worker, sparrow's own workers are made when it gets threads
+  const adapt = o.adaptive !== false, sparrowOk = !!(o.sparrow && mode.mode && o.threads >= 2);
+  const split = adapt ? { sparrow: sparrowOk ? 1 : 0, nest: o.threads } : o.sparrow && mode.mode ? SB.threadSplit(o.threads) : { sparrow: 0, nest: o.threads };
   const tStart = Date.now();
   const core0 = NestCore.create({ types: job.types, sheets: job.sheets, cfg, seeds: [], counts: job.counts });
   const nPat = cfg.patterns === false || typeof core0.patterns !== 'function' ? 0 : Math.min(3, core0.patterns().length);
@@ -252,22 +294,26 @@ function runOne(job, o) { // o: {seed, timeMs, threads, sparrow, log}; resolves 
     const data = { types: job.types, sheets: job.sheets, cfg, seeds: [], counts: job.counts };
     if (nPat) data.patterns = { si: 0, list: core0.patterns() };
     const workers = [], spW = [];
-    let best = null, gaBest = Infinity, compactQueue = null, compacting = false, compactLayout = null, seq = 0, evals = 0, done = false, bestAt = 0, quietAt = 0, spSeq = 0, spOff = false;
+    let searchAt = 0, best = null, gaBest = Infinity, compactQueue = null, compacting = false, compactLayout = null, seq = 0, evals = 0, done = false, bestAt = 0, quietAt = 0, spSeq = 0, spOff = false;
     const spBase = 100000 + o.seed * 31, pending = new Map(), t0 = tStart, now = () => Date.now() - t0;
+    let alloc = null, targets = { search: o.threads, separate: 0, sparrow: 0 };
+    const spMax = Math.max(1, Math.floor(o.threads * 0.6));
     const sp = { runs: 0, adopted: 0, fits: 0, failed: '', tasks: 0, okTasks: 0, merged: 0, mode: mode.mode, kinds: {} };
     let startEff = null;
     const effs = (l) => l.sheets.map((_, k) => SB.sheetEff(bj, l, k));
-    const offer = (l) => { if (!best || l.fitness < best.fitness - 1e-9) { if (!best) startEff = effs(l); best = l; quietAt = bestAt = now(); return true; } return false; };
+    const offer = (l) => { if (!best || l.fitness < best.fitness - 1e-9) { if (!best) startEff = effs(l); if (alloc) { if (best) alloc.credit(l.by === 'sparrow' ? 'sparrow' : l.by === 'separate' ? 'separate' : 'search', best.fitness - l.fitness, best.fitness, now()); else alloc.start(now()); }
+      best = l; quietAt = bestAt = now(); if (!l.by) searchAt = bestAt; return true; } return false; };
     const finishRun = () => {
       if (done) return; done = true;
-      clearInterval(guard);
+      clearInterval(guard); clearInterval(ticker);
       for (const w of workers.concat(spW)) w.terminate();
-      resolve({ startEff, endEff: effs(best), layout: best, bestAt: bestAt / 1000, gens: ga.generation, evals, sp, split, mode: driver ? driver.mode : mode.mode, reason: mode.why, ms: now() });
+      resolve({ startEff, endEff: effs(best), layout: best, bestAt: bestAt / 1000, gens: ga.generation, evals, sp, avg: alloc.average(now()), sep: sepD ? { tasks: sepD.memory.ok + sepD.memory.failed, ok: sepD.memory.ok } : null, split, mode: driver ? driver.mode : mode.mode, reason: mode.why, ms: now() });
     };
     const addNest = (i) => {
       const w = new Worker(__filename, { workerData: { kind: 'nest', data, seed: o.seed * 101 + i }, execArgv: ['--no-warnings'] });
       w.busy = false;
       w.on('message', (m) => {
+        if (w.sep && (m.type === 'improve' || m.type === 'separated')) { sepD.onMessage(workers, w, m); return; } // (a task of overlap and separate)
         if (m.type === 'improve') { if (compactLayout && compactLayout.by && !m.result.by) m.result.by = compactLayout.by; offer(m.result); return; }
         w.busy = false;
         if (m.type === 'compacted') { const cl = compactLayout; compacting = false; compactLayout = null; quietAt = now(); if (m.result) { if (cl && cl.by && !m.result.by) m.result.by = cl.by; offer(m.result); } }
@@ -287,7 +333,8 @@ function runOne(job, o) { // o: {seed, timeMs, threads, sparrow, log}; resolves 
       spOff = true; sp.failed = why;
       const k = spW.length;
       for (const w of spW.splice(0)) w.terminate();
-      for (let i = 0; i < k; i++) addNest(workers.length);
+      if (!adapt) for (let i = 0; i < k; i++) addNest(workers.length);
+      else { targets.sparrow = 0; if (alloc) alloc.setTechs(techs()); }
       pump();
     };
     // sparrow: the scheduling of the app (SparrowBridge.createDriver)
@@ -301,11 +348,41 @@ function runOne(job, o) { // o: {seed, timeMs, threads, sparrow, log}; resolves 
       seed: () => SB.seedFor(spBase, spSeq++),
       trivial: () => ga.trivial,
       now,
+      maxRun: () => (adapt && alloc ? Allocator.maxRun(alloc, targets) : 0),
     }, { methods: o.methods }) : null;
+    // overlap and separate: the scheduling of the app (Separate.createDriver)
+    const sepD = o.separate !== false && !Separate.usable(bj) ? Separate.createDriver(bj, {
+      best: () => (best ? { layout: best } : null),
+      offer: (l) => offer(l),
+      post: (w, m) => { if (o.log) console.log(`    [${(now() / 1000).toFixed(0)} s] w${w.index} separate ${m.task.kind} sheet ${m.task.k}: ${m.task.extras.length} extra units`); w.postMessage(m); },
+      pump: () => pump(),
+      now,
+      seed: () => Math.floor(Math.random() * 1e9),
+      quietFor: () => now() - searchAt,
+      compacting: () => compacting || !!compactQueue,
+      sparrowActive: () => !!driver && !spOff && spW.length > 0,
+      event: (e) => { if (o.log && e.type === 'end') console.log(`    [${(now() / 1000).toFixed(0)} s] w${e.worker} separate ${e.kind} sheet ${e.k} ${e.ok ? 'OK' : 'nothing'}`); },
+      cap: adapt ? () => targets.separate | 0 : undefined,
+    }) : null;
+    const techs = () => ['search'].concat(sepD ? ['separate'] : [], driver && !spOff ? ['sparrow'] : []);
+    alloc = Allocator.create({ techs: techs(), total: o.threads, now: 0 }); // (without adaptive threads it only measures: the average threads per technique)
+    const allocTick = () => {
+      alloc.setTechs(techs());
+      alloc.sample(now(), { search: workers.filter((w) => w.busy && !w.sep).length, separate: workers.filter((w) => w.sep).length, sparrow: spW.filter((w) => w.busy).length });
+      if (!adapt) return;
+      const T = alloc.update(now(), { separate: !!sepD && sepD.hasWork(workers), sparrow: !!driver && !spOff && (spW.length === 0 || driver.mode === 'single' || driver.waiting(spW)) });
+      targets = Allocator.capSparrow(Object.assign({ search: 0, separate: 0, sparrow: 0 }, T), spMax, !!sepD);
+      if (driver && !spOff) while (spW.length < Math.min(spMax, targets.sparrow)) addSparrow(spW.length);
+    };
+    const ticker = setInterval(() => { if (!done) { allocTick(); pump(); } }, 500);
     const pump = () => {
       if (done) return;
       if (now() >= o.timeMs) { finishRun(); return; }
-      if (driver) driver.pump(spW);
+      if (driver) {
+        let room = targets.sparrow - spW.filter((w) => w.busy).length; // (adaptive: the busy workers and as many free ones as sparrow may use)
+        driver.pump(adapt ? spW.filter((w) => w.busy || !w.ready || room-- > 0) : spW);
+      }
+      let room = adapt ? (targets.search | 0) - workers.filter((x) => x.busy && !x.sep).length : Infinity;
       if (best && best.sheets.length > 1) {
         if (now() - bestAt > 8000 && (pump.promotedAt === undefined || pump.promotedAt < bestAt || now() - pump.promotedAt > 20000)) {
           pump.promotedAt = now();
@@ -314,29 +391,31 @@ function runOne(job, o) { // o: {seed, timeMs, threads, sparrow, log}; resolves 
         if (!compactQueue && !compacting && now() - quietAt > 8000) { compactQueue = best; quietAt = now(); }
       }
       if (compactQueue && !compacting) {
-        const w = workers.find((x) => !x.busy);
+        const w = room > 0 ? workers.find((x) => !x.busy) : null;
         if (w) {
-          w.busy = true; compacting = true;
+          room--; w.busy = true; compacting = true;
           const layout = compactQueue; compactQueue = null; compactLayout = layout;
           w.postMessage({ type: 'compact', job: ++seq, layout, sheetQueue: job.queue, budget: Math.max(200, Math.min(10000, 1500 + 60 * job.instances.length, o.timeMs - now())) });
         }
       }
+      if (sepD) sepD.pump(workers);
       for (const w of workers) {
         if (w.busy) continue;
+        if (room <= 0) break;
         const ind = ga.population.find((p) => p.fitness === undefined && !p.running);
         if (!ind) break;
-        ind.running = true; w.busy = true;
+        ind.running = true; w.busy = true; room--;
         const id = ++seq;
         pending.set(id, ind);
         w.postMessage({ type: 'eval', job: id, order: ind.order.map((i) => (ind.sp && ind.sp[i] ? { id: i, t: job.instances[i].t, r: ind.rot[i] || 0, s: 1 } : { id: i, t: job.instances[i].t, r: ind.rot[i] || 0 })), sheetQueue: job.queue, pat: ind.pat });
       }
       if (ga.population.every((p) => p.fitness !== undefined)) {
-        if (ga.trivial) { if (!compactQueue && !compacting && !workers.some((w) => w.busy) && !(driver && driver.waiting(spW))) finishRun(); return; }
+        if (ga.trivial) { if (!compactQueue && !compacting && !workers.some((w) => w.busy) && !(driver && (adapt && !spW.length ? true : driver.waiting(spW))) && !(sepD && (adapt ? sepD.hasWork(workers) : sepD.waiting(workers)))) finishRun(); return; }
         ga.next(); pump();
       }
     };
     for (let i = 0; i < split.nest; i++) addNest(i);
-    for (let i = 0; i < split.sparrow; i++) {
+    const addSparrow = (i) => {
       const w = new Worker(__filename, { workerData: { kind: 'sparrow', data: { types: job.types, sheets: job.sheets, cfg, counts: job.counts }, seed: o.seed * 211 + i }, execArgv: ['--no-warnings'] });
       w.busy = false; w.ready = false; w.index = i; w.runs = 0; w.noFit = 0; w.improved = false;
       w.on('message', (m) => {
@@ -352,7 +431,8 @@ function runOne(job, o) { // o: {seed, timeMs, threads, sparrow, log}; resolves 
       });
       w.on('error', (e) => stopSparrow(String(e && e.message || e)));
       spW.push(w);
-    }
+    };
+    if (!adapt) for (let i = 0; i < split.sparrow; i++) addSparrow(i);
     const guard = setInterval(() => { if (!done && best && now() >= o.timeMs + 15000) finishRun(); }, 1000); // a compaction that overruns
     pump();
   });
@@ -362,11 +442,12 @@ function runOne(job, o) { // o: {seed, timeMs, threads, sparrow, log}; resolves 
 async function main() {
   const args = process.argv.slice(2);
   const opt = (k, d) => { const a = args.find((x) => x.startsWith('--' + k + '=')); return a ? a.slice(k.length + 3) : d; };
-  const timeS = +opt('time', 60), threads = +opt('threads', Math.max(2, Math.min(os.cpus().length - 1, 8))), seed = +opt('seed', 1000), mode = opt('sparrow', 'compare'), log = args.includes('--log');
+  const timeS = +opt('time', 60), threads = +opt('threads', Math.max(2, Math.min(os.cpus().length - 1, 8))), seed = +opt('seed', 1000), mode = opt('sparrow', 'compare'), sepOpt = opt('separate', 'on'), adOpt = opt('adaptive', 'on'), log = args.includes('--log');
   if (!['compare', 'on', 'off'].includes(mode)) { console.error('--sparrow=compare|on|off'); process.exit(1); }
   const which = args.filter((a) => !a.startsWith('--'));
   const names = !which.length || which.includes('all') ? NAMES : which.includes('multi') ? MULTI_NAMES : which;
-  console.log(`time ${timeS} s per run, ${threads} threads in all, seed ${seed}, sparrow ${mode}${args.includes('--fill') ? ', fill all holes' : ''}`);
+  if (!['on', 'off'].includes(sepOpt) || !['on', 'off'].includes(adOpt)) { console.error('--separate=on|off --adaptive=on|off'); process.exit(1); }
+  console.log(`time ${timeS} s per run, ${threads} threads in all, seed ${seed}, sparrow ${mode}, separate ${sepOpt}, adaptive ${adOpt}${opt('zones', '') ? ', zones ' + opt('zones', '') : ''}${args.includes('--fill') ? ', fill all holes' : ''}`);
   const rows = [];
   for (const name of names) {
     const job = jobOf(name);
@@ -376,31 +457,33 @@ async function main() {
     const s0 = job.sheets[job.queue[0]];
     console.log(`\n== ${name}: ${job.instances.length} parts (${job.types.length} types), ${job.queue.length} x sheet ${s0.bbW.toFixed(0)} x ${s0.bbH.toFixed(0)}, placement ${job.cfg.placement}, spacing ${job.cfg.spacing}, margin ${job.cfg.margin}, rotations ${job.cfg.rotations}, part area ${(100 * netAll / (s0.bbW * s0.bbH)).toFixed(0)}% of the first sheet; sparrow: ${md.mode ? md.mode + ' mode, ' + SB.threadSplit(threads).sparrow + ' of ' + threads + ' threads' : 'not applicable (' + md.why + ')'}`);
     const vopt = opt('variants', '');
-    const names2 = vopt ? vopt.split(',') : (mode === 'compare' ? ['off', 'worst'] : [mode === 'on' ? 'worst' : 'off']);
+    const names2 = vopt ? vopt.split(',') : (mode === 'compare' ? ['off', 'app'] : [mode === 'on' ? 'app' : 'off']);
     for (const vn of names2) {
-      const on = vn !== 'off', methods = { off: {}, fill: { fill: true, worst: false, strip: false }, strip: { fill: false, worst: false, strip: true }, both: { fill: true, worst: false, strip: true }, worst: { fill: false, worst: true, strip: true }, 'worst-nostrip': { fill: false, worst: true, strip: false } }[vn];
+      let on = vn !== 'off', na = false;
+      const methods = { off: {}, app: {}, fill: { fill: true, worst: false, strip: false }, strip: { fill: false, worst: false, strip: true }, both: { fill: true, worst: false, strip: true }, worst: { fill: false, worst: true, strip: true }, 'worst-nostrip': { fill: false, worst: true, strip: false } }[vn];
       if (!methods) { console.error('unknown variant ' + vn); process.exit(1); }
+      if (on && !md.mode && vn === 'app') { on = false; na = true; } // (as the app: where sparrow cannot work, the job runs without it)
       if (on && !md.mode) { console.log('  sparrow on: skipped (not applicable)'); continue; }
-      if (on && md.mode === 'single' && vn !== 'worst' && vn !== 'both') continue;
-      const r = await runOne(job, { seed, timeMs: timeS * 1000, threads, sparrow: on, log, methods });
+      if (on && md.mode === 'single' && vn !== 'worst' && vn !== 'both' && vn !== 'app') continue;
+      const r = await runOne(job, { seed, timeMs: timeS * 1000, threads, sparrow: on, separate: sepOpt === 'on', adaptive: adOpt === 'on', log, methods });
       if (opt('dump', '')) { fs.mkdirSync(opt('dump', ''), { recursive: true }); fs.writeFileSync(path.join(opt('dump', ''), `${name}-${vn}-${seed}.json`), JSON.stringify(r.layout)); }
       const L = r.layout, v = validate(job, L);
       const placed = job.instances.length - L.unplaced.length;
-      const by = on ? (L.by === 'sparrow' ? 'sparrow' : 'nest') : 'nest';
+      const by = L.by === 'sparrow' ? 'sparrow' : L.by === 'separate' ? 'separate' : 'nest';
       const ps = v.perSheet, lastS = ps[ps.length - 1], earlier = ps.slice(0, -1);
       const fillEarlier = earlier.length ? earlier.reduce((a, x) => a + x.fill, 0) / earlier.length : null;
-      const row = { name, variant: on ? (vn === 'both' ? 'sparrow on' : 'sparrow ' + vn) : 'sparrow off', effStart: r.startEff, effEnd: r.endEff, placed, total: job.instances.length, sheets: L.sheets.length, used: v.used, lastUsed: lastS ? lastS.used : 0, fillEarlier, unplaced: L.unplaced.length, fitness: L.fitness, util: utilisation(L, job), at: r.bestAt, by, valid: v.ok };
+      const row = { name, variant: (on ? (vn === 'both' ? 'sparrow on' : 'sparrow ' + vn) : na ? 'sparrow n/a' : 'sparrow off') + (sepOpt === 'on' ? ' +sep' : ' -sep') + (adOpt === 'on' ? ' +ad' : ' -ad'), sep: r.sep, avg: r.avg, effStart: r.startEff, effEnd: r.endEff, placed, total: job.instances.length, sheets: L.sheets.length, used: v.used, lastUsed: lastS ? lastS.used : 0, fillEarlier, unplaced: L.unplaced.length, fitness: L.fitness, util: utilisation(L, job), at: r.bestAt, by, valid: v.ok };
       rows.push(row);
-      console.log(`  ${row.variant.padEnd(10)} placed ${placed}/${row.total}  sheets ${row.sheets}  last sheet used ${row.lastUsed.toFixed(1)} mm  fill of earlier sheets ${fillEarlier === null ? '-' : (100 * fillEarlier).toFixed(1) + '%'}  unplaced ${row.unplaced}  fitness ${L.fitness.toFixed(3)}  material use ${(100 * row.util).toFixed(1)}%  last improvement ${row.at.toFixed(1)} s  best by ${by}  gens ${r.gens} evals ${r.evals}` +
-        (on ? `  [sparrow ${r.mode}: ${r.split.sparrow} threads, ${r.sp.runs} runs, ${r.sp.adopted} layouts adopted${r.mode === 'multi' ? ', tasks ' + r.sp.okTasks + '/' + r.sp.tasks + ' ok ' + JSON.stringify(r.sp.kinds) + ', merged ' + r.sp.merged : ''}${r.sp.failed ? ', STOPPED: ' + r.sp.failed : ''}]` : ''));
+      console.log(`  ${row.variant.padEnd(18)} placed ${placed}/${row.total}  sheets ${row.sheets}  last sheet used ${row.lastUsed.toFixed(1)} mm  fill of earlier sheets ${fillEarlier === null ? '-' : (100 * fillEarlier).toFixed(1) + '%'}  unplaced ${row.unplaced}  fitness ${L.fitness.toFixed(3)}  material use ${(100 * row.util).toFixed(1)}%  last improvement ${row.at.toFixed(1)} s  best by ${by}  gens ${r.gens} evals ${r.evals}` +
+        (on ? `  [sparrow ${r.mode}: ${r.split.sparrow} threads, ${r.sp.runs} runs, ${r.sp.adopted} layouts adopted${r.mode === 'multi' ? ', tasks ' + r.sp.okTasks + '/' + r.sp.tasks + ' ok ' + JSON.stringify(r.sp.kinds) + ', merged ' + r.sp.merged : ''}${r.sp.failed ? ', STOPPED: ' + r.sp.failed : ''}]` : '') + (r.sep ? `  [separate: ${r.sep.ok} of ${r.sep.tasks} tasks gave a better layout]` : '') + `  [average threads: ${Object.entries(r.avg).map(([k, v]) => k + ' ' + v.toFixed(1)).join(', ')}]`);
       const pc = (a) => (a || []).map((x) => (x === null ? "-" : (100 * x).toFixed(1))).join(" / ");
       console.log(`             sheet efficiency (net area / sheet area, %) at the start: ${pc(row.effStart)}  at the end: ${pc(row.effEnd)}`);
       console.log(`             check (true outlines, ${ps.length} sheets): ${v.ok ? 'valid' : 'INVALID'}, smallest distance ${v.minDistance === null ? '> cut-off' : v.minDistance.toFixed(3) + ' mm'} (spacing ${job.cfg.spacing}), overlaps ${v.overlaps} (deepest crossing ${(1000 * v.maxDepth).toFixed(1)} um), outside margin ${v.outside}, ${v.checked} close pairs` + (v.errors.length ? '\n               ' + v.errors.join('\n               ') : ''));
     }
   }
   console.log('\nsummary (' + timeS + ' s, ' + threads + ' threads, seed ' + seed + ')');
-  console.log('  job          variant     placed   sheets  last used  earlier fill  unplaced  fitness      material use  last impr.  best by  valid');
-  for (const r of rows) console.log(`  ${r.name.padEnd(12)} ${r.variant.padEnd(10)}  ${`${r.placed}/${r.total}`.padEnd(7)}  ${String(r.sheets).padEnd(6)}  ${`${r.lastUsed.toFixed(1)} mm`.padEnd(9)}  ${(r.fillEarlier === null ? '-' : (100 * r.fillEarlier).toFixed(1) + '%').padEnd(12)}  ${String(r.unplaced).padEnd(8)}  ${r.fitness.toFixed(3).padEnd(11)}  ${`${(100 * r.util).toFixed(1)}%`.padEnd(12)}  ${`${r.at.toFixed(1)} s`.padEnd(9)}  ${r.by.padEnd(7)}  ${r.valid ? 'yes' : 'NO'}`);
+  console.log('  job          variant             placed   sheets  last used  earlier fill  unplaced  fitness      material use  last impr.  best by  valid');
+  for (const r of rows) console.log(`  ${r.name.padEnd(12)} ${r.variant.padEnd(18)}  ${`${r.placed}/${r.total}`.padEnd(7)}  ${String(r.sheets).padEnd(6)}  ${`${r.lastUsed.toFixed(1)} mm`.padEnd(9)}  ${(r.fillEarlier === null ? '-' : (100 * r.fillEarlier).toFixed(1) + '%').padEnd(12)}  ${String(r.unplaced).padEnd(8)}  ${r.fitness.toFixed(3).padEnd(11)}  ${`${(100 * r.util).toFixed(1)}%`.padEnd(12)}  ${`${r.at.toFixed(1)} s`.padEnd(9)}  ${r.by.padEnd(7)}  ${r.valid ? 'yes' : 'NO'}`);
   process.exit(rows.some((r) => !r.valid) ? 1 : 0);
 }
 if (require.main === module) main().catch((e) => { console.error(e); process.exit(1); });

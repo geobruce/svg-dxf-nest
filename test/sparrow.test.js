@@ -229,7 +229,7 @@ function roundTrip(name, job, layout, expect) {
     check(SB.reason(bridgeJob(many(10, { sparrow: false }))) !== null, 'setting off');
     check(SB.reason(bridgeJob(many(10, { sparrow: true }))) === null, 'setting on');
     check(SB.reason(bridgeJob(many(10, { trueShape: false }))) !== null, 'bounding boxes');
-    check(SB.reason(bridgeJob(many(10, null, { keepouts: [rect(10, 10, 100, 100)] }))) !== null, 'no-cut zones');
+    check(SB.reason(bridgeJob(many(10, null, { keepouts: [rect(80, 80, 160, 160)] }))) !== null, 'no-cut zones away from the ends'); // (a small one 100 mm from the start is fine now: see sparrow-zones.test.js)
     check(SB.reason(bridgeJob(many(10, null, { rings: [rect(400, 400), rect(50, 50, 100, 100).reverse()] }))) !== null, 'a sheet with a hole');
     check(SB.reason(bridgeJob(many(10, null, { rings: [[[0, 0], [400, 0], [400, 200], [200, 400], [0, 400]]] }))) !== null, 'a sheet that is no rectangle');
     check(SB.reason(bridgeJob(many(10, null, { rings: [[[0, 0], [400, 0], [380, 400], [0, 400]]] }))) !== null, 'a sheet that is a trapezium');

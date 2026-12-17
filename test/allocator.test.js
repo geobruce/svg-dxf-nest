@@ -1,0 +1,95 @@
+// adaptive threads (js/allocator.js): the leader gets more, a stall hands threads over, the minimum is kept, few threads, a technique removed.
+// A fake clock: nothing here waits.
+const Allocator = require('../js/allocator.js');
+let bad = 0;
+const check = (ok, ...a) => { if (!ok) { bad++; console.log('FAIL', ...a); } return ok; };
+const sum = (t) => Object.values(t).reduce((a, b) => a + b, 0);
+// runs the allocator for `secs` seconds; gain(t, tech) -> fitness gain of that second (0: nothing found)
+function simulate(A, from, secs, gain, work) {
+  let T = null, tg = A.targets();
+  for (let t = from; t < from + secs * 1000; t += 1000) {
+    const busy = Object.assign({}, tg);
+    A.sample(t, busy);
+    for (const tech of Object.keys(tg)) { const g = gain(t, tech, tg[tech]); if (g > 0) A.credit(tech, g, 1e6, t); }
+    tg = T = A.update(t, work);
+  }
+  return T;
+}
+{
+  // 8 threads, three techniques; the first layout at t = 0
+  const A = Allocator.create({ techs: ['search', 'separate', 'sparrow'], total: 8, now: 0 });
+  check(A.update(0).search === 8, 'before the first layout: the search has every thread');
+  A.start(1000);
+  let T = A.update(1500);
+  check(T.search === 8, 'the first 2 s: the search keeps all threads', JSON.stringify(T));
+  // separate finds something every second, the search a little less often, sparrow nothing
+  T = simulate(A, 3000, 20, (t, tech, n) => (tech === 'separate' ? 2000 : tech === 'search' && (t / 1000) % 4 === 0 ? 1000 : 0));
+  check(sum(T) === 8, 'the threads are all given out', JSON.stringify(T));
+  check(T.separate > T.search && T.separate >= 3, 'the leader (separate) has the most threads', JSON.stringify(T));
+  check(T.search >= 1 && T.sparrow >= 1 && T.separate >= 1, 'everyone keeps one thread', JSON.stringify(T));
+  // separate stalls (no more gains for a while), the search keeps finding: the threads move to it, step by step
+  let prev = T.separate, steps = 0, T2 = T;
+  for (let t = 23000; t < 60000; t += 1000) {
+    A.sample(t, T2); if ((t / 1000) % 2 === 0) A.credit('search', 3000, 1e6, t);
+    T2 = A.update(t);
+    if (T2.separate < prev) steps++;
+    check(prev - T2.separate <= 2, 'smooth: at most a quarter of the threads per step', prev, T2.separate);
+    prev = T2.separate;
+  }
+  check(T2.search > T2.separate && T2.search >= 4 && steps >= 2, 'a stall hands the threads over (in steps)', JSON.stringify(T2), steps);
+  check(sum(T2) === 8 && T2.separate >= 1 && T2.sparrow >= 1, 'minimum kept', JSON.stringify(T2));
+}
+{
+  // all stall: equal shares, the odd thread goes round
+  const A = Allocator.create({ techs: ['search', 'separate', 'sparrow'], total: 8, now: 0 });
+  A.start(0);
+  const seen = new Set();
+  let T;
+  for (let t = 1000; t < 120000; t += 1000) { A.sample(t, T || { search: 8 }); T = A.update(t); if (t > 90000) seen.add(Object.keys(T).find((k) => T[k] === 3) || ''); }
+  check(sum(T) === 8 && Math.max(...Object.values(T)) - Math.min(...Object.values(T)) <= 1, 'all stalled: equal shares', JSON.stringify(T));
+  check(seen.size >= 2, 'all stalled: the odd thread goes round', [...seen].join(','));
+}
+{
+  // few threads: fewer than techniques
+  const A = Allocator.create({ techs: ['search', 'separate', 'sparrow'], total: 2, now: 0 });
+  A.start(0);
+  const got = new Set();
+  let T;
+  for (let t = 1000; t < 80000; t += 1000) {
+    A.sample(t, T || { search: 2 }); if (t % 5000 === 0) A.credit('search', 100, 1e6, t);
+    T = A.update(t);
+    check(sum(T) === 2, 'two threads are given out', JSON.stringify(T));
+    if (t > 3000) for (const k of Object.keys(T)) if (T[k] > 0) got.add(k);
+  }
+  check(got.has('search') && got.has('separate') && got.has('sparrow'), 'with fewer threads than techniques everyone gets turns', [...got].join(','));
+  const B = Allocator.create({ techs: ['search', 'separate'], total: 1, now: 0 });
+  B.start(0);
+  const g1 = new Set();
+  for (let t = 1000; t < 40000; t += 1000) { B.sample(t, { search: 1 }); const x = B.update(t); g1.add(Object.keys(x).find((k) => x[k] === 1)); }
+  check(g1.size === 2, 'one thread: the two techniques take turns', [...g1].join(','));
+}
+{
+  // a technique with nothing to try gets none, a removed one is gone; one technique alone has everything
+  const A = Allocator.create({ techs: ['search', 'separate', 'sparrow'], total: 6, now: 0 });
+  A.start(0);
+  let T;
+  for (let t = 1000; t < 30000; t += 1000) { A.sample(t, T || { search: 6 }); T = A.update(t, { separate: false }); }
+  check(T.separate === 0 && sum(T) === 6 && T.search >= 1 && T.sparrow >= 1, 'no work: no threads, the others share them', JSON.stringify(T));
+  A.setTechs(['search']);
+  for (let t = 30000; t < 40000; t += 1000) { A.sample(t, T); T = A.update(t); }
+  check(T.search === 6 && !T.sparrow, 'only the search is left: all threads', JSON.stringify(T));
+  const S = Allocator.create({ techs: ['search'], total: 4, now: 0 });
+  S.start(0);
+  check(S.update(10000).search === 4, 'one technique alone');
+  // one big gain (unplaced part) wins; the first seconds do not hold the lead
+  const C = Allocator.create({ techs: ['search', 'separate', 'sparrow'], total: 8, now: 0 });
+  C.start(0);
+  let U;
+  for (let t = 1000; t < 10000; t += 1000) { C.sample(t, U || { search: 8 }); C.credit('search', 5e5, 1e6, t); U = C.update(t); }
+  for (let t = 10000; t < 70000; t += 1000) { C.sample(t, U); if (t % 3000 === 0) C.credit('sparrow', 2e3, 1e6, t); U = C.update(t); }
+  check(U.sparrow >= U.search, 'the early gains of the search have decayed after a minute', JSON.stringify(U));
+  const avg = C.average(70000);
+  check(Math.abs(avg.search + avg.separate + avg.sparrow - 8) < 0.5, 'average threads add up to the total', JSON.stringify(avg));
+}
+console.log(bad ? bad + ' FAILED' : 'allocator: all ok');
+process.exit(bad ? 1 : 0);
