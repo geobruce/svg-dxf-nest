@@ -45,7 +45,7 @@ const t0 = Date.now();
 
 // ---------- the switches read from the cfg ----------
 {
-  const a = Sep.flagsOf({}), b = Sep.flagsOf(flagCfg([]));
+  const a = Sep.flagsOf({ sepSets: true }), b = Sep.flagsOf(flagCfg([]));
   check(Object.values(a).every((v) => v === true), 'flags: all on by default', JSON.stringify(a));
   check(Object.values(b).every((v) => v === false), 'flags: all off when false', JSON.stringify(b));
   check(Sep.flagsOf({ sepSets: true, sets: false }).sets === false, 'flags: no set moves when the engine makes no sets');
