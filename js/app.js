@@ -2608,11 +2608,16 @@
     }
     const el = $('view');
     if (el.clientWidth < 2 || el.clientHeight < 2) return false; // not on screen: fitted when it is shown
-    const ar = el.clientWidth / Math.max(1, el.clientHeight);
+    // a bottom sheet (the sheet editor on a phone) covers the lower part of the drawing: fit into what stays visible
+    let inset = 0;
+    const sp = SheetEditor.isOpen() ? document.querySelector('.se-panel') : null;
+    if (sp && getComputedStyle(sp).position === 'fixed' && sp.getBoundingClientRect().width >= el.clientWidth * 0.9) inset = Math.min(el.clientHeight * 0.7, Math.max(0, el.getBoundingClientRect().bottom - sp.getBoundingClientRect().top));
+    const eh = Math.max(1, el.clientHeight - inset);
+    const ar = el.clientWidth / eh;
     const pad = Math.max(w, h) * 0.04;
     let vw = w + 2 * pad, vh = h + 2 * pad + Math.max(w, h) * 0.06;
     if (vw / vh < ar) vw = vh * ar; else vh = vw / ar;
-    viewBox = { x: w / 2 - vw / 2, y: h / 2 - vh / 2 - Math.max(w, h) * 0.02, w: vw, h: vh };
+    viewBox = { x: w / 2 - vw / 2, y: h / 2 - vh / 2 - Math.max(w, h) * 0.02, w: vw, h: vh * el.clientHeight / eh };
     applyView();
   }
   function applyView() { $('view').setAttribute('viewBox', `${viewBox.x} ${viewBox.y} ${viewBox.w} ${viewBox.h}`); if (viewHook) viewHook(); }
@@ -2677,7 +2682,10 @@
     };
     el.addEventListener('pointerup', end); el.addEventListener('pointercancel', end);
     // refit when the drawing area changes size (window resize, rotating the phone, a panel opening), unless the user zoomed
-    const refit = () => { if ((best || shownLayout) && !(run && run.userView) && !SheetEditor.isOpen()) fit(); };
+    const refit = () => {
+      if (SheetEditor.isOpen()) { const e = SheetEditor.current(); if (e) fit(e.w, e.h); return; }
+      if ((best || shownLayout) && !(run && run.userView)) fit();
+    };
     if (window.ResizeObserver) { let raf = 0; new ResizeObserver(() => { cancelAnimationFrame(raf); raf = requestAnimationFrame(refit); }).observe(el); }
     else window.addEventListener('resize', refit);
   })();
@@ -3593,6 +3601,8 @@
   let toastTimer = null;
   function toast(msg) {
     const t = $('toast'); t.textContent = msg; t.hidden = false;
+    const hb = document.querySelector('header.topbar'); if (hb) t.style.setProperty('--toast-top', Math.round(hb.getBoundingClientRect().bottom + 8) + 'px'); // phones: under the top bar
+    if (!t.dataset.tap) { t.dataset.tap = '1'; t.addEventListener('click', () => { t.hidden = true; }); }
     clearTimeout(toastTimer); toastTimer = setTimeout(() => (t.hidden = true), 4500);
   }
   // s: text, or a function that builds the text (re-run when the language changes)

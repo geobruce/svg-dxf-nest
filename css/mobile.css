@@ -43,6 +43,9 @@ body { display: flex; flex-direction: column; }
   .gm-mini { display: none; }
   .gm-nav label { margin-left: 0; }
   .se-panel { position: fixed; left: 0; right: 0; top: auto; bottom: 0; width: auto; max-height: 36vh; border-radius: 12px 12px 0 0; z-index: 20; padding-bottom: calc(10px + env(safe-area-inset-bottom)); box-shadow: 0 -4px 16px rgba(0,0,0,.18); }
+  /* toasts: top, under the bar, never over a bottom sheet or the buttons below; tap to dismiss */
+  .toast { top: var(--toast-top, 8px); bottom: auto; left: 8px; right: 8px; transform: none; max-width: none; z-index: 40; cursor: pointer; }
+  .lang-toggle { order: -1; }
   .restart-box { max-width: calc(100vw - 24px); }
 
   /* tour: a bottom sheet so the page stays visible */
@@ -92,6 +95,9 @@ body { display: flex; flex-direction: column; }
   .center { min-height: 0; }
   .center main { min-height: 0; }
   .run-bar:empty, .compare:empty { display: none; }
+  .toast { top: var(--toast-top, 8px); bottom: auto; left: 8px; right: 8px; transform: none; max-width: none; z-index: 40; }
+  .lang-toggle { order: -1; }
+  .se-panel { position: fixed; top: 46px; bottom: 0; right: 0; left: auto; width: min(320px, 42vw); max-height: none; border-radius: 0; z-index: 20; box-shadow: -2px 0 10px rgba(0,0,0,.12); }
   .stats { display: none; } /* the same numbers are in the panel */
   .tour { max-height: 70vh; left: auto !important; right: 8px !important; width: min(380px, 55vw); }
 }
