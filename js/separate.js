@@ -52,10 +52,10 @@
   const BREAK_SET = 0.2; // chance per try that one set is broken up (its parts move alone)
   let PF = null;         // the profiler (debug mode, see _profile)
 
-  // the five switches of this step (all on unless the cfg flag is false; sepSets is off unless it is true)
+  // the five switches of this step (all off unless the cfg flag is true: measured on 2 seeds, none of them helped reliably)
   function flagsOf(cfg) {
     cfg = cfg || {};
-    return { holes: cfg.sepHoles !== false, swap: cfg.sepSmartSwap !== false, fine: cfg.sepFine !== false, sets: cfg.sepSets === true && cfg.sets !== false, goal: cfg.sepGoal !== false };
+    return { holes: cfg.sepHoles === true, swap: cfg.sepSmartSwap === true, fine: cfg.sepFine === true, sets: cfg.sepSets === true && cfg.sets !== false, goal: cfg.sepGoal === true };
   }
 
   // small seeded random numbers
