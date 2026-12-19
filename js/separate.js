@@ -52,10 +52,10 @@
   const BREAK_SET = 0.2; // chance per try that one set is broken up (its parts move alone)
   let PF = null;         // the profiler (debug mode, see _profile)
 
-  // the five switches of this step (all on unless the cfg flag is false)
+  // the five switches of this step (all off unless the cfg flag is true: measured on 2 seeds, none of them helped reliably)
   function flagsOf(cfg) {
     cfg = cfg || {};
-    return { holes: cfg.sepHoles !== false, swap: cfg.sepSmartSwap !== false, fine: cfg.sepFine !== false, sets: cfg.sepSets !== false && cfg.sets !== false, goal: cfg.sepGoal !== false };
+    return { holes: cfg.sepHoles === true, swap: cfg.sepSmartSwap === true, fine: cfg.sepFine === true, sets: cfg.sepSets === true && cfg.sets !== false, goal: cfg.sepGoal === true };
   }
 
   // small seeded random numbers
@@ -106,6 +106,7 @@
     const ext2 = (B, x, y) => (ax ? x + B.bb.maxX : y + B.bb.maxY); // along the other axis
     let lim2 = Infinity;                                 // sepGoal, box: the other axis may not get longer than this
     const R = (n) => Math.floor(rnd() * n);
+    const LEGACY = !!(core.cfg && core.cfg._sepLegacy); // hidden: the cost as it was before the speed-ups (only for the test that compares both)
     const pairNfp = F.holes ? (A, B) => core.nfp(A, B) : (A, B) => core.outerNfp(A, B); // (holes free, or closed as before)
     const angsCache = new Map(), freeMap = new Map();
     // may the part turn freely (no grain, no rotation list of its own): the fine angles and small turns are for these only
@@ -149,6 +150,95 @@
       return P;
     }
     const partsOf = (u) => partsFor(u, u.B);
+    // the pair NFP of (A, B) with its flat edge array and box, remembered for this search (a task): {E, x0, y0, x1, y1}
+    const pairMemo = new Map();
+    function pairInfo(A, B) {
+      const key = A.uid * 67108864 + B.uid;
+      let r = pairMemo.get(key);
+      if (!r) {
+        if (pairMemo.size > 100000) pairMemo.clear();
+        const E = flat(pairNfp(A, B));
+        let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+        for (let k = 0; k < E.length; k += 2) { const X = E[k], Y = E[k + 1]; if (X < x0) x0 = X; if (X > x1) x1 = X; if (Y < y0) y0 = Y; if (Y > y1) y1 = Y; }
+        r = { E, x0, y0, x1, y1 };
+        pairMemo.set(key, r);
+      }
+      return r;
+    }
+    // depth of (x, y) in the pair NFP, or -Infinity when the point is further than GAP outside its box (it could not count: depth < -GAP)
+    function pairDepth(A, B, x, y) {
+      const r = pairInfo(A, B);
+      if (x < r.x0 - GAP || x > r.x1 + GAP || y < r.y0 - GAP || y > r.y1 + GAP) return -Infinity;
+      return depthG(r.E, x, y, 0);
+    }
+    // depth with an index (y-bands for the crossing test, edge boxes for pruning), the same value as depth() wherever a caller uses it:
+    // mode 0 (a pair NFP): exact when inside or less than GAP outside, else -Infinity; mode 1 (the sheet region): exact when outside or less
+    // than GAP inside, else GAP. The nearest point (NX, NY) is set whenever the value is exact.
+    function edgeIndex(E) {
+      if (E._ix) return E._ix;
+      const ne = E.length >> 2, box = new Float64Array(ne * 4);
+      let y0 = Infinity, y1 = -Infinity;
+      for (let e = 0, k = 0; e < ne; e++, k += 4) {
+        const ax_ = E[k], ay = E[k + 1], bx = E[k + 2], by = E[k + 3];
+        box[k] = Math.min(ax_, bx); box[k + 1] = Math.min(ay, by); box[k + 2] = Math.max(ax_, bx); box[k + 3] = Math.max(ay, by);
+        if (box[k + 1] < y0) y0 = box[k + 1]; if (box[k + 3] > y1) y1 = box[k + 3];
+      }
+      const nb = Math.max(1, Math.min(64, ne >> 2)), inv = y1 > y0 ? nb / (y1 - y0) : 0, bi = (y) => Math.max(0, Math.min(nb - 1, Math.floor((y - y0) * inv)));
+      const cnt = new Int32Array(nb + 1);
+      for (let e = 0; e < ne; e++) for (let b = bi(box[e * 4 + 1]), t = bi(box[e * 4 + 3]); b <= t; b++) cnt[b + 1]++;
+      for (let b = 0; b < nb; b++) cnt[b + 1] += cnt[b];
+      const list = new Int32Array(cnt[nb]), fill = cnt.slice(0, nb);
+      for (let e = 0; e < ne; e++) for (let b = bi(box[e * 4 + 1]), t = bi(box[e * 4 + 3]); b <= t; b++) list[fill[b]++] = e;
+      return (E._ix = { ne, box, y0, y1, inv, nb, cnt, list, bi });
+    }
+    function depthG(E, x, y, mode) {
+      if (E.length < 96) { const v = depth(E, x, y); return mode === 0 ? (v > -GAP ? v : -Infinity) : (v < GAP ? v : GAP); }
+      const I = edgeIndex(E), box = I.box;
+      let inside = false;
+      if (y >= I.y0 && y <= I.y1) {
+        const b = I.bi(y);
+        for (let p = I.cnt[b], q = I.cnt[b + 1]; p < q; p++) {
+          const k = I.list[p] * 4, ax_ = E[k], ay = E[k + 1], bx = E[k + 2], by = E[k + 3];
+          if ((ay > y) !== (by > y) && x < (bx - ax_) * (y - ay) / (by - ay) + ax_) inside = !inside;
+        }
+      }
+      let m = (mode === 0 ? !inside : inside) ? GAP * GAP : Infinity, found = false;
+      for (let e = 0, k = 0; e < I.ne; e++, k += 4) {
+        const ex = x < box[k] ? box[k] - x : x > box[k + 2] ? x - box[k + 2] : 0, ey = y < box[k + 1] ? box[k + 1] - y : y > box[k + 3] ? y - box[k + 3] : 0;
+        if (ex * ex + ey * ey >= m) continue;
+        const ax_ = E[k], ay = E[k + 1], dx = E[k + 2] - ax_, dy = E[k + 3] - ay, l = dx * dx + dy * dy;
+        let t = l > 0 ? ((x - ax_) * dx + (y - ay) * dy) / l : 0;
+        t = t < 0 ? 0 : t > 1 ? 1 : t;
+        const px = ax_ + t * dx, py = ay + t * dy, d = (x - px) * (x - px) + (y - py) * (y - py);
+        if (d < m) { m = d; NX = px; NY = py; found = true; }
+      }
+      if (!found) return mode === 0 ? -Infinity : GAP;
+      m = Math.sqrt(m);
+      return inside ? m : -m;
+    }
+    // index of the unit boxes (a grid), valid only while separate() runs on this U
+    let IX = null;
+    const unitBox = (u) => { const P = partsOf(u), b = P ? P.bb : u.B.bb; return [u.x + b.minX, u.y + b.minY, u.x + b.maxX, u.y + b.maxY]; };
+    function ixCells(u) {
+      const [a, b, c, d] = unitBox(u), g = IX.g, out = [];
+      for (let cx = Math.floor(a / g); cx <= Math.floor(c / g); cx++) for (let cy = Math.floor(b / g); cy <= Math.floor(d / g); cy++) out.push(cx * 65537 + cy);
+      return out;
+    }
+    function ixPut(j) { const cs = ixCells(IX.U[j]); IX.cells[j] = cs; for (const c of cs) { let a = IX.map.get(c); if (!a) IX.map.set(c, (a = [])); a.push(j); } }
+    function ixDrop(j) { for (const c of IX.cells[j]) { const a = IX.map.get(c); const p = a.indexOf(j); if (p >= 0) a.splice(p, 1); } }
+    function ixBuild(U) {
+      const ws = U.map((u) => { const b = unitBox(u); return Math.max(b[2] - b[0], b[3] - b[1]); }).sort((a, b) => a - b);
+      IX = { U, g: Math.max(20000, (ws[Math.floor(ws.length / 2)] || 0) * 1.5), map: new Map(), cells: new Array(U.length), stamp: new Int32Array(U.length), st: 0 };
+      for (let j = 0; j < U.length; j++) ixPut(j);
+    }
+    // the indices (ascending) of the units whose box may come within GAP of the box [a, b, c, d], or null (look at all)
+    function ixNear(a, b, c, d) {
+      const g = IX.g, x0 = Math.floor((a - GAP - 1) / g), x1 = Math.floor((c + GAP + 1) / g), y0 = Math.floor((b - GAP - 1) / g), y1 = Math.floor((d + GAP + 1) / g);
+      if ((x1 - x0 + 1) * (y1 - y0 + 1) > IX.U.length) return null;
+      const out = [], st = ++IX.st;
+      for (let cx = x0; cx <= x1; cx++) for (let cy = y0; cy <= y1; cy++) { const l = IX.map.get(cx * 65537 + cy); if (l) for (const j of l) if (IX.stamp[j] !== st) { IX.stamp[j] = st; out.push(j); } }
+      return out.sort((p, q) => p - q);
+    }
     // nearest point of the last depth call
     let NX = 0, NY = 0;
     // signed distance of (x, y) to the region: > 0 inside (distance to the edge), < 0 outside
@@ -180,7 +270,7 @@
         const PB = pt ? pt.B : B, px = pt ? x + pt.dx : x, py = pt ? y + pt.dy : y, reg = core.ifp(si, PB);
         if (!reg.length) return Infinity;
         let wd = 0, wx = 0, wy = 0;
-        const d = GAP - depth(flat(reg), px, py);
+        const d = GAP - (LEGACY ? depth(flat(reg), px, py) : depthG(flat(reg), px, py, 1));
         if (d > 0) { wd = d; wx = NX; wy = NY; }
         const ov = ext(PB, px, py) - L;
         if (ov > wd) { wd = ov; wx = ax ? px : px - ov; wy = ax ? py - ov : py; }
@@ -188,13 +278,15 @@
         if (wd > CLEAR) { c += wd * W[i * n + i]; if (det) det.push([i, wd, wx - (pt ? pt.dx : 0), wy - (pt ? pt.dy : 0), 1]); }
       }
       if (c >= cap) return c;
-      for (let j = 0; j < n; j++) {
+      const near = !LEGACY && IX && IX.U === U ? ixNear(x + bb.minX, y + bb.minY, x + bb.maxX, y + bb.maxY) : null, nn = near ? near.length : n;
+      for (let jj = 0; jj < nn; jj++) {
+        const j = near ? near[jj] : jj;
         if (j === i) continue;
         const u = U[j], Pj = partsOf(u), b = Pj ? Pj.bb : u.B.bb;
         if (x + bb.minX >= u.x + b.maxX + GAP || x + bb.maxX + GAP <= u.x + b.minX || y + bb.minY >= u.y + b.maxY + GAP || y + bb.maxY + GAP <= u.y + b.minY) continue;
         let q, qx, qy, side;
         if (!Pi && !Pj) {
-          q = depth(flat(pairNfp(u.B, B)), x - u.x, y - u.y) + GAP; qx = NX + u.x; qy = NY + u.y;
+          q = (LEGACY ? depth(flat(pairNfp(u.B, B)), x - u.x, y - u.y) : pairDepth(u.B, B, x - u.x, y - u.y)) + GAP; qx = NX + u.x; qy = NY + u.y;
         } else {
           q = -Infinity;
           const A = Pi || [{ B, dx: 0, dy: 0 }], Z = Pj || [{ B: u.B, dx: 0, dy: 0 }];
@@ -203,7 +295,7 @@
             for (const pj of Z) {
               const jb = pj.B.bb, ox = (x + pi.dx) - (u.x + pj.dx), oy = (y + pi.dy) - (u.y + pj.dy);
               if (ox + ib.minX >= jb.maxX + GAP || ox + ib.maxX + GAP <= jb.minX || oy + ib.minY >= jb.maxY + GAP || oy + ib.maxY + GAP <= jb.minY) continue;
-              const v = depth(flat(pairNfp(pj.B, pi.B)), ox, oy) + GAP;
+              const v = (LEGACY ? depth(flat(pairNfp(pj.B, pi.B)), ox, oy) : pairDepth(pj.B, pi.B, ox, oy)) + GAP;
               if (v > q) { q = v; qx = NX + u.x + pj.dx - pi.dx; qy = NY + u.y + pj.dy - pi.dy; }
             }
           }
@@ -298,7 +390,7 @@
           if (r[0] < best[0]) best = [r[0], r[1], r[2], B2];
         }
       }
-      if (best[0] < c0) { u.x = best[1]; u.y = best[2]; u.B = best[3]; return true; }
+      if (best[0] < c0) { const ix = IX && IX.U === U; if (ix) ixDrop(i); u.x = best[1]; u.y = best[2]; u.B = best[3]; if (ix) ixPut(i); return true; }
       return false;
     }
 
@@ -314,18 +406,25 @@
         if (st.weights) { const ix = new Map(U.map((u, i) => [u.id, i])); for (const [a, b, w] of st.weights) { const i = ix.get(a), j = ix.get(b); if (i !== undefined && j !== undefined) { W[i * n + j] = w; W[j * n + i] = w; } } }
       }
       const keep = () => { if (st) { const wl = []; for (let i = 0; i < n; i++) for (let j = i; j < n; j++) if (W[i * n + j] > 1.01) wl.push([U[i].id, U[j].id, Math.round(W[i * n + j] * 1000) / 1000]); wl.sort((x, y) => y[2] - x[2]); st.weights = wl.slice(0, 200); } };
+      if (!LEGACY) ixBuild(U);
+      try { return run(); } finally { IX = null; }
+      function run() {
+      let flags = null; // units that overlap something (kept from the pass at the end of each round; nothing moves in between)
       while (now() < until) {
         const bad = [];
-        for (let i = 0; i < n; i++) if (cost(U, i, U[i].B, U[i].x, U[i].y, L, W, 1e-9) > 0) bad.push(i);
+        if (flags && !LEGACY) { for (let i = 0; i < n; i++) if (flags[i]) bad.push(i); }
+        else for (let i = 0; i < n; i++) if (cost(U, i, U[i].B, U[i].x, U[i].y, L, W, 1e-9) > 0) bad.push(i);
         if (!bad.length) return true;
         for (let k = bad.length - 1; k > 0; k--) { const j = R(k + 1); const t = bad[k]; bad[k] = bad[j]; bad[j] = t; }
         for (const i of bad) { if (now() >= until) return false; move(U, i, L, W); }
         // the overlaps that are left, and the weights: the pairs that stay stuck get dearer
         let total = 0, worst = 0;
         const pairs = [];
+        flags = new Uint8Array(n);
         for (let i = 0; i < n; i++) {
           const D = [];
           cost(U, i, U[i].B, U[i].x, U[i].y, L, W, Infinity, D);
+          if (D.length) flags[i] = 1;
           for (const e of D) if (e[0] === i || e[0] > i) { pairs.push([i, e[0], e[1]]); total += e[1]; if (e[1] > worst) worst = e[1]; }
         }
         if (!pairs.length) return true;
@@ -336,9 +435,10 @@
       }
       keep();
       return false;
+      }
     }
-    if (PF) { depth = PF.fn('sep.depth', depth); cost = PF.fn('sep.search.cost', cost); refine = PF.fn('sep.refine', refine); move = PF.fn('sep.move', move); separate = PF.fn('sep.separate()', separate); }
-    return { separate, cost, anglesOf, ext, lo, S, partsOf, partsFor, isFree, setL2: (v) => { lim2 = v; } };
+    if (PF) { depth = PF.fn('sep.depth', depth); depthG = PF.fn('sep.depth', depthG); cost = PF.fn('sep.search.cost', cost); refine = PF.fn('sep.refine', refine); move = PF.fn('sep.move', move); separate = PF.fn('sep.separate()', separate); }
+    return { separate, cost, depth, depthG, flat, nearest: () => [NX, NY], anglesOf, ext, lo, S, partsOf, partsFor, isFree, setL2: (v) => { lim2 = v; } };
   }
 
   // ---------- units of a task ----------

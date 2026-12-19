@@ -14,7 +14,7 @@
   const DEFAULTS = {
     spacing: 2, margin: 2, rotations: 4, placement: 'auto', trueShape: true, partInPart: true, allRotations: false,
     workers: Math.max(1, Math.min(cores - 1, 16)), population: 10, mutation: 10, tolerance: 0.3, svgUnits: '0.2645833333',
-    merge: true, live: true, fillAngles: true, snug: false, sets: true, sepHoles: true, sepSmartSwap: true, sepFine: true, sepSets: true, sepGoal: true, debugMode: false, fillHoles: true, preRotate: true, seedDrawn: false, patterns: true, sparrow: true, largestFirst: false, edgeAlign: true, edgeMatch: false, allowMirror: false,
+    merge: true, live: true, fillAngles: true, snug: false, sets: true, sepHoles: false, sepSmartSwap: false, sepFine: false, sepSets: false, sepGoal: false, debugMode: false, fillHoles: true, preRotate: true, seedDrawn: false, patterns: true, sparrow: true, largestFirst: false, edgeAlign: true, edgeMatch: false, allowMirror: false,
     cutMode: 'off', cutGap: 2, skelGrid: 0, skelMax: 0, skelGap: 1, skelThin: false, thinTarget: 150, exportKeepouts: false, exportCuts: true, exportTexts: true,
     units: 'mm', exportInches: false,
     keepoutGap: null, // clearance between parts and no-cut zones; null = auto: max(part spacing, edge margin)
@@ -1222,7 +1222,7 @@
     trueShape: settings.trueShape, partInPart: settings.partInPart, tolerance: Math.max(0, +settings.tolerance || 0),
     placement: settings.placement, allRotations: settings.allRotations, snug: settings.snug, sets: settings.sets !== false, fillHoles: settings.fillHoles !== false, preRotate: settings.preRotate !== false, largestFirst: !!settings.largestFirst,
     edgeAlign: !!settings.edgeAlign, edgeMatch: !!settings.edgeMatch, seedDrawn: settings.seedDrawn !== false, patterns: settings.patterns !== false, sparrow: settings.sparrow !== false, separate: settings.separate !== false, adaptive: settings.adaptive !== false,
-    sepHoles: settings.sepHoles !== false, sepSmartSwap: settings.sepSmartSwap !== false, sepFine: settings.sepFine !== false, sepSets: settings.sepSets !== false, sepGoal: settings.sepGoal !== false,
+    sepHoles: settings.sepHoles === true, sepSmartSwap: settings.sepSmartSwap === true, sepFine: settings.sepFine === true, sepSets: settings.sepSets === true, sepGoal: settings.sepGoal === true,
     keepoutGap: settings.keepoutGap != null && settings.keepoutGap >= 0 ? +settings.keepoutGap : autoKeepoutGap(),
   });
   // Everything that decides what the search computes: parts (shape, quantity, orientation), sheets (size, quantity,
@@ -3667,7 +3667,7 @@
   const TESTED = {
     spacing: 2, margin: 5, rotations: 4, placement: 'auto', trueShape: true, partInPart: true,
     snug: true, sets: true, fillHoles: true, preRotate: true, seedDrawn: true, patterns: true, sparrow: true, allRotations: false, largestFirst: false, edgeAlign: false, edgeMatch: false, allowMirror: false, population: 10, mutation: 10, tolerance: 0.3,
-    sepHoles: true, sepSmartSwap: true, sepFine: true, sepSets: true, sepGoal: true,
+    sepHoles: false, sepSmartSwap: false, sepFine: false, sepSets: false, sepGoal: false,
   };
   const withTested = (o) => Object.assign({}, TESTED, o);
   const UD = { get digits() { return Units.isInch() ? 1 : 0; } };
