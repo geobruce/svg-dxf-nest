@@ -7,7 +7,6 @@ body { display: flex; flex-direction: column; }
 /* ---------- tablets and narrow windows ---------- */
 @media (max-width: 900px) {
   header.topbar { gap: 8px 10px; padding: 6px 10px; }
-  .top-tools { flex-wrap: wrap; row-gap: 4px; }
   .steps-nav { margin: 0; }
 }
 
@@ -21,12 +20,9 @@ body { display: flex; flex-direction: column; }
   .sn:not(.current) .sn-lbl { display: none; }
   .sn:not(.current) { padding-right: 3px; }
   .sn-line { flex: 1; min-width: 6px; max-width: 40px; }
-  /* tools: one scrollable row instead of pushing the page wider */
-  .top-tools { order: 4; flex: 1 0 100%; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch; padding-bottom: 2px; }
-  .top-tools::-webkit-scrollbar { display: none; }
-  .top-tools > * { flex: none; }
-  #btnDebugPkg { order: 9; }
-  .mode-toggle button, .unit-toggle button, .lang-toggle button, header.topbar button.ghost { min-height: 36px; padding-left: 12px; padding-right: 12px; }
+  .topbar .brand { margin-right: auto; }
+  .top-tools { order: 2; }
+  .settings-lbl { display: none; } /* the gear alone; its aria-label and title say Settings */
 
   /* touch targets */
   button { min-height: 40px; }
@@ -45,7 +41,6 @@ body { display: flex; flex-direction: column; }
   .se-panel { position: fixed; left: 0; right: 0; top: auto; bottom: 0; width: auto; max-height: 36vh; border-radius: 12px 12px 0 0; z-index: 20; padding-bottom: calc(10px + env(safe-area-inset-bottom)); box-shadow: 0 -4px 16px rgba(0,0,0,.18); }
   /* toasts: top, under the bar, never over a bottom sheet or the buttons below; tap to dismiss */
   .toast { top: var(--toast-top, 8px); bottom: auto; left: 8px; right: 8px; transform: none; max-width: none; z-index: 40; cursor: pointer; }
-  .lang-toggle { order: -1; }
   .restart-box { max-width: calc(100vw - 24px); }
 
   /* tour: a bottom sheet so the page stays visible */
@@ -86,9 +81,7 @@ body { display: flex; flex-direction: column; }
   .sn { padding-right: 8px; }
   .sn:not(.current) { padding-right: 3px; }
   .sn-line { width: 8px; }
-  .top-tools { order: 0; flex: 1 1 0; min-width: 0; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
-  .top-tools::-webkit-scrollbar { display: none; }
-  .top-tools > * { flex: none; }
+  .top-tools { order: 0; margin-left: auto; }
   body[data-screen=nest] #scrNest, body[data-screen=export] #scrNest { display: grid; grid-template-columns: minmax(0, 1fr) minmax(250px, 42vw); grid-template-rows: minmax(0, 1fr); overflow: hidden; }
   body[data-screen=nest] #scrNest > *, body[data-screen=export] #scrNest > * { flex: none; }
   .side { overflow-y: auto; border-top: 0; border-left: 1px solid var(--line); }
@@ -96,7 +89,6 @@ body { display: flex; flex-direction: column; }
   .center main { min-height: 0; }
   .run-bar:empty, .compare:empty { display: none; }
   .toast { top: var(--toast-top, 8px); bottom: auto; left: 8px; right: 8px; transform: none; max-width: none; z-index: 40; }
-  .lang-toggle { order: -1; }
   .se-panel { position: fixed; top: 46px; bottom: 0; right: 0; left: auto; width: min(320px, 42vw); max-height: none; border-radius: 0; z-index: 20; box-shadow: -2px 0 10px rgba(0,0,0,.12); }
   .stats { display: none; } /* the same numbers are in the panel */
   .tour { max-height: 70vh; left: auto !important; right: 8px !important; width: min(380px, 55vw); }
@@ -107,3 +99,51 @@ body { display: flex; flex-direction: column; }
   .se-h { r: 12; }
 }
 @media (prefers-reduced-motion: reduce) { * { scroll-behavior: auto !important; } .progress div { transition: none; } }
+
+/* ---------- settings menu (gear in the top bar) ---------- */
+.top-tools { position: relative; margin-left: auto; flex: none; }
+.settings-btn { display: inline-flex; align-items: center; gap: 7px; padding: 5px 12px; font-weight: 600; }
+.settings-btn[aria-expanded=true] { background: rgba(255,255,255,.16); }
+.settings-menu { position: absolute; right: 0; top: calc(100% + 8px); z-index: 35; width: 300px; max-height: calc(100vh - 80px); overflow-y: auto; background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 10px 34px rgba(0,0,0,.28); padding: 4px 14px 12px; }
+.sm-head { display: flex; align-items: center; justify-content: space-between; padding: 10px 0 4px; font-size: 16px; }
+.sm-x { width: 34px; height: 34px; padding: 0; font-size: 22px; line-height: 1; }
+.sm-group { padding: 10px 0 2px; border-top: 1px solid var(--line2); display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
+.sm-group:first-of-type { border-top: 0; }
+.sm-h { font-size: 11px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; color: #3d4547; }
+.sm-row { display: flex; gap: 8px; flex-wrap: wrap; }
+.settings-menu .mode-toggle, .settings-menu .unit-toggle, .settings-menu .lang-toggle { border-color: var(--line); background: var(--panel); }
+.settings-menu .mode-toggle button, .settings-menu .unit-toggle button, .settings-menu .lang-toggle button { color: var(--text); font-size: 14px; padding: 7px 14px; }
+.settings-menu .mode-toggle button + button, .settings-menu .unit-toggle button + button, .settings-menu .lang-toggle button + button { border-left-color: var(--line); }
+.settings-menu .mode-toggle button.on, .settings-menu .unit-toggle button.on, .settings-menu .lang-toggle button.on { background: var(--head); color: #fff; }
+.settings-menu .mode-toggle button:not(.on):hover, .settings-menu .unit-toggle button:not(.on):hover, .settings-menu .lang-toggle button:not(.on):hover { background: var(--sel-bg); color: var(--text); }
+.settings-menu button.ghost, header.topbar .settings-menu button.ghost { border-color: var(--line); color: var(--text); background: var(--panel); }
+.settings-menu button:disabled { opacity: .5; }
+header.topbar .settings-menu button.ghost:hover:not(:disabled) { background: var(--sel-bg); }
+.settings-menu .sm-x { border-color: transparent; }
+.settings-menu .tour-help { width: auto; padding: 7px 12px; font-size: 14px; font-weight: 500; }
+.settings-menu .hist-btn { font-size: 14px; padding: 7px 12px; margin: 0; }
+.sm-adv { align-self: flex-start; font-size: 13px; text-align: left; }
+.settings-menu .tour-help b { display: inline-flex; width: 20px; height: 20px; align-items: center; justify-content: center; border: 1px solid currentColor; border-radius: 50%; font-size: 12px; margin-right: 4px; }
+@media (max-width: 760px) {
+  .top-tools { position: static; }
+  .settings-menu { position: fixed; left: 0; right: 0; bottom: 0; top: auto; width: auto; max-height: 78vh; border-radius: 14px 14px 0 0; padding-bottom: calc(14px + env(safe-area-inset-bottom)); z-index: 50; }
+  .settings-menu button, .settings-menu .mode-toggle button { min-height: 42px; }
+  .sm-x { min-height: 40px; }
+}
+@media (max-height: 500px) and (max-width: 950px) { .settings-menu { top: 44px; max-height: calc(100vh - 52px); } }
+body.sm-open::after { content: ""; position: fixed; inset: 0; z-index: 34; background: transparent; }
+@media (max-width: 760px) { body.sm-open::after { background: rgba(17,24,39,.4); z-index: 49; } }
+.adv-search { width: 100%; margin: 0 0 10px; }
+.sm-debug[hidden] { display: none; }
+
+/* flex children keep their height: a button or select that shrinks lets its text spill over the next block (Firefox) */
+.files-pane > *, .detail-pane > *, .rail > *, .table-pane > :not(.ptable-wrap), .run-box > *, .psec, .side .panel > *, .center > * { flex-shrink: 0; }
+.center > main { flex-shrink: 1; }
+.drop-zone { flex: none; min-height: max-content; }
+/* style.css gives <aside> half the height below 800px (an old layout): the panes size themselves here */
+aside { height: auto; }
+main { min-height: 0; }
+.pc-seg button { white-space: nowrap; padding-left: 5px; padding-right: 5px; }
+.run-box .prog-chart:not(.act-panel) { bottom: auto !important; } /* style.css lifts a folded-log graph by 56px for the old floating layout */
+.pc-seg { flex: none; }
+.pc-head { flex-wrap: wrap; row-gap: 4px; }

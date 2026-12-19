@@ -871,4 +871,12 @@ I18n.add('fr', {
   'tour.export.body': "Cliquez sur <b>Exporter DXF</b> ou <b>Exporter SVG</b> pour télécharger les tôles imbriquées pour votre laser, plasma ou CNC.",
   'tour.finish.title': "Vos premières pièces sont imbriquées",
   'tour.finish.body': "C'est tout. Tout a tourné dans votre navigateur ; vos fichiers n'ont jamais quitté votre ordinateur. Cliquez sur <b>?</b> en haut pour refaire cette visite.",
+  'menu.settings': 'Réglages',
+  'menu.close': 'Fermer',
+  'menu.adv': 'Aller aux réglages avancés ↓',
+  'menu.history': 'Annuler et rétablir',
+  'menu.help': 'Aide',
+  'menu.debug': 'Rapport de bogue',
+  'adv.search': 'Rechercher un réglage',
+  'adv.search.none': 'Aucun réglage trouvé.',
 });
