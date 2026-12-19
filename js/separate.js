@@ -169,7 +169,52 @@
     function pairDepth(A, B, x, y) {
       const r = pairInfo(A, B);
       if (x < r.x0 - GAP || x > r.x1 + GAP || y < r.y0 - GAP || y > r.y1 + GAP) return -Infinity;
-      return depth(r.E, x, y);
+      return depthG(r.E, x, y, 0);
+    }
+    // depth with an index (y-bands for the crossing test, edge boxes for pruning), the same value as depth() wherever a caller uses it:
+    // mode 0 (a pair NFP): exact when inside or less than GAP outside, else -Infinity; mode 1 (the sheet region): exact when outside or less
+    // than GAP inside, else GAP. The nearest point (NX, NY) is set whenever the value is exact.
+    function edgeIndex(E) {
+      if (E._ix) return E._ix;
+      const ne = E.length >> 2, box = new Float64Array(ne * 4);
+      let y0 = Infinity, y1 = -Infinity;
+      for (let e = 0, k = 0; e < ne; e++, k += 4) {
+        const ax_ = E[k], ay = E[k + 1], bx = E[k + 2], by = E[k + 3];
+        box[k] = Math.min(ax_, bx); box[k + 1] = Math.min(ay, by); box[k + 2] = Math.max(ax_, bx); box[k + 3] = Math.max(ay, by);
+        if (box[k + 1] < y0) y0 = box[k + 1]; if (box[k + 3] > y1) y1 = box[k + 3];
+      }
+      const nb = Math.max(1, Math.min(64, ne >> 2)), inv = y1 > y0 ? nb / (y1 - y0) : 0, bi = (y) => Math.max(0, Math.min(nb - 1, Math.floor((y - y0) * inv)));
+      const cnt = new Int32Array(nb + 1);
+      for (let e = 0; e < ne; e++) for (let b = bi(box[e * 4 + 1]), t = bi(box[e * 4 + 3]); b <= t; b++) cnt[b + 1]++;
+      for (let b = 0; b < nb; b++) cnt[b + 1] += cnt[b];
+      const list = new Int32Array(cnt[nb]), fill = cnt.slice(0, nb);
+      for (let e = 0; e < ne; e++) for (let b = bi(box[e * 4 + 1]), t = bi(box[e * 4 + 3]); b <= t; b++) list[fill[b]++] = e;
+      return (E._ix = { ne, box, y0, y1, inv, nb, cnt, list, bi });
+    }
+    function depthG(E, x, y, mode) {
+      if (E.length < 96) { const v = depth(E, x, y); return mode === 0 ? (v > -GAP ? v : -Infinity) : (v < GAP ? v : GAP); }
+      const I = edgeIndex(E), box = I.box;
+      let inside = false;
+      if (y >= I.y0 && y <= I.y1) {
+        const b = I.bi(y);
+        for (let p = I.cnt[b], q = I.cnt[b + 1]; p < q; p++) {
+          const k = I.list[p] * 4, ax_ = E[k], ay = E[k + 1], bx = E[k + 2], by = E[k + 3];
+          if ((ay > y) !== (by > y) && x < (bx - ax_) * (y - ay) / (by - ay) + ax_) inside = !inside;
+        }
+      }
+      let m = (mode === 0 ? !inside : inside) ? GAP * GAP : Infinity, found = false;
+      for (let e = 0, k = 0; e < I.ne; e++, k += 4) {
+        const ex = x < box[k] ? box[k] - x : x > box[k + 2] ? x - box[k + 2] : 0, ey = y < box[k + 1] ? box[k + 1] - y : y > box[k + 3] ? y - box[k + 3] : 0;
+        if (ex * ex + ey * ey >= m) continue;
+        const ax_ = E[k], ay = E[k + 1], dx = E[k + 2] - ax_, dy = E[k + 3] - ay, l = dx * dx + dy * dy;
+        let t = l > 0 ? ((x - ax_) * dx + (y - ay) * dy) / l : 0;
+        t = t < 0 ? 0 : t > 1 ? 1 : t;
+        const px = ax_ + t * dx, py = ay + t * dy, d = (x - px) * (x - px) + (y - py) * (y - py);
+        if (d < m) { m = d; NX = px; NY = py; found = true; }
+      }
+      if (!found) return mode === 0 ? -Infinity : GAP;
+      m = Math.sqrt(m);
+      return inside ? m : -m;
     }
     // index of the unit boxes (a grid), valid only while separate() runs on this U
     let IX = null;
@@ -225,7 +270,7 @@
         const PB = pt ? pt.B : B, px = pt ? x + pt.dx : x, py = pt ? y + pt.dy : y, reg = core.ifp(si, PB);
         if (!reg.length) return Infinity;
         let wd = 0, wx = 0, wy = 0;
-        const d = GAP - depth(flat(reg), px, py);
+        const d = GAP - (LEGACY ? depth(flat(reg), px, py) : depthG(flat(reg), px, py, 1));
         if (d > 0) { wd = d; wx = NX; wy = NY; }
         const ov = ext(PB, px, py) - L;
         if (ov > wd) { wd = ov; wx = ax ? px : px - ov; wy = ax ? py - ov : py; }
@@ -392,8 +437,8 @@
       return false;
       }
     }
-    if (PF) { depth = PF.fn('sep.depth', depth); cost = PF.fn('sep.search.cost', cost); refine = PF.fn('sep.refine', refine); move = PF.fn('sep.move', move); separate = PF.fn('sep.separate()', separate); }
-    return { separate, cost, anglesOf, ext, lo, S, partsOf, partsFor, isFree, setL2: (v) => { lim2 = v; } };
+    if (PF) { depth = PF.fn('sep.depth', depth); depthG = PF.fn('sep.depth', depthG); cost = PF.fn('sep.search.cost', cost); refine = PF.fn('sep.refine', refine); move = PF.fn('sep.move', move); separate = PF.fn('sep.separate()', separate); }
+    return { separate, cost, depth, depthG, flat, nearest: () => [NX, NY], anglesOf, ext, lo, S, partsOf, partsFor, isFree, setL2: (v) => { lim2 = v; } };
   }
 
   // ---------- units of a task ----------

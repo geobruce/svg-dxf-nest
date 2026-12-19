@@ -32,5 +32,29 @@ check(ra === rb, 'separate result differs', ra, rb);
 let dpos = 0;
 for (let i = 0; i < n; i++) dpos = Math.max(dpos, Math.abs(A.U[i].x - N.U[i].x), Math.abs(A.U[i].y - N.U[i].y), A.U[i].B === N.U[i].B || A.U[i].B.angle === N.U[i].B.angle ? 0 : 1e9);
 check(dpos <= 1, 'positions differ after separate (um)', dpos);
+// depth with the index against the plain one, on random points around real NFPs (and the sheet region)
+{
+  const G = Sep.GAP, S = N.search;
+  let r = 12345; const rr = () => (r = (r * 1103515245 + 12345) & 0x7fffffff) / 0x80000000;
+  let checked = 0, exactN = 0;
+  const pairs = [];
+  for (const a of [0, 1, 2]) for (const b of [0, 1, 2]) for (const ang of [0, 90, 180, 270]) pairs.push([N.core.prepAt(a, 0, false), N.core.prepAt(b, ang, false)]);
+  for (const [A, B] of pairs) {
+    const E = S.flat(N.core.nfp(A, B));
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (let k = 0; k < E.length; k += 2) { x0 = Math.min(x0, E[k]); x1 = Math.max(x1, E[k]); y0 = Math.min(y0, E[k + 1]); y1 = Math.max(y1, E[k + 1]); }
+    for (let t = 0; t < 400; t++) {
+      const x = x0 - 60000 + rr() * (x1 - x0 + 120000), y = y0 - 60000 + rr() * (y1 - y0 + 120000);
+      const o = S.depth(E, x, y), ox = S.nearest()[0], oy = S.nearest()[1];
+      for (const mode of [0, 1]) {
+        const v = S.depthG(E, x, y, mode); checked++;
+        const used = mode === 0 ? o > -G : o < G;
+        if (used) { exactN++; if (Math.abs(v - o) > 1e-6 * Math.max(1, Math.abs(o)) || Math.hypot(S.nearest()[0] - ox, S.nearest()[1] - oy) > 1e-3 && Math.abs(Math.hypot(S.nearest()[0] - x, S.nearest()[1] - y) - Math.abs(o)) > 1e-3) check(false, 'depth value or nearest point differs', mode, o, v); }
+        else if (mode === 0 ? !(v <= -G) : !(v >= G)) check(false, 'depth of a clear point is not clear', mode, o, v);
+      }
+    }
+  }
+  console.log('depth: ' + checked + ' points checked, ' + exactN + ' exact');
+}
 console.log(bad ? 'separate-speed: ' + bad + ' FAILED' : 'separate-speed: ok (cost diff ' + worst.toExponential(1) + ', separate ' + ra + ', pos diff ' + dpos + ')');
 process.exit(bad ? 1 : 0);
