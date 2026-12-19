@@ -351,3 +351,12 @@ main { flex: 1; position: relative; overflow: hidden; container: stage / inline-
 .rest-label { fill: #b45309; font-weight: 600; }
 .rest-part { opacity: .75; }
 .rest-set { fill: rgba(37,99,235,.06); stroke: #2563eb; stroke-width: 1.2; stroke-dasharray: 4 3; vector-effect: non-scaling-stroke; }
+
+/* profiler panel (debug mode) and the sub-heading of the push step */
+.sub-h { margin: 10px 0 4px; font-size: 12px; font-weight: 600; color: var(--muted, #666); }
+.prof-wrap { max-height: 320px; overflow: auto; }
+.prof { width: 100%; border-collapse: collapse; font-size: 11px; font-variant-numeric: tabular-nums; }
+.prof th, .prof td { padding: 2px 5px; text-align: right; white-space: nowrap; }
+.prof th:first-child, .prof td:first-child { text-align: left; white-space: normal; word-break: break-all; }
+.prof th { position: sticky; top: 0; background: var(--panel, #fff); cursor: pointer; user-select: none; }
+.prof th.desc::after { content: ' \25BE'; } .prof th.asc::after { content: ' \25B4'; }

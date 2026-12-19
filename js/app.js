@@ -14,13 +14,14 @@
   const DEFAULTS = {
     spacing: 2, margin: 2, rotations: 4, placement: 'auto', trueShape: true, partInPart: true, allRotations: false,
     workers: Math.max(1, Math.min(cores - 1, 16)), population: 10, mutation: 10, tolerance: 0.3, svgUnits: '0.2645833333',
-    merge: true, live: true, fillAngles: true, snug: false, sets: true, fillHoles: true, preRotate: true, seedDrawn: false, patterns: true, sparrow: true, largestFirst: false, edgeAlign: true, edgeMatch: false, allowMirror: false,
+    merge: true, live: true, fillAngles: true, snug: false, sets: true, sepHoles: true, sepSmartSwap: true, sepFine: true, sepSets: true, sepGoal: true, debugMode: false, fillHoles: true, preRotate: true, seedDrawn: false, patterns: true, sparrow: true, largestFirst: false, edgeAlign: true, edgeMatch: false, allowMirror: false,
     cutMode: 'off', cutGap: 2, skelGrid: 0, skelMax: 0, skelGap: 1, skelThin: false, thinTarget: 150, exportKeepouts: false, exportCuts: true, exportTexts: true,
     units: 'mm', exportInches: false,
     keepoutGap: null, // clearance between parts and no-cut zones; null = auto: max(part spacing, edge margin)
   };
   // nothing is stored in the browser: every visit starts with these settings and the sheet below
   let settings = Object.assign({}, DEFAULTS);
+  if (new URLSearchParams(location.search).get('debug') === '1') settings.debugMode = true; // debug mode (measure functions, profiler panel): ?debug=1
   Units.set(settings.units);
   settings.units = Units.get();
   // imported shapes: {id, name, file, outer, holes, extras, w, h, area, qty, baseQty, isSheet, color,
@@ -52,8 +53,8 @@
   const LEN_FIELDS = { spacing: 0.1, margin: 0.1, keepoutGap: 0.1, tolerance: 0.05, cutGap: 0.5, skelGrid: 5, skelMax: 5, skelGap: 0.5, thinTarget: 5 };
   const OPTIONAL_LEN = ['keepoutGap']; // blank = automatic
   const autoKeepoutGap = () => Math.max(+settings.spacing || 0, +settings.margin || 0);
-  const fields = ['units', 'spacing', 'margin', 'keepoutGap','rotations', 'allowMirror', 'placement', 'trueShape', 'partInPart', 'snug', 'sets', 'fillHoles', 'preRotate', 'seedDrawn', 'patterns', 'sparrow', 'allRotations', 'largestFirst', 'edgeAlign', 'edgeMatch', 'workers', 'population', 'mutation', 'tolerance', 'svgUnits', 'merge', 'live', 'fillAngles'].concat(CUT_FIELDS, OUTPUT_FIELDS);
-  const NO_CHECK = ['live', 'fillHoles', 'svgUnits', 'merge', 'sparrow', 'workers', 'population', 'mutation', 'largestFirst', 'edgeMatch'].concat(CUT_FIELDS, OUTPUT_FIELDS);
+  const fields = ['units', 'spacing', 'margin', 'keepoutGap','rotations', 'allowMirror', 'placement', 'trueShape', 'partInPart', 'snug', 'sets', 'fillHoles', 'preRotate', 'seedDrawn', 'patterns', 'sparrow', 'allRotations', 'largestFirst', 'edgeAlign', 'edgeMatch', 'workers', 'population', 'mutation', 'tolerance', 'svgUnits', 'merge', 'live', 'fillAngles', 'sepHoles', 'sepSmartSwap', 'sepFine', 'sepSets', 'sepGoal', 'debugMode'].concat(CUT_FIELDS, OUTPUT_FIELDS);
+  const NO_CHECK = ['live', 'fillHoles', 'svgUnits', 'merge', 'sparrow', 'sepHoles', 'sepSmartSwap', 'sepFine', 'sepSets', 'sepGoal', 'debugMode', 'workers', 'population', 'mutation', 'largestFirst', 'edgeMatch'].concat(CUT_FIELDS, OUTPUT_FIELDS);
   // show a stored setting in its input (lengths in the display unit)
   function showField(f) {
     const el = $(f);
@@ -78,6 +79,7 @@
       updateSteps();
       if (CUT_FIELDS.includes(f)) { recomputeCuts(); return; }
       if (OUTPUT_FIELDS.includes(f)) return;
+      if (f === 'debugMode') { applyDebug(); return; } // (takes effect with the next start)
       if (!['live', 'svgUnits', 'merge'].includes(f)) restartNeeded();
       if (f === 'allowMirror') renderLists(true); // the mirror buttons of the rows follow the global setting
       if (!NO_CHECK.includes(f)) scheduleCheck();
@@ -1220,6 +1222,7 @@
     trueShape: settings.trueShape, partInPart: settings.partInPart, tolerance: Math.max(0, +settings.tolerance || 0),
     placement: settings.placement, allRotations: settings.allRotations, snug: settings.snug, sets: settings.sets !== false, fillHoles: settings.fillHoles !== false, preRotate: settings.preRotate !== false, largestFirst: !!settings.largestFirst,
     edgeAlign: !!settings.edgeAlign, edgeMatch: !!settings.edgeMatch, seedDrawn: settings.seedDrawn !== false, patterns: settings.patterns !== false, sparrow: settings.sparrow !== false, separate: settings.separate !== false, adaptive: settings.adaptive !== false,
+    sepHoles: settings.sepHoles !== false, sepSmartSwap: settings.sepSmartSwap !== false, sepFine: settings.sepFine !== false, sepSets: settings.sepSets !== false, sepGoal: settings.sepGoal !== false,
     keepoutGap: settings.keepoutGap != null && settings.keepoutGap >= 0 ? +settings.keepoutGap : autoKeepoutGap(),
   });
   // Everything that decides what the search computes: parts (shape, quantity, orientation), sheets (size, quantity,
@@ -1295,6 +1298,7 @@
     try { job = buildJob(); } catch (e) { toast(e.message); return; }
     abortRun();
     cancelDistribute();
+    profStart();
     const nWorkers = Math.max(1, Math.min(64, settings.workers | 0));
     const makeGA = (patterns) => new GA(job.instances, { rotations: job.cfg.rotations, population: settings.population, mutation: settings.mutation, largestFirst: job.cfg.largestFirst, splitGenes: job.cfg.sets !== false && job.cfg.trueShape !== false, seedGene: job.seeds.length > 0, patterns });
     const ga = makeGA(0);
@@ -1375,6 +1379,7 @@
   // (setting sparrow) when it can be used on this job
   function nestData() {
     const job = run.job, data = { types: job.types, sheets: job.sheets, cfg: job.cfg, seeds: job.seeds || [], counts: job.counts };
+    if (debugOn()) data.debug = true; // (debug mode: the workers measure their functions, see js/profiler.js)
     if (run.patList) data.patterns = { si: 0, list: run.patList }; // the first worker's pattern candidates (see 'patterns')
     return data;
   }
@@ -1400,12 +1405,13 @@
       run.sep = window.Separate && !Separate.usable(job) ? Separate.createDriver(job, sepHooks()) : null;
       run.spMax = Math.max(1, Math.floor(n * 0.6)); run.targets = { search: n, separate: 0, sparrow: 0 };
       run.alloc = Allocator.create({ techs: techsNow(), total: n, now: performance.now() });
+      if (debugOn()) { Profiler.wrap(run.alloc, 'update', 'allocator.update'); Profiler.wrap(run.alloc, 'sample', 'allocator.sample'); }
       if (best && !best.stale && best.job === run.job) run.alloc.start(performance.now());
       return;
     }
     run.alloc = null;
     for (let i = 0; i < n - k; i++) addNestWorker(data);
-    const sdata = { types: job.types, sheets: job.sheets, cfg: job.cfg, counts: job.counts };
+    const sdata = { types: job.types, sheets: job.sheets, cfg: job.cfg, counts: job.counts, debug: debugOn() || undefined };
     run.sp = k ? SparrowBridge.createDriver(job, sparrowHooks()) : null;
     addSparrowWorkers(k);
     run.sep = window.Separate && !Separate.usable(job) ? Separate.createDriver(job, sepHooks()) : null; // (overlap and separate: after the search has been quiet for a while)
@@ -1822,6 +1828,7 @@
 
   function onWorkerMessage(w, m) {
     if (!run || !run.workers.includes(w)) return; // a worker of an earlier job (sheets changed) may still have posted
+    if (m.type === 'profile') { profWorkers.set('n' + w.index, m.data); return; }
     if (m.type === 'phase') { onPhase(m); return; }
     if (w.sep && (m.type === 'improve' || m.type === 'separated')) { run.sep.onMessage(run.workers, w, m); return; } // (a task of overlap and separate)
     if (m.type === 'holes') { // the holes are filled before the first layout (setting fillHoles)
@@ -1982,6 +1989,7 @@
   }
   function onSparrowMessage(w, m) {
     if (!run || !run.spW.includes(w)) return; // of an earlier run or job
+    if (m.type === 'profile') { profWorkers.set('s' + w.index, m.data); return; }
     if (m.type === 'ready') clearTimeout(w.loadTimer);
     run.sp.onMessage(run.spW, w, m);
   }
@@ -2935,7 +2943,7 @@
   // the usual globals (settings, best, paused, chartRun, exportedOnce); switching runs swaps them. One run searches
   // at a time (switching pauses it, it can be resumed later), so every run gets all the threads.
   const RUN_FIELDS = ['spacing', 'margin', 'keepoutGap', 'rotations', 'allowMirror', 'placement', 'trueShape', 'partInPart', 'snug', 'sets', 'fillHoles', 'preRotate', 'seedDrawn', 'patterns', 'sparrow',
-    'allRotations', 'largestFirst', 'edgeAlign', 'edgeMatch', 'fillAngles', 'tolerance', 'population', 'mutation'].concat(CUT_FIELDS);
+    'allRotations', 'largestFirst', 'edgeAlign', 'edgeMatch', 'fillAngles', 'tolerance', 'population', 'mutation', 'sepHoles', 'sepSmartSwap', 'sepFine', 'sepSets', 'sepGoal'].concat(CUT_FIELDS);
   const GOALS = [
     { k: 'fewest', set: { placement: 'auto', cutMode: 'off', allRotations: false, edgeMatch: false, largestFirst: false } },
     { k: 'long', set: { placement: 'auto', cutMode: 'straight', allRotations: false, edgeMatch: false, largestFirst: false } },
@@ -3243,6 +3251,45 @@
       if (w) { w.document.title = 'Debug info'; const p = w.document.createElement('pre'); p.textContent = text; w.document.body.appendChild(p); } else toast(T('toast.debugFail'));
     }
   });
+  // ---------- debug mode: the profiler (js/profiler.js) ----------
+  // Measures how often and how long the functions of the engine, the search, sparrow and this page run. Off: nothing is wrapped. The workers send their
+  // numbers every 2 s; they are merged per function here and shown in the Profiler panel (only in debug mode).
+  const debugOn = () => !!settings.debugMode && !!window.Profiler;
+  const profWorkers = new Map(); // 'n<i>' nesting worker i, 's<i>' sparrow worker i: its last numbers
+  let profWrapped = false, profSort = { key: 'self', dir: -1 };
+  function profStart() { // a run starts: new numbers; the page's own functions are wrapped once
+    if (!window.Profiler) return;
+    profWorkers.clear();
+    if (!debugOn()) { Profiler.disable(); return; }
+    Profiler.enable(); Profiler.reset();
+    if (profWrapped) return;
+    profWrapped = true;
+    pump = Profiler.fn('app.pump', pump); offerBest = Profiler.fn('app.offerBest', offerBest); drawLayout = Profiler.fn('app.render (drawLayout)', drawLayout);
+    onWorkerMessage = Profiler.fn('app.onWorkerMessage', onWorkerMessage); onSparrowMessage = Profiler.fn('app.onSparrowMessage', onSparrowMessage);
+    for (const k of ['next', 'mutate', 'mate', 'pick', 'random']) Profiler.wrap(GA.prototype, k, 'ga.' + (k === 'mate' ? 'crossover (mate)' : k));
+  }
+  const profRows = () => {
+    const rows = Profiler.rows(Profiler.merge([Profiler.snapshot()].concat([...profWorkers.values()])));
+    const k = profSort.key, d = profSort.dir;
+    return rows.sort((a, b) => (k === 'name' ? a.name.localeCompare(b.name) * -d : (a[k] - b[k]) * d) || a.name.localeCompare(b.name));
+  };
+  const profText = () => Profiler.text(profRows());
+  function renderProf() {
+    const tb = $('profTable').tBodies[0], f = (v) => (v >= 100 ? v.toFixed(0) : v >= 1 ? v.toFixed(2) : v.toFixed(4));
+    tb.textContent = '';
+    for (const r of profRows().slice(0, 200)) {
+      const tr = document.createElement('tr');
+      for (const v of [r.name + (r.phase ? ' (phase)' : ''), r.calls, f(r.total), f(r.self), r.phase ? '-' : r.pct.toFixed(1), f(r.min), f(r.median), f(r.avg), f(r.max)]) { const td = document.createElement('td'); td.textContent = v; tr.appendChild(td); }
+      tb.appendChild(tr);
+    }
+    for (const th of $('profTable').tHead.rows[0].cells) th.className = th.dataset.k === profSort.key ? (profSort.dir < 0 ? 'desc' : 'asc') : '';
+  }
+  function applyDebug() { $('profPanel').hidden = !debugOn(); if (debugOn()) renderProf(); }
+  for (const th of $('profTable').tHead.rows[0].cells) th.addEventListener('click', () => { profSort = { key: th.dataset.k, dir: profSort.key === th.dataset.k ? -profSort.dir : (th.dataset.k === 'name' ? 1 : -1) }; renderProf(); });
+  $('btnProfCopy').addEventListener('click', async () => { try { await navigator.clipboard.writeText(profText()); toast(T('prof.copied')); } catch (e) { toast(T('toast.debugFail')); } });
+  setInterval(() => { if (debugOn() && !$('profPanel').hidden) renderProf(); }, 1500);
+  applyDebug();
+
   // ---------- debug package: one .zip with everything needed to reproduce a problem ----------
   const DEBUG_SVG_PROPS = ['fill', 'fill-opacity', 'fill-rule', 'stroke', 'stroke-width', 'stroke-opacity', 'stroke-dasharray', 'stroke-linejoin', 'stroke-linecap', 'opacity', 'vector-effect', 'font-family', 'font-size', 'font-weight', 'text-anchor', 'paint-order', 'display'];
   // a standalone copy of an inline <svg>: the computed style of every element is written into its style attribute
@@ -3288,6 +3335,11 @@
     const stamp = (() => { const d = new Date(), z = (n) => String(n).padStart(2, '0'); return `${d.getFullYear()}${z(d.getMonth() + 1)}${z(d.getDate())}-${z(d.getHours())}${z(d.getMinutes())}${z(d.getSeconds())}`; })();
     const stampName = `nest-debug-${stamp}.zip`;
     files.push({ name: 'debug.json', data: debugInfo() });
+    if (debugOn()) { // debug mode: the profiler table (all functions, merged over the threads)
+      const rows = profRows();
+      files.push({ name: 'profile.json', data: json({ unit: 'ms', note: 'merged over the page and all workers; self = without the measured functions it calls; median from a sample of 512 calls', rows }) });
+      files.push({ name: 'profile.txt', data: Profiler.text(rows) });
+    }
     // job.json: what the engine gets, so the run can be reproduced in Node
     // It describes the job of the result that is shown (best.job), else the running or paused search; the UI's
     // current job is added as `current` when it differs (or when that cannot be told).
@@ -3366,6 +3418,7 @@
       '               If the UI has changed since, "current" holds the job of the UI now in the same shape.',
       'layout.json   the current best layout (sheets with placements, unplaced parts, fitness) and the settings it was nested with',
       'progress.json the data of the progress graph (best layouts and heat over time) and the state of the search',
+      'profile.json  (debug mode only) calls and times per function, merged over all threads; profile.txt the same as a table',
       'view.svg      the nesting view as it was on screen, as a standalone SVG',
       'screenshot.png  the same view as an image',
       'graph.png     the progress graph as an image',
@@ -3567,6 +3620,7 @@
   const TESTED = {
     spacing: 2, margin: 5, rotations: 4, placement: 'auto', trueShape: true, partInPart: true,
     snug: true, sets: true, fillHoles: true, preRotate: true, seedDrawn: true, patterns: true, sparrow: true, allRotations: false, largestFirst: false, edgeAlign: false, edgeMatch: false, allowMirror: false, population: 10, mutation: 10, tolerance: 0.3,
+    sepHoles: true, sepSmartSwap: true, sepFine: true, sepSets: true, sepGoal: true,
   };
   const withTested = (o) => Object.assign({}, TESTED, o);
   const UD = { get digits() { return Units.isInch() ? 1 : 0; } };

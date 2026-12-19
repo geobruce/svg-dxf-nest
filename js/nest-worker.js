@@ -13,10 +13,11 @@
  *   plan is made (only from the worker that has init's tellHoles), 'empty', 'room', 'squeeze' (+ sheet) while compact runs.
  * separate {job, layout, task, sheetQueue, ms, seed, bestFitness} -> improve {job, result} for every better layout (result.by = 'separate'), then
  *   separated {job, ok, info}: one task of the overlap-and-separate step (js/separate.js), synchronous, at most ms.
+ * profile {data} (debug mode, init's data.debug): the numbers of js/profiler.js of this worker so far, sent about every 2 s after a message was handled.
  * check -> {type: 'checked', result: {fits: [bool per type], why: [string per type]}, nOri}
  * Placements carry angle and flip as the truth; r is the index into the type's orientation list,
  * or -1 for an angle found by edge matching (cfg.edgeMatch) that is not in the list. */
-importScripts('../lib/clipper.js', 'geometry.js', 'minkowski.js', 'ga.js', 'polyomino.js', 'ring-pattern.js', 'nest-core.js', 'sparrow-bridge.js', 'separate.js');
+importScripts('profiler.js', '../lib/clipper.js', 'geometry.js', 'minkowski.js', 'ga.js', 'polyomino.js', 'ring-pattern.js', 'nest-core.js', 'sparrow-bridge.js', 'separate.js');
 let core = null, initData = null, sepJob = null;
 // phases of the work (data.onPhase / compact's onPhase), for the activity panel only: {type: 'phase', ...}. Plan phases come from the worker
 // that was asked to tell (init's tellHoles); compaction phases from the worker that compacts, a few a second at most
@@ -27,9 +28,18 @@ const phaseSend = (p) => {
   phaseKey = key; phaseAt = now;
   self.postMessage(Object.assign({ type: 'phase' }, p));
 };
-self.onmessage = (e) => {
+// debug mode: the profile of this worker goes to the app now and then (the work of a message is synchronous: after it)
+let profAt = 0;
+const profTick = () => {
+  if (!self.Profiler || !Profiler.enabled()) return;
+  const now = Date.now();
+  if (now - profAt > 2000) { profAt = now; self.postMessage({ type: 'profile', data: Profiler.snapshot() }); }
+};
+self.onmessage = (e) => { try { handle(e); } finally { profTick(); } };
+function handle(e) {
   const m = e.data;
   if (m.type === 'init') {
+    if (m.data.debug) { Profiler.enable(); Profiler.reset(); Separate._profile(Profiler); SparrowBridge._profile(Profiler); }
     if (m.data.tellHoles) m.data.onHoleProgress = (p) => self.postMessage({ type: 'holes', done: p.done, total: p.total, parts: p.parts });
     initData = m.data;
     core = NestCore.create(m.data);
@@ -104,4 +114,4 @@ self.onmessage = (e) => {
       self.postMessage({ type: 'compacted', job: m.job, error: String(err && err.stack || err) });
     }
   }
-};
+}

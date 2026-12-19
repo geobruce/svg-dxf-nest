@@ -23,6 +23,11 @@
  * default 40, in each corner; mid: a circle of 200 mm in the middle of the sheet (at 400 mm on a sheet longer than 1500 mm)); ZM=none|corners|mid
  * in the environment does the same, ZS is the corner size; the check of the best layout also measures the distance to the zones.
  * --fill: the setting "Fill all possible holes". --log: every sparrow task and its outcome.
+ * The five switches of the push step (js/separate.js flagsOf; all on by default): --sep4=on|off (all five), or --sepflags=holes,swapsmart,fine,sets,goal
+ * (exactly these on, the others off; 'none' = all off), or --sepvariants=sepnone,holes,swapsmart,fine,sets,goal,all: one run per entry on every job
+ * (sepnone = all five off = the step as it was before; a name = that one alone; all = all on). --placement=box|gravity|gravity-y replaces the placement
+ * of the job. --profile[=N]: debug mode (js/profiler.js) in all threads, the merged table of the N (default 40; all) functions with the most self time at
+ * the end of every run.
  * Math.random is seeded (main thread, workers, sparrow seeds follow --seed); timing still makes runs differ a little.
  *
  * Per variant: parts placed, sheets used, used length (true outlines, along the gravity direction, from the sheet edge: of the last sheet),
@@ -43,12 +48,20 @@ const seeded = (s) => { s = (s % 2147483646) + 1; return () => (s = (s * 16807) 
 // ---------- worker threads: the engine (js/nest-worker.js) and sparrow (js/sparrow-worker.js) ----------
 if (!isMainThread && workerData && workerData.kind) {
   Math.random = seeded(workerData.seed);
+  const Prof = require(path.join(ROOT, 'js/profiler.js'));
+  if (workerData.data.debug) { Prof.enable(); Prof.reset(); }
   const NestCore = require(path.join(ROOT, 'js/nest-core.js'));
   const core = NestCore.create(workerData.data);
+  let profAt = 0;
+  const profTick = () => { if (Prof.enabled() && Date.now() - profAt > 1000) { profAt = Date.now(); parentPort.postMessage({ type: 'profile', data: Prof.snapshot() }); } };
   if (workerData.kind === 'nest') {
     const Separate = require(path.join(ROOT, 'js/separate.js'));
+    if (Prof.enabled()) { Separate._profile(Prof); require(path.join(ROOT, 'js/sparrow-bridge.js'))._profile(Prof); }
     let sepJob = null;
     parentPort.on('message', (m) => {
+      try { handleNest(m); } finally { profTick(); }
+    });
+    const handleNest = (m) => {
       if (m.type === 'separate') {
         if (!sepJob) {
           const instances = [];
@@ -62,10 +75,11 @@ if (!isMainThread && workerData && workerData.kind) {
         const onImprove = (r) => parentPort.postMessage({ type: 'improve', job: m.job, result: r });
         parentPort.postMessage({ type: 'compacted', job: m.job, result: core.compact(m.layout, m.sheetQueue, m.budget, onImprove) });
       }
-    });
+    };
   } else {
     globalThis.postMessage = () => {}; // the solver logs through it
     const SB = require(path.join(ROOT, 'js/sparrow-bridge.js'));
+    if (Prof.enabled()) SB._profile(Prof);
     const instances = [];
     workerData.data.counts.forEach((n, t) => { for (let k = 0; k < n; k++) instances.push({ id: instances.length, t }); });
     const job = { types: workerData.data.types, sheets: workerData.data.sheets, cfg: workerData.data.cfg, instances };
@@ -76,11 +90,12 @@ if (!isMainThread && workerData && workerData.kind) {
     loading.then(() => parentPort.postMessage({ type: 'ready' }), (e) => parentPort.postMessage({ type: 'failed', message: String(e && e.message || e) }));
     parentPort.on('message', async (m) => {
       try {
-        if (m.type === 'solve') parentPort.postMessage({ type: 'solved', info: SB.solve(job, core, await loading, m, (x) => parentPort.postMessage(x)) });
-        else if (m.type === 'solveSheet') parentPort.postMessage({ type: 'solved', info: SB.solveSheet(job, core, await loading, m, (x) => parentPort.postMessage(x)) });
-        else if (m.type === 'solveStrip') parentPort.postMessage({ type: 'solved', info: SB.solveStrip(job, core, await loading, m, (x) => parentPort.postMessage(x)) });
+        const mod0 = await loading, mod = Prof.enabled() ? Object.assign({}, mod0, { run: Prof.fn('sparrow.wasm.run (the solver)', mod0.run) }) : mod0;
+        if (m.type === 'solve') parentPort.postMessage({ type: 'solved', info: SB.solve(job, core, mod, m, (x) => parentPort.postMessage(x)) });
+        else if (m.type === 'solveSheet') parentPort.postMessage({ type: 'solved', info: SB.solveSheet(job, core, mod, m, (x) => parentPort.postMessage(x)) });
+        else if (m.type === 'solveStrip') parentPort.postMessage({ type: 'solved', info: SB.solveStrip(job, core, mod, m, (x) => parentPort.postMessage(x)) });
         else if (m.type === 'merge') parentPort.postMessage({ type: 'merged', result: SB.mergeSheet(core, m) });
-      } catch (e) { parentPort.postMessage({ type: 'failed', message: String(e && e.message || e) }); }
+      } catch (e) { parentPort.postMessage({ type: 'failed', message: String(e && e.message || e) }); } finally { profTick(); }
     });
   }
   return;
@@ -170,6 +185,8 @@ function addZones(sheets) {
   }
 }
 function finish(name, types, sheets, instances, cfg, sheet, queue) {
+  const pa = process.argv.find((x) => x.startsWith('--placement='));
+  if (pa) cfg = Object.assign({}, cfg, { placement: pa.slice(12) }); // --placement=box|gravity|gravity-y
   if (process.argv.includes('--fill')) cfg = Object.assign({}, cfg, { fillHoles: true }); // setting "Fill all possible holes"
   addZones(sheets);
   const counts = new Array(types.length).fill(0);
@@ -278,7 +295,10 @@ function validate(job, layout, tol) {
 function runOne(job, o) { // o: {seed, timeMs, threads, sparrow, separate, log}; resolves with the result record
   const NestCore = require(path.join(ROOT, 'js/nest-core.js'));
   const Separate = require(path.join(ROOT, 'js/separate.js'));
-  const cfg = Object.assign({}, job.cfg, { sparrow: !!o.sparrow, separate: o.separate !== false });
+  const cfg = Object.assign({}, job.cfg, { sparrow: !!o.sparrow, separate: o.separate !== false }, o.sepCfg || {});
+  const Prof = require(path.join(ROOT, 'js/profiler.js'));
+  if (o.profile) { Prof.enable(); Prof.reset(); for (const k of ['next', 'mutate', 'mate', 'pick', 'random']) Prof.wrap(GA.prototype, k, 'ga.' + (k === 'mate' ? 'crossover (mate)' : k)); } else Prof.disable();
+  const profs = new Map(), moves = { tried: 0, swaps: {}, extracted: 0, broken: 0 };
   const bj = { types: job.types, sheets: job.sheets, queue: job.queue, instances: job.instances, cfg };
   const mode = SB.modeOf(bj);
   const Allocator = require(path.join(ROOT, 'js/allocator.js'));
@@ -292,6 +312,7 @@ function runOne(job, o) { // o: {seed, timeMs, threads, sparrow, separate, log};
     Math.random = seeded(o.seed);
     const ga = new GA(job.instances, { rotations: cfg.rotations, population: 10, mutation: 10, largestFirst: cfg.largestFirst, splitGenes: cfg.sets !== false && cfg.trueShape !== false, seedGene: false, patterns: nPat });
     const data = { types: job.types, sheets: job.sheets, cfg, seeds: [], counts: job.counts };
+    if (o.profile) data.debug = true;
     if (nPat) data.patterns = { si: 0, list: core0.patterns() };
     const workers = [], spW = [];
     let searchAt = 0, best = null, gaBest = Infinity, compactQueue = null, compacting = false, compactLayout = null, seq = 0, evals = 0, done = false, bestAt = 0, quietAt = 0, spSeq = 0, spOff = false;
@@ -307,12 +328,14 @@ function runOne(job, o) { // o: {seed, timeMs, threads, sparrow, separate, log};
       if (done) return; done = true;
       clearInterval(guard); clearInterval(ticker);
       for (const w of workers.concat(spW)) w.terminate();
-      resolve({ startEff, endEff: effs(best), layout: best, bestAt: bestAt / 1000, gens: ga.generation, evals, sp, avg: alloc.average(now()), sep: sepD ? { tasks: sepD.memory.ok + sepD.memory.failed, ok: sepD.memory.ok } : null, split, mode: driver ? driver.mode : mode.mode, reason: mode.why, ms: now() });
+      resolve({ moves, profile: o.profile ? Prof.merge([Prof.snapshot()].concat([...profs.values()])) : null, startEff, endEff: effs(best), layout: best, bestAt: bestAt / 1000, gens: ga.generation, evals, sp, avg: alloc.average(now()), sep: sepD ? { tasks: sepD.memory.ok + sepD.memory.failed, ok: sepD.memory.ok } : null, split, mode: driver ? driver.mode : mode.mode, reason: mode.why, ms: now() });
     };
     const addNest = (i) => {
       const w = new Worker(__filename, { workerData: { kind: 'nest', data, seed: o.seed * 101 + i }, execArgv: ['--no-warnings'] });
       w.busy = false;
       w.on('message', (m) => {
+        if (m.type === 'profile') { profs.set('n' + i, m.data); return; }
+        if (m.type === 'separated' && m.info && m.info.moves) { const mv = m.info.moves; for (const [k, v] of Object.entries(mv.swaps)) { const a = moves.swaps[k] || (moves.swaps[k] = [0, 0]); a[0] += v[0]; a[1] += v[1]; } moves.extracted += mv.extracted; moves.broken += mv.broken; }
         if (w.sep && (m.type === 'improve' || m.type === 'separated')) { sepD.onMessage(workers, w, m); return; } // (a task of overlap and separate)
         if (m.type === 'improve') { if (compactLayout && compactLayout.by && !m.result.by) m.result.by = compactLayout.by; offer(m.result); return; }
         w.busy = false;
@@ -416,9 +439,10 @@ function runOne(job, o) { // o: {seed, timeMs, threads, sparrow, separate, log};
     };
     for (let i = 0; i < split.nest; i++) addNest(i);
     const addSparrow = (i) => {
-      const w = new Worker(__filename, { workerData: { kind: 'sparrow', data: { types: job.types, sheets: job.sheets, cfg, counts: job.counts }, seed: o.seed * 211 + i }, execArgv: ['--no-warnings'] });
+      const w = new Worker(__filename, { workerData: { kind: 'sparrow', data: { types: job.types, sheets: job.sheets, cfg, counts: job.counts, debug: o.profile ? true : undefined }, seed: o.seed * 211 + i }, execArgv: ['--no-warnings'] });
       w.busy = false; w.ready = false; w.index = i; w.runs = 0; w.noFit = 0; w.improved = false;
       w.on('message', (m) => {
+        if (m.type === 'profile') { profs.set('s' + i, m.data); return; }
         if (spOff) return;
         if (m.type === 'solved') {
           sp.runs++;
@@ -445,6 +469,15 @@ async function main() {
   const timeS = +opt('time', 60), threads = +opt('threads', Math.max(2, Math.min(os.cpus().length - 1, 8))), seed = +opt('seed', 1000), mode = opt('sparrow', 'compare'), sepOpt = opt('separate', 'on'), adOpt = opt('adaptive', 'on'), log = args.includes('--log');
   if (!['compare', 'on', 'off'].includes(mode)) { console.error('--sparrow=compare|on|off'); process.exit(1); }
   const which = args.filter((a) => !a.startsWith('--'));
+  // the five switches of the push step (see the header): the runs per job
+  const FL = { holes: 'sepHoles', swapsmart: 'sepSmartSwap', fine: 'sepFine', sets: 'sepSets', goal: 'sepGoal' };
+  const cfgOf = (on) => { const c = {}; for (const [k, f] of Object.entries(FL)) c[f] = on.includes(k); return c; };
+  const sepList = [];
+  if (opt('sepvariants', '')) for (const n of opt('sepvariants', '').split(',')) { if (n === 'sepnone') sepList.push({ name: 'sepnone', cfg: cfgOf([]) }); else if (n === 'all') sepList.push({ name: 'all', cfg: cfgOf(Object.keys(FL)) }); else if (FL[n]) sepList.push({ name: n, cfg: cfgOf([n]) }); else { console.error('--sepvariants: sepnone, all or ' + Object.keys(FL).join(', ')); process.exit(1); } }
+  else if (opt('sepflags', '')) { const l = opt('sepflags', '').split(',').filter((n) => n !== 'none'); sepList.push({ name: l.length ? l.join('+') : 'sepnone', cfg: cfgOf(l) }); }
+  else if (opt('sep4', '')) sepList.push({ name: opt('sep4', '') === 'off' ? 'sepnone' : 'all', cfg: cfgOf(opt('sep4', '') === 'off' ? [] : Object.keys(FL)) });
+  else sepList.push({ name: '', cfg: {} });
+  const profN = args.includes('--profile') ? 40 : opt('profile', '') ? (opt('profile', '') === 'all' ? 1e9 : +opt('profile', '')) : 0;
   const names = !which.length || which.includes('all') ? NAMES : which.includes('multi') ? MULTI_NAMES : which;
   if (!['on', 'off'].includes(sepOpt) || !['on', 'off'].includes(adOpt)) { console.error('--separate=on|off --adaptive=on|off'); process.exit(1); }
   console.log(`time ${timeS} s per run, ${threads} threads in all, seed ${seed}, sparrow ${mode}, separate ${sepOpt}, adaptive ${adOpt}${opt('zones', '') ? ', zones ' + opt('zones', '') : ''}${args.includes('--fill') ? ', fill all holes' : ''}`);
@@ -465,25 +498,29 @@ async function main() {
       if (on && !md.mode && vn === 'app') { on = false; na = true; } // (as the app: where sparrow cannot work, the job runs without it)
       if (on && !md.mode) { console.log('  sparrow on: skipped (not applicable)'); continue; }
       if (on && md.mode === 'single' && vn !== 'worst' && vn !== 'both' && vn !== 'app') continue;
-      const r = await runOne(job, { seed, timeMs: timeS * 1000, threads, sparrow: on, separate: sepOpt === 'on', adaptive: adOpt === 'on', log, methods });
+      for (const sv of sepList) {
+      const r = await runOne(job, { seed, timeMs: timeS * 1000, threads, sparrow: on, separate: sepOpt === 'on', adaptive: adOpt === 'on', log, methods, sepCfg: sv.cfg, profile: profN > 0 });
       if (opt('dump', '')) { fs.mkdirSync(opt('dump', ''), { recursive: true }); fs.writeFileSync(path.join(opt('dump', ''), `${name}-${vn}-${seed}.json`), JSON.stringify(r.layout)); }
       const L = r.layout, v = validate(job, L);
       const placed = job.instances.length - L.unplaced.length;
       const by = L.by === 'sparrow' ? 'sparrow' : L.by === 'separate' ? 'separate' : 'nest';
       const ps = v.perSheet, lastS = ps[ps.length - 1], earlier = ps.slice(0, -1);
       const fillEarlier = earlier.length ? earlier.reduce((a, x) => a + x.fill, 0) / earlier.length : null;
-      const row = { name, variant: (on ? (vn === 'both' ? 'sparrow on' : 'sparrow ' + vn) : na ? 'sparrow n/a' : 'sparrow off') + (sepOpt === 'on' ? ' +sep' : ' -sep') + (adOpt === 'on' ? ' +ad' : ' -ad'), sep: r.sep, avg: r.avg, effStart: r.startEff, effEnd: r.endEff, placed, total: job.instances.length, sheets: L.sheets.length, used: v.used, lastUsed: lastS ? lastS.used : 0, fillEarlier, unplaced: L.unplaced.length, fitness: L.fitness, util: utilisation(L, job), at: r.bestAt, by, valid: v.ok };
+      const row = { name, variant: (sv.name ? sv.name + ' ' : '') + (on ? (vn === 'both' ? 'sparrow on' : 'sparrow ' + vn) : na ? 'sparrow n/a' : 'sparrow off') + (sepOpt === 'on' ? ' +sep' : ' -sep') + (adOpt === 'on' ? ' +ad' : ' -ad'), sep: r.sep, avg: r.avg, effStart: r.startEff, effEnd: r.endEff, placed, total: job.instances.length, sheets: L.sheets.length, used: v.used, lastUsed: lastS ? lastS.used : 0, fillEarlier, unplaced: L.unplaced.length, fitness: L.fitness, util: utilisation(L, job), at: r.bestAt, by, valid: v.ok };
       rows.push(row);
-      console.log(`  ${row.variant.padEnd(18)} placed ${placed}/${row.total}  sheets ${row.sheets}  last sheet used ${row.lastUsed.toFixed(1)} mm  fill of earlier sheets ${fillEarlier === null ? '-' : (100 * fillEarlier).toFixed(1) + '%'}  unplaced ${row.unplaced}  fitness ${L.fitness.toFixed(3)}  material use ${(100 * row.util).toFixed(1)}%  last improvement ${row.at.toFixed(1)} s  best by ${by}  gens ${r.gens} evals ${r.evals}` +
+      console.log(`  ${row.variant.padEnd(34)} placed ${placed}/${row.total}  sheets ${row.sheets}  last sheet used ${row.lastUsed.toFixed(1)} mm  fill of earlier sheets ${fillEarlier === null ? '-' : (100 * fillEarlier).toFixed(1) + '%'}  unplaced ${row.unplaced}  fitness ${L.fitness.toFixed(3)}  material use ${(100 * row.util).toFixed(1)}%  last improvement ${row.at.toFixed(1)} s  best by ${by}  gens ${r.gens} evals ${r.evals}` +
         (on ? `  [sparrow ${r.mode}: ${r.split.sparrow} threads, ${r.sp.runs} runs, ${r.sp.adopted} layouts adopted${r.mode === 'multi' ? ', tasks ' + r.sp.okTasks + '/' + r.sp.tasks + ' ok ' + JSON.stringify(r.sp.kinds) + ', merged ' + r.sp.merged : ''}${r.sp.failed ? ', STOPPED: ' + r.sp.failed : ''}]` : '') + (r.sep ? `  [separate: ${r.sep.ok} of ${r.sep.tasks} tasks gave a better layout]` : '') + `  [average threads: ${Object.entries(r.avg).map(([k, v]) => k + ' ' + v.toFixed(1)).join(', ')}]`);
+      if (r.moves && (Object.keys(r.moves.swaps).length || r.moves.extracted || r.moves.broken)) console.log(`             push moves: swaps tried/ok ${Object.entries(r.moves.swaps).map(([k, v]) => k + ' ' + v[0] + '/' + v[1]).join(', ') || '-'}, parts taken out of holes ${r.moves.extracted}, sets broken ${r.moves.broken}`);
+      if (r.profile) { const Prof = require(path.join(ROOT, 'js/profiler.js')); console.log('             profile (ms, merged over all threads, most self time first):\n' + Prof.text(Prof.rows(r.profile).slice(0, profN)).split('\n').map((l) => '               ' + l).join('\n')); }
       const pc = (a) => (a || []).map((x) => (x === null ? "-" : (100 * x).toFixed(1))).join(" / ");
       console.log(`             sheet efficiency (net area / sheet area, %) at the start: ${pc(row.effStart)}  at the end: ${pc(row.effEnd)}`);
       console.log(`             check (true outlines, ${ps.length} sheets): ${v.ok ? 'valid' : 'INVALID'}, smallest distance ${v.minDistance === null ? '> cut-off' : v.minDistance.toFixed(3) + ' mm'} (spacing ${job.cfg.spacing}), overlaps ${v.overlaps} (deepest crossing ${(1000 * v.maxDepth).toFixed(1)} um), outside margin ${v.outside}, ${v.checked} close pairs` + (v.errors.length ? '\n               ' + v.errors.join('\n               ') : ''));
+      }
     }
   }
   console.log('\nsummary (' + timeS + ' s, ' + threads + ' threads, seed ' + seed + ')');
   console.log('  job          variant             placed   sheets  last used  earlier fill  unplaced  fitness      material use  last impr.  best by  valid');
-  for (const r of rows) console.log(`  ${r.name.padEnd(12)} ${r.variant.padEnd(18)}  ${`${r.placed}/${r.total}`.padEnd(7)}  ${String(r.sheets).padEnd(6)}  ${`${r.lastUsed.toFixed(1)} mm`.padEnd(9)}  ${(r.fillEarlier === null ? '-' : (100 * r.fillEarlier).toFixed(1) + '%').padEnd(12)}  ${String(r.unplaced).padEnd(8)}  ${r.fitness.toFixed(3).padEnd(11)}  ${`${(100 * r.util).toFixed(1)}%`.padEnd(12)}  ${`${r.at.toFixed(1)} s`.padEnd(9)}  ${r.by.padEnd(7)}  ${r.valid ? 'yes' : 'NO'}`);
+  for (const r of rows) console.log(`  ${r.name.padEnd(12)} ${r.variant.padEnd(34)}  ${`${r.placed}/${r.total}`.padEnd(7)}  ${String(r.sheets).padEnd(6)}  ${`${r.lastUsed.toFixed(1)} mm`.padEnd(9)}  ${(r.fillEarlier === null ? '-' : (100 * r.fillEarlier).toFixed(1) + '%').padEnd(12)}  ${String(r.unplaced).padEnd(8)}  ${r.fitness.toFixed(3).padEnd(11)}  ${`${(100 * r.util).toFixed(1)}%`.padEnd(12)}  ${`${r.at.toFixed(1)} s`.padEnd(9)}  ${r.by.padEnd(7)}  ${r.valid ? 'yes' : 'NO'}`);
   process.exit(rows.some((r) => !r.valid) ? 1 : 0);
 }
 if (require.main === module) main().catch((e) => { console.error(e); process.exit(1); });

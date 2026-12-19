@@ -284,10 +284,28 @@
             <label class="check" title="A part with 12 or more copies that may turn freely: also try fine angles (5 degree steps), with every copy at the same angle. Many copies of one part often pack best at an angle that is not a rotation step." data-i18n-title="steps.opt.fillAngles.title"><input id="fillAngles" type="checkbox"> <span data-i18n="steps.opt.fillAngles">Fine angles for parts with many copies</span></label>
             <label class="check"><input id="live" type="checkbox"> <span data-i18n="steps.opt.live">Show placement live</span></label>
           </div>
+          <h4 class="sub-h" data-i18n="steps.push.h">Push step (overlap and separate)</h4>
+          <div class="grid">
+            <label class="check" title="" data-i18n-title="steps.push.holes.title"><input id="sepHoles" type="checkbox"> <span data-i18n="steps.push.holes">Holes are free room</span></label>
+            <label class="check" title="" data-i18n-title="steps.push.swap.title"><input id="sepSmartSwap" type="checkbox"> <span data-i18n="steps.push.swap">Smarter swaps after a failure</span></label>
+            <label class="check" title="" data-i18n-title="steps.push.fine.title"><input id="sepFine" type="checkbox"> <span data-i18n="steps.push.fine">Fine angles and small turns</span></label>
+            <label class="check" title="" data-i18n-title="steps.push.sets.title"><input id="sepSets" type="checkbox"> <span data-i18n="steps.push.sets">Sets move as one group</span></label>
+            <label class="check" title="" data-i18n-title="steps.push.goal.title"><input id="sepGoal" type="checkbox"> <span data-i18n="steps.push.goal">Follow the placement goal (box, fitness)</span></label>
+            <label class="check" title="" data-i18n-title="steps.opt.debugMode.title"><input id="debugMode" type="checkbox"> <span data-i18n="steps.opt.debugMode">Debug mode (measure functions)</span></label>
+          </div>
           <p class="hint" data-i18n-html="steps.opt.threads">Threads: this device reports <b id="cores"></b> logical cores. More threads evaluate more candidate layouts in parallel.</p>
           <button id="btnGrid" class="ghost small" title="Show every candidate layout the search is comparing right now, side by side, with the best one highlighted" data-i18n="btn.grid" data-i18n-title="btn.grid.title">▦ Show all candidates</button>
           <button id="btnDebug" class="ghost small" title="Copy the settings, sheets, parts and the current result as text, to paste in a bug report" data-i18n="btn.debug" data-i18n-title="btn.debug.title">📋 Copy debug info</button>
           <button id="btnTumble" class="ghost small" title="Just for fun: drop the parts into a spinning sheet" data-i18n="steps.nest.tumble" data-i18n-title="steps.nest.tumble.title">🎡 Tumble sort</button>
+        </div>
+
+        <div class="psec adv" id="profPanel" hidden>
+          <h3 class="sec-h" data-i18n="prof.title">Profiler</h3>
+          <p class="hint" data-i18n="prof.hint">Time per function in ms, merged over the page and all worker threads (new numbers every 2 s). Self = without the measured functions it calls. Click a heading to sort.</p>
+          <div class="prof-wrap"><table id="profTable" class="prof"><thead><tr>
+            <th data-k="name" data-i18n="prof.col.name">function</th><th data-k="calls" data-i18n="prof.col.calls">calls</th><th data-k="total" data-i18n="prof.col.total">total</th><th data-k="self" data-i18n="prof.col.self">self</th><th data-k="pct" data-i18n="prof.col.pct">% time</th><th data-k="min" data-i18n="prof.col.min">min</th><th data-k="median" data-i18n="prof.col.median">median</th><th data-k="avg" data-i18n="prof.col.avg">avg</th><th data-k="max" data-i18n="prof.col.max">max</th>
+          </tr></thead><tbody></tbody></table></div>
+          <button id="btnProfCopy" class="ghost small" data-i18n="prof.copy">Copy as text</button>
         </div>
       </div>
 
@@ -353,6 +371,7 @@
 <div id="dropOverlay" class="drop-overlay" hidden><div><b id="dropTitle" data-i18n="drop.overlay">Drop SVG / DXF files to import</b><span id="dropSub" data-i18n="drop.sub">They are added to the parts list.</span></div></div>
 <div id="toast" class="toast" hidden></div>
 
+<script src="js/profiler.js"></script>
 <script src="js/i18n.js"></script>
 <script src="js/i18n/en.js"></script>
 <script src="js/i18n/nl.js"></script>

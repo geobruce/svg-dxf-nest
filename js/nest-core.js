@@ -19,7 +19,9 @@
   const Polyo = root.Polyomino || (typeof require !== 'undefined' ? require('./polyomino.js') : null); // exact cover on a grid (patterns)
   const RingP = root.RingPattern || (typeof require !== 'undefined' ? require('./ring-pattern.js') : null); // pinwheel on a symmetric sheet (patterns)
   const GAh = root.GA || (typeof require !== 'undefined' ? require('./ga.js') : null); // orientation lists, hulls
+  const Prof = root.Profiler || (typeof require !== 'undefined' ? (() => { try { return require('./profiler.js'); } catch (e) { return null; } })() : null); // debug mode (data.debug): the timing of the functions
 
+  let profiledModule = false; // debug mode: the module level helpers are wrapped once
   const SCALE = 1000;   // 1 unit = 1 micron
   const EPS = 4;        // tolerance (microns) so exact fits survive integer rounding
 
@@ -2922,7 +2924,7 @@
     const adoptWhy = () => adoptWhyText;
     // placements of a layout made elsewhere, each looked at alone (id, type, position, the grain of sheet si, orientation): the
     // entries to build a sheet from, or a text (why not). seen: a flag per instance, the caller's (a part twice).
-    function vetPlacements(placements, si, start, counts, total, seen) {
+    function vetPlacements(placements, si, start, counts, total, seen, anyAngle) {
       const symOpts = GAh.symmetryOpts(cfg), list = [];
       for (const p of placements) {
         if (!Number.isInteger(p.id) || p.id < 0 || p.id >= total) return 'unknown part id ' + p.id;
@@ -2936,7 +2938,8 @@
         // orientation list (angles of the engine, no further tries): symmetric duplicates are left out of it, so a pose is also
         // good when the part's symmetry maps it onto a listed one; edge-matched angles (cfg.edgeMatch) are not in the list
         // contents of a hole (p.member) turn with their host: a part that turns freely may sit at any angle there, as in a set
-        const free = p.member && setsOn && GAh.freeTurn(ty.orient) && (!flip || !!(ty.orient && ty.orient.flip));
+        // (anyAngle: the overlap-and-separate step turns parts that may turn freely by any angle: fine turns, sets)
+        const free = (anyAngle || (p.member && setsOn)) && GAh.freeTurn(ty.orient) && (!flip || !!(ty.orient && ty.orient.flip));
         if (!free && !GAh.orientAllowed(oris[p.t], ty.rings, ty.orient, symOpts, p.angle, flip) && !(cfg.edgeMatch && typeRot[p.t] > 1)) return 'part ' + p.id + ': orientation ' + p.angle + (flip ? ' mirrored' : '') + ' not allowed';
         const r = oris[p.t].findIndex((o) => !!o.flip === flip && Math.abs(canonAngle(p.t, o.angle) - canonAngle(p.t, p.angle)) < 1e-6);
         const B = r >= 0 ? prep(p.t, r) : prepAt(p.t, p.angle, flip);
@@ -3056,7 +3059,7 @@
         for (const s of layout.sheets) for (const p of s.placements) if (!hold(p.id)) return no('the layout holds part ' + p.id + ' twice or not at all');
         for (const id of layout.unplaced || []) if (!hold(id)) return no('the layout holds part ' + id + ' twice or not at all');
         if (n !== total) return no('the layout holds ' + n + ' of ' + total + ' parts');
-        const list = vetPlacements(placements, si, start, counts, total, new Uint8Array(total));
+        const list = vetPlacements(placements, si, start, counts, total, new Uint8Array(total), !!opts.anyAngle);
         if (typeof list === 'string') return no(list);
         const now = new Set(sk.placements.map((p) => p.id)), have = new Set(list.map((p) => p.id)), out = new Set(opts.out || []);
         for (const id of out) if (!now.has(id) || have.has(id)) return no('part ' + id + ' cannot leave the sheet');
@@ -3269,6 +3272,33 @@
 
     // the sets made so far (tests, tools): [{t, members, level, blocks, fill, rings}]
     const setTypes = () => types.slice(nT0).map((ty, i) => ({ t: nT0 + i, members: ty.members, level: ty.level || 0, blocks: ty.blocks || [], fill: infoOf(nT0 + i).fill, rings: ty.rings }));
+    /* Debug mode (data.debug, see js/profiler.js): the main functions are replaced by timed copies (they are function declarations, so every
+     * call inside the engine goes through the copy). Only when the profiler is on; a normal run is not changed. */
+    if (data.debug && Prof && Prof.enabled()) {
+      const F = Prof.fn;
+      if (!profiledModule) {
+        profiledModule = true;
+        clip = F('core.clip', clip); offsetPaths = F('core.offsetPaths', offsetPaths); roundGrow = F('core.roundGrow', roundGrow);
+        Prof.wrap(CL.Clipper.prototype, 'Execute', 'clipper.Execute');
+        Prof.wrap(CL.ClipperOffset.prototype, 'Execute', 'clipper.offset.Execute');
+        Prof.wrap(CL.Clipper, 'Minkowski', 'clipper.Minkowski');
+        Prof.wrap(CL.Clipper, 'MinkowskiSum', 'clipper.MinkowskiSum');
+        if (Mink) for (const k of Object.keys(Mink)) if (typeof Mink[k] === 'function') Mink[k] = F('minkowski.' + k, Mink[k]);
+      }
+      evaluate = F('core.evaluate', evaluate); placeOne = F('core.placeOne', placeOne); nfp = F('core.nfp', nfp); outerNfp = F('core.outerNfp', outerNfp);
+      ifp = F('core.ifp', ifp); prepAt = F('core.prepAt', prepAt); prepSheet = F('core.prepSheet', prepSheet); outlineNfp = F('core.outlineNfp', outlineNfp);
+      innerFit = F('core.innerFit', innerFit); placedFree = F('core.placedFree (free-region cache)', placedFree); bestIn = F('core.bestIn', bestIn);
+      limitClip = F('core.limitClip', limitClip); trueFit = F('core.trueFit', trueFit); trueClear = F('core.trueClear', trueClear);
+      vetPlacements = F('core.vetPlacements', vetPlacements); retag = F('core.retag', retag); finish = F('core.finish', finish); rebuild = F('core.rebuild', rebuild);
+      adopt = F('core.adopt', adopt); adoptSheet = F('core.adoptSheet', adoptSheet); fillGaps = F('core.fillGaps', fillGaps); adoptLayout = F('core.adoptLayout', adoptLayout);
+      patterns = F('core.patterns', patterns); setPlan = F('core.setPlan', setPlan); distribute = F('core.distribute', distribute);
+      const compact0 = compact; // the phases of the compaction (empty the last sheet, make room, squeeze), timed from the phase messages
+      compact = F('core.compact', function (layout, sheetQueue, budgetMs, onImprove, onPhase) {
+        let cur = null, ts = 0;
+        const flush = () => { if (cur) Prof.add('core.compact:' + cur, Date.now() - ts); cur = null; };
+        try { return compact0(layout, sheetQueue, budgetMs, onImprove, (p) => { flush(); cur = p.phase; ts = Date.now(); if (onPhase) onPhase(p); }); } finally { flush(); }
+      });
+    }
     return { holeTrees, setHoleTrees, evaluate, compact, distribute, check, adopt, adoptSheet, fillGaps, adoptLayout, fitSheet, adoptWhy, patterns, setPatterns, prep, prepAt, prepOf, nfp, outerNfp, ifp, prepSheet, allowedOn, pickOri, freeEdges, stats, angles, oris, nOri, cfg, setTypes, setPlan, nT0 };
   }
 
