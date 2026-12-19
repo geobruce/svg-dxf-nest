@@ -2631,8 +2631,38 @@
       applyView();
       if (run) run.userView = true;
     }, { passive: false });
-    el.addEventListener('pointerdown', (e) => { if (e.editorHandled) return; drag = { x: e.clientX, y: e.clientY, vb: Object.assign({}, viewBox) }; el.setPointerCapture(e.pointerId); el.classList.add('panning'); });
+    // touch: one finger pans, two fingers pinch-zoom (and pan) around their midpoint
+    const ptrs = new Map();
+    let pinch = null;
+    const startPinch = () => {
+      const [a, b] = [...ptrs.values()];
+      const r = el.getBoundingClientRect();
+      const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
+      pinch = { d: Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)), mx, my, vb: Object.assign({}, viewBox), r };
+    };
+    el.addEventListener('pointerdown', (e) => {
+      if (e.editorHandled) return;
+      ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      el.setPointerCapture(e.pointerId);
+      if (ptrs.size === 2) { drag = null; startPinch(); return; }
+      if (ptrs.size > 2) return;
+      drag = { x: e.clientX, y: e.clientY, vb: Object.assign({}, viewBox) }; el.classList.add('panning');
+    });
     el.addEventListener('pointermove', (e) => {
+      if (ptrs.has(e.pointerId)) ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (pinch && ptrs.size >= 2) {
+        const [a, b] = [...ptrs.values()];
+        const d = Math.max(1, Math.hypot(a.x - b.x, a.y - b.y));
+        const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
+        const k = Math.min(50, Math.max(0.02, pinch.d / d)); // new view size = old size * k
+        const p = pinch, r = p.r;
+        const wx = p.vb.x + ((p.mx - r.left) / r.width) * p.vb.w, wy = p.vb.y + ((p.my - r.top) / r.height) * p.vb.h; // world point under the start midpoint
+        const w2 = p.vb.w * k, h2 = p.vb.h * k;
+        viewBox = { x: wx - ((mx - r.left) / r.width) * w2, y: wy - ((my - r.top) / r.height) * h2, w: w2, h: h2 };
+        applyView();
+        if (run) run.userView = true;
+        return;
+      }
       if (!drag) return;
       const r = el.getBoundingClientRect();
       viewBox.x = drag.vb.x - ((e.clientX - drag.x) / r.width) * viewBox.w;
@@ -2640,9 +2670,16 @@
       applyView();
       if (run) run.userView = true;
     });
-    const end = () => { drag = null; el.classList.remove('panning'); };
+    const end = (e) => {
+      ptrs.delete(e.pointerId);
+      if (pinch) { pinch = null; drag = null; el.classList.remove('panning'); if (ptrs.size === 1) { const [p] = [...ptrs.values()]; drag = { x: p.x, y: p.y, vb: Object.assign({}, viewBox) }; } return; }
+      if (ptrs.size === 0) { drag = null; el.classList.remove('panning'); }
+    };
     el.addEventListener('pointerup', end); el.addEventListener('pointercancel', end);
-    window.addEventListener('resize', () => { if ((best || shownLayout) && !(run && run.userView) && !SheetEditor.isOpen()) fit(); });
+    // refit when the drawing area changes size (window resize, rotating the phone, a panel opening), unless the user zoomed
+    const refit = () => { if ((best || shownLayout) && !(run && run.userView) && !SheetEditor.isOpen()) fit(); };
+    if (window.ResizeObserver) { let raf = 0; new ResizeObserver(() => { cancelAnimationFrame(raf); raf = requestAnimationFrame(refit); }).observe(el); }
+    else window.addEventListener('resize', refit);
   })();
   $('btnFit').addEventListener('click', () => {
     if (run) run.userView = false;

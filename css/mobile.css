@@ -1,0 +1,103 @@
+/* Small screens and touch. Everything here sits in a media query (or only matters for touch), so the desktop layout (>= 1100px) is unchanged. */
+html, body { overflow-x: hidden; }
+body { display: flex; flex-direction: column; }
+#view { touch-action: none; }
+.gm-body, .se-panel { overscroll-behavior: contain; }
+
+/* ---------- tablets and narrow windows ---------- */
+@media (max-width: 900px) {
+  header.topbar { gap: 8px 10px; padding: 6px 10px; }
+  .top-tools { flex-wrap: wrap; row-gap: 4px; }
+  .steps-nav { margin: 0; }
+}
+
+/* ---------- phones ---------- */
+@media (max-width: 760px) {
+  header.topbar { padding: calc(6px + env(safe-area-inset-top)) calc(8px + env(safe-area-inset-right)) 6px calc(8px + env(safe-area-inset-left)); justify-content: space-between; }
+  .topbar .brand { font-size: 15px; }
+  /* steps: numbers only, the current one keeps its label */
+  .steps-nav { order: 3; flex: 1 0 100%; justify-content: space-between; gap: 0; }
+  .sn { padding: 3px 8px 3px 3px; gap: 6px; min-height: 40px; }
+  .sn:not(.current) .sn-lbl { display: none; }
+  .sn:not(.current) { padding-right: 3px; }
+  .sn-line { flex: 1; min-width: 6px; max-width: 40px; }
+  /* tools: one scrollable row instead of pushing the page wider */
+  .top-tools { order: 4; flex: 1 0 100%; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch; padding-bottom: 2px; }
+  .top-tools::-webkit-scrollbar { display: none; }
+  .top-tools > * { flex: none; }
+  #btnDebugPkg { order: 9; }
+  .mode-toggle button, .unit-toggle button, .lang-toggle button, header.topbar button.ghost { min-height: 36px; padding-left: 12px; padding-right: 12px; }
+
+  /* touch targets */
+  button { min-height: 40px; }
+  .pc-seg button, .pc-fold { min-height: 32px; min-width: 32px; }
+  input[type=number], input[type=text], input[type=search], select { min-height: 38px; font-size: 16px; } /* 16px: iOS does not zoom into the field */
+  .rail-row, .file-list > * { min-height: 40px; }
+
+  /* dialogs and the sheet editor use the whole screen */
+  .gm-back { align-items: stretch; }
+  .gm, .gm.io, .grid-dlg { width: 100vw; height: 100dvh; max-height: 100dvh; border-radius: 0; }
+  .gm-body { flex-direction: column; overflow-y: auto; }
+  .gm-left { border-right: 0; min-height: 50vh; flex: none; }
+  .gm-right { min-width: 0; flex: none; overflow: visible; }
+  .gm-mini { display: none; }
+  .gm-nav label { margin-left: 0; }
+  .se-panel { position: fixed; left: 0; right: 0; top: auto; bottom: 0; width: auto; max-height: 36vh; border-radius: 12px 12px 0 0; z-index: 20; padding-bottom: calc(10px + env(safe-area-inset-bottom)); box-shadow: 0 -4px 16px rgba(0,0,0,.18); }
+  .restart-box { max-width: calc(100vw - 24px); }
+
+  /* tour: a bottom sheet so the page stays visible */
+  .tour { left: 8px !important; right: 8px !important; top: auto !important; bottom: calc(8px + env(safe-area-inset-bottom)) !important; width: auto; max-height: 55vh; overflow-y: auto; }
+}
+
+/* one column (phones, and tablets held upright): list, drawing and panel under each other, the page scrolls */
+@media (max-width: 760px) and (min-height: 501px), (max-width: 900px) and (min-height: 700px) {
+  /* the two screens scroll as one column; the drawing keeps a usable height */
+  body[data-screen=parts] #scrParts { display: flex; flex-direction: column; overflow-y: auto; }
+  body[data-screen=nest] #scrNest, body[data-screen=export] #scrNest { display: flex; flex-direction: column; overflow-y: auto; }
+  #scrParts > *, #scrNest > * { flex: none; }
+  .center main { flex: none; height: max(300px, 56svh); }
+  .center { min-height: 0; }
+  .view-bar { flex-wrap: wrap; padding: 6px 10px; }
+  .view-bar .status { display: block; flex: 1 1 100%; white-space: normal; order: 5; }
+  .side { border-left: 0; border-top: 1px solid var(--line); overflow: visible; width: 100%; max-width: 640px; margin-inline: auto; }
+  .files-pane, .detail-pane { border: 0; border-bottom: 1px solid var(--line); overflow: visible; }
+  .ptable-wrap { min-height: 0; max-height: 70vh; overflow: auto; }
+  .detail-pane { max-height: none; }
+  .screen-foot { position: sticky; bottom: 0; z-index: 5; padding: 8px 12px calc(8px + env(safe-area-inset-bottom)); box-shadow: 0 -2px 10px rgba(0,0,0,.08); }
+  .screen-foot .big-next { flex: 1; }
+
+  /* the stats box: one scrollable line, smaller */
+  .stats { right: 8px; left: 8px; top: 8px; flex-wrap: nowrap; overflow-x: auto; padding: 4px; scrollbar-width: none; }
+  .stats::-webkit-scrollbar { display: none; }
+  .stats div { flex: none; padding: 1px 8px; }
+  .stats b { font-size: 14px; }
+
+}
+
+/* phone held sideways: little height, so thin bars, and the drawing and the panel side by side, each scrolling by itself */
+@media (max-height: 500px) and (max-width: 950px) {
+  header.topbar { min-height: 0; padding-top: 3px; padding-bottom: 3px; flex-wrap: nowrap; }
+  .topbar .brand span, .topbar .brand b { display: none; }
+  .steps-nav { order: 0; flex: 0 0 auto; flex-wrap: nowrap; }
+  .sn:not(.current) .sn-lbl { display: none; }
+  .sn { padding-right: 8px; }
+  .sn:not(.current) { padding-right: 3px; }
+  .sn-line { width: 8px; }
+  .top-tools { order: 0; flex: 1 1 0; min-width: 0; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+  .top-tools::-webkit-scrollbar { display: none; }
+  .top-tools > * { flex: none; }
+  body[data-screen=nest] #scrNest, body[data-screen=export] #scrNest { display: grid; grid-template-columns: minmax(0, 1fr) minmax(250px, 42vw); grid-template-rows: minmax(0, 1fr); overflow: hidden; }
+  body[data-screen=nest] #scrNest > *, body[data-screen=export] #scrNest > * { flex: none; }
+  .side { overflow-y: auto; border-top: 0; border-left: 1px solid var(--line); }
+  .center { min-height: 0; }
+  .center main { min-height: 0; }
+  .run-bar:empty, .compare:empty { display: none; }
+  .stats { display: none; } /* the same numbers are in the panel */
+  .tour { max-height: 70vh; left: auto !important; right: 8px !important; width: min(380px, 55vw); }
+}
+
+@media (pointer: coarse) {
+  .pc-seg button, .pc-fold { min-height: 32px; }
+  .se-h { r: 12; }
+}
+@media (prefers-reduced-motion: reduce) { * { scroll-behavior: auto !important; } .progress div { transition: none; } }
