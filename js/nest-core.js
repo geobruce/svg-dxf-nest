@@ -1283,8 +1283,8 @@
       // the budgets): the plans run cheapest first, and the one that is still going when it runs out is dropped (it is not
       // finished, so it may have left parts out that fit). Returns null when not even the first one could be finished.
       let budget = G, cutN = 0, cut = false;
-      const work = { n: full ? HOLE_WORK : Infinity };
-      const spend = (c) => { budget.n -= c; budget.used += c; work.n -= c; };
+      const work = { n: full ? HOLE_WORK : Infinity, used: 0 };
+      const spend = (c) => { budget.n -= c; budget.used += c; work.n -= c; work.used += c; };
       // piece: a part type, or a host type with its pattern ("filled"), with a stock
       let pieces = [];
       const hosts = [];
@@ -1630,7 +1630,7 @@
         break;
       }
       }
-      stats.holeVariantsDropped = dropped; stats.holeWork = (full ? HOLE_WORK : Infinity) - work.n;
+      stats.holeVariantsDropped = dropped; stats.holeWork = work.used;
       if (!top) return null;
       pieces = top.pieces;
       stats.holesDone = !cut;
@@ -2361,7 +2361,7 @@
       const sh = sheets[si], S = orient(sh.rings.map(toPath));
       const kos = (sh.keepouts || []).filter((r) => r && r.length >= 3).map((r) => { const q = toPath(r); return CL.Clipper.Orientation(q) ? q : q.reverse(); });
       const kGap = cfg.keepoutGap != null && isFinite(cfg.keepoutGap) ? Math.max(0, +cfg.keepoutGap) : Math.max(cfg.spacing, cfg.margin);
-      const half = (cfg.spacing / 2) * SCALE - SL;
+      const half = (cfg.spacing * SCALE - SL) / 2; // split the total rounding allowance across both outlines
       const P = PL.place.map((e) => {
         const base = trueBase[e.t] || (trueBase[e.t] = orient(types[e.t].rings.map(toPath)));
         const a = e.angle * Math.PI / 180, c = Math.cos(a), s = Math.sin(a), f = e.flip ? -1 : 1;
@@ -2940,7 +2940,7 @@
         // contents of a hole (p.member) turn with their host: a part that turns freely may sit at any angle there, as in a set
         // (anyAngle: the overlap-and-separate step turns parts that may turn freely by any angle: fine turns, sets)
         const free = (anyAngle || (p.member && setsOn)) && GAh.freeTurn(ty.orient) && (!flip || !!(ty.orient && ty.orient.flip));
-        if (!free && !GAh.orientAllowed(oris[p.t], ty.rings, ty.orient, symOpts, p.angle, flip) && !(cfg.edgeMatch && typeRot[p.t] > 1)) return 'part ' + p.id + ': orientation ' + p.angle + (flip ? ' mirrored' : '') + ' not allowed';
+        if (!free && !GAh.orientAllowed(oris[p.t], ty.rings, ty.orient, symOpts, p.angle, flip) && !(cfg.edgeMatch && typeRot[p.t] > 1 && (!flip || (ty.orient && ty.orient.flip)))) return 'part ' + p.id + ': orientation ' + p.angle + (flip ? ' mirrored' : '') + ' not allowed';
         const r = oris[p.t].findIndex((o) => !!o.flip === flip && Math.abs(canonAngle(p.t, o.angle) - canonAngle(p.t, p.angle)) < 1e-6);
         const B = r >= 0 ? prep(p.t, r) : prepAt(p.t, p.angle, flip);
         list.push({ id: p.id, t: p.t, prep: B, x: Math.round(p.x), y: Math.round(p.y) });
@@ -3024,7 +3024,10 @@
         if (opts.maxFitness != null && !(res.fitness < opts.maxFitness - 1e-9)) return no('not better');
         const fit = trueFit(list, si);
         if (!fit) return no(trueWhy || 'not clear');
-        if (fit.moved) res = result(fit.list);
+        if (fit.moved) {
+          res = result(fit.list);
+          if (opts.maxFitness != null && !(res.fitness < opts.maxFitness - 1e-9)) return no('not better');
+        }
         if (opts.prev) retag(res.sheets[0].placements, flatPlacements(opts.prev));
         return res;
       } catch (e) {
@@ -3109,7 +3112,10 @@
         if (opts.maxFitness != null && !(res.fitness < opts.maxFitness - 1e-9)) return no('not better');
         const fit = trueFit(list, si);
         if (!fit) return no(trueWhy || 'not clear');
-        if (fit.moved) res = build(fit.list);
+        if (fit.moved) {
+          res = build(fit.list);
+          if (opts.maxFitness != null && !(res.fitness < opts.maxFitness - 1e-9)) return no('not better');
+        }
         retag(res.sheets[ki].placements, prev);
         return res;
       } catch (e) {
@@ -3179,7 +3185,11 @@
         if (!sheetQueue || !sheetQueue.length) return no('no sheet');
         const counts = opts.counts || patCounts, R = idRanges(counts), seen = new Uint8Array(R.total);
         const lists = [];
+        const available = new Map();
+        for (const si of sheetQueue) available.set(si, (available.get(si) || 0) + 1);
         for (const sh of sheetList) {
+          if (!available.get(sh.si)) return no('sheet ' + sh.si + ' unavailable');
+          available.set(sh.si, available.get(sh.si) - 1);
           if (!Array.isArray(sh.placements) || !sh.placements.length) return no('an empty sheet');
           const list = vetPlacements(sh.placements, sh.si, R.start, counts, R.total, seen);
           if (typeof list === 'string') return no(list);
@@ -3200,7 +3210,10 @@
           if (!fit) return no(trueWhy || 'not clear');
           if (fit.moved) { lists[i] = fit.list; moved = true; }
         }
-        if (moved) res = build(lists);
+        if (moved) {
+          res = build(lists);
+          if (opts.maxFitness != null && !(res.fitness < opts.maxFitness - 1e-9)) return no('not better');
+        }
         const prev = opts.prev ? flatPlacements(opts.prev) : null;
         if (prev) res.sheets.forEach((s) => retag(s.placements, prev));
         return res;

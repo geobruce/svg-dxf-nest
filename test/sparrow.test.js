@@ -313,6 +313,17 @@ function roundTrip(name, job, layout, expect) {
     const shifted = two.core.adopt(handed([4.98, 62.5]), two.queue);
     check(shifted && flatten(shifted).find((p) => p.id === 0).xi === 5000, 'adopt: 20 microns over the margin is shifted back', two.core.adoptWhy());
     check(two.core.adopt(handed([4.9, 62.5]), two.queue) === null, 'adopt: 100 microns over is not');
+    check(shifted && !two.core.adopt(handed([4.98, 62.5]), two.queue, { maxFitness: shifted.fitness }), 'adopt: recheck score after shifting');
+    check(!two.core.adopt(handed([10, 61.985]), two.queue), 'adopt: reject 15 micron spacing deficit');
+    check(two.core.adopt(handed([10, 61.991]), two.queue), 'adopt: accept 9 micron rounding deficit');
+    const split = handed([10, 10]).map(p => ({ si: 0, placements: [p] }));
+    check(!two.core.adoptLayout(split, [], [0]) && /unavailable/.test(two.core.adoptWhy()), 'adopt: reject extra sheet');
+    check(two.core.adoptLayout(split, [], [0, 0]), 'adopt: allow two available copies');
+    const mirrored = [{ ...handed([100])[0], flip: true }];
+    for (const flip of [true, false]) {
+      const job = mkJob([type([Lshape], { flip })], [1], 300, 200, { edgeMatch: true });
+      check(!!job.core.fitSheet(mirrored, 0) === flip, 'edge matching respects mirror permission', flip);
+    }
     // the other edge
     const edge = two.core.adopt([{ id: 0, t: 0, angle: 0, flip: false, x: 10000, y: 10000 }, { id: 1, t: 0, angle: 0, flip: false, x: 245020, y: 10000 }], two.queue);
     check(edge && flatten(edge).find((p) => p.id === 1).xi === 245000, 'adopt: 20 microns over the far edge is shifted back', two.core.adoptWhy());
