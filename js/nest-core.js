@@ -475,10 +475,33 @@
     function ringConvex(r) { if (r._cvx === undefined) r._cvx = Geo.isConvex(r.map((q) => [q.X, q.Y])); return r._cvx; }
 
     // A (+) (-B), splitting whichever ring needs fewer convex pieces; null when splitting fails
+    // A rounded convolution can fold back almost exactly along an edge.
+    // Insetting by EPS opens that slit into a false placement region (jakobs2).
+    // Confirm an actual collision at the tip before rebuilding. Small edge
+    // rounding and legitimate tight puzzle pockets can look similar.
+    function foldedEdge(path, Ao, Bo) {
+      for (let i = 0; i < path.length; i++) {
+        const a = path[i], b = path[(i + 1) % path.length], c = path[(i + 2) % path.length];
+        const x = a.X - b.X, y = a.Y - b.Y, u = c.X - b.X, v = c.Y - b.Y;
+        if (x * u + y * v <= 0) continue;
+        if (Math.min(x * x + y * y, u * u + v * v) <= EPS * EPS) continue;
+        const cross = x * v - y * u;
+        if (cross * cross > 4 * Math.max(x * x + y * y, u * u + v * v)) continue;
+        const overlap = clip([Ao], [translatePath(Bo, b.X, b.Y)], CL.ClipType.ctIntersection);
+        if (overlap.length && offsetPaths(overlap, -EPS).length) return true;
+      }
+      return false;
+    }
+
     function fastNfp(Ao, Bo) {
       const A0 = Mink.clean(Ao);
       const conv = A0 && Mink.sumConv(A0, neg(Bo)); // full convolution: fastest
-      if (conv) return conv;
+      if (conv) {
+        // A folded triangular hole is a rounding sliver. Drop only that
+        // pocket, leaving the other puzzle pockets and outer boundary intact.
+        const filtered = conv.filter(p => p.length !== 3 || CL.Clipper.Orientation(p) || !foldedEdge(p, Ao, Bo));
+        if (!filtered.some(p => foldedEdge(p, Ao, Bo))) return filtered;
+      }
       stats.convFallback = (stats.convFallback || 0) + 1;
       const pa = piecesOf(Ao), pb = piecesOf(Bo);
       if (!pa || !pb) return null;

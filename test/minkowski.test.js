@@ -31,6 +31,21 @@ function reference(A, B) { // A (+) B with Clipper: boundary sweep plus both fil
 }
 function xor(a, b) { const c = new CL.Clipper(); c.AddPaths(a, 0, true); c.AddPaths(b, 1, true); const o = []; c.Execute(CL.ClipType.ctXor, o, 1, 1); return Math.abs(area(o)); }
 
+// ESICUP jakobs2. At this translation the two parts overlap by 42.85 mm.
+{
+  const C = require('../tools/esicup-convert');
+  const job = C.jobFor(C.loadSource('jakobs2'));
+  const core = require('../js/nest-core').create({ ...job, cfg: { ...job.cfg, spacing: 0.02, margin: 0.02, sets: false } });
+  const blocked = core.nfp(core.prepAt(15, 45, false), core.prepAt(18, 270, false));
+  const point = { X: 66, Y: 121221 };
+  const winding = blocked.reduce((s, p) => {
+    const inside = CL.Clipper.PointInPolygon(point, p);
+    require('assert').notStrictEqual(inside, -1, 'overlap must not lie on a placement boundary');
+    return inside ? s + Math.sign(CL.Clipper.Area(p)) : s;
+  }, 0);
+  require('assert').notStrictEqual(winding, 0, 'deep overlap must be blocked');
+}
+
 let bad = 0, n = 0;
 const cases = [];
 for (let k = 0; k < 25; k++) cases.push([blob(8 + (k % 7) * 4, 5000, k % 3 === 0), blob(6 + (k % 5) * 5, 3000, k % 4 === 0)]);
