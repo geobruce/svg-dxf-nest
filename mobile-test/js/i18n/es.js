@@ -871,4 +871,12 @@ I18n.add('es', {
   'tour.export.body': "Haz clic en <b>Exportar DXF</b> o <b>Exportar SVG</b> para descargar las planchas anidadas para tu láser, plasma o CNC.",
   'tour.finish.title': "Has anidado tus primeras piezas",
   'tour.finish.body': "Eso es todo. Todo funcionó en tu navegador; tus archivos nunca salieron de tu ordenador. Haz clic en <b>?</b> arriba para repetir este recorrido.",
+  'menu.settings': 'Ajustes',
+  'menu.close': 'Cerrar',
+  'menu.adv': 'Ir a los ajustes avanzados ↓',
+  'menu.history': 'Deshacer y rehacer',
+  'menu.help': 'Ayuda',
+  'menu.debug': 'Informe de error',
+  'adv.search': 'Buscar un ajuste',
+  'adv.search.none': 'Ningún ajuste coincide.',
 });

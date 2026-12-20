@@ -2879,6 +2879,58 @@
   for (const b of modeBtns) b.addEventListener('click', () => setMode(b.dataset.mode));
   setMode(uiMode);
 
+  // ---------- settings menu (the gear in the top bar): language, units, mode, undo/redo, help, bug report ----------
+  (function () {
+    const gear = $('btnSettings'), menu = $('settingsMenu');
+    if (!gear || !menu) return;
+    const open = () => {
+      menu.hidden = false; gear.setAttribute('aria-expanded', 'true'); document.body.classList.add('sm-open');
+      const first = menu.querySelector('.lang-toggle button.on') || menu.querySelector('button:not(:disabled)');
+      if (first) first.focus();
+    };
+    const close = (back) => {
+      if (menu.hidden) return;
+      menu.hidden = true; gear.setAttribute('aria-expanded', 'false'); document.body.classList.remove('sm-open');
+      if (back) gear.focus();
+    };
+    gear.addEventListener('click', () => (menu.hidden ? open() : close(true)));
+    $('smClose').addEventListener('click', () => close(true));
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !menu.hidden) { e.preventDefault(); e.stopPropagation(); close(true); } }, true);
+    document.addEventListener('pointerdown', (e) => { if (!menu.hidden && !menu.contains(e.target) && !gear.contains(e.target)) close(false); }, true);
+    // tab leaves the menu at its ends: back to the gear
+    menu.addEventListener('keydown', (e) => {
+      if (e.key !== 'Tab') return;
+      const f = [...menu.querySelectorAll('button:not(:disabled)')].filter((b) => b.offsetParent);
+      if (!f.length) return;
+      if (e.shiftKey && document.activeElement === f[0]) { e.preventDefault(); f[f.length - 1].focus(); }
+      else if (!e.shiftKey && document.activeElement === f[f.length - 1]) { e.preventDefault(); f[0].focus(); }
+    });
+    $('btnTour').addEventListener('click', () => close(false));
+    $('btnMenuAdv').addEventListener('click', () => {
+      close(false); setMode('advanced');
+      if (screen === 'parts') setScreen('nest');
+      requestAnimationFrame(() => { const el = $('step4'); if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' }); });
+    });
+    window.SettingsMenu = { open, close, get isOpen() { return !menu.hidden; } };
+  })();
+
+  // ---------- search over the advanced settings: hides the settings whose label does not match ----------
+  (function () {
+    const sec = $('step4'); const inp = $('advSearch');
+    if (!sec || !inp) return;
+    const none = $('advNone');
+    const items = [...sec.querySelectorAll('.grid > label')];
+    const apply = () => {
+      const q = inp.value.trim().toLowerCase();
+      let shown = 0;
+      for (const l of items) { const hit = !q || (l.textContent + ' ' + (l.title || '')).toLowerCase().includes(q); l.hidden = !hit; if (hit) shown++; }
+      for (const h of sec.querySelectorAll('.grid')) { h.hidden = !!q && ![...h.children].some((c) => !c.hidden); const sub = h.previousElementSibling; if (sub && sub.classList.contains('sub-h')) sub.hidden = h.hidden; }
+      none.hidden = !q || shown > 0;
+    };
+    inp.addEventListener('input', apply);
+    if (window.I18n) I18n.onChange(apply);
+  })();
+
   function updateSteps() {
     if (restartRun) drawRestart(); // undo / redo can take a change back
     const { S, cur, why, sheetN, parts, nofit } = stepState();
@@ -3329,7 +3381,7 @@
     }
     for (const th of $('profTable').tHead.rows[0].cells) th.className = th.dataset.k === profSort.key ? (profSort.dir < 0 ? 'desc' : 'asc') : '';
   }
-  function applyDebug() { $('profPanel').hidden = !debugOn(); if (debugOn()) renderProf(); }
+  function applyDebug() { $('profPanel').hidden = !debugOn(); document.querySelector('.sm-debug').hidden = !debugOn(); if (debugOn()) renderProf(); }
   for (const th of $('profTable').tHead.rows[0].cells) th.addEventListener('click', () => { profSort = { key: th.dataset.k, dir: profSort.key === th.dataset.k ? -profSort.dir : (th.dataset.k === 'name' ? 1 : -1) }; renderProf(); });
   $('btnProfCopy').addEventListener('click', async () => { try { await navigator.clipboard.writeText(profText()); toast(T('prof.copied')); } catch (e) { toast(T('toast.debugFail')); } });
   setInterval(() => { if (debugOn() && !$('profPanel').hidden) renderProf(); }, 1500);

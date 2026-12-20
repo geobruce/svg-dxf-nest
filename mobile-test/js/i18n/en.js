@@ -893,4 +893,12 @@ I18n.add('en', {
   'tour.export.body': "Click <b>Export DXF</b> or <b>Export SVG</b> to download the nested sheets for your laser, plasma or CNC.",
   'tour.finish.title': "You nested your first parts",
   'tour.finish.body': "That is all there is to it. Everything ran in your browser; your files never left your computer. Click <b>?</b> in the top bar to take this tour again.",
+  'menu.settings': 'Settings',
+  'menu.close': 'Close',
+  'menu.adv': 'Go to the advanced settings ↓',
+  'menu.history': 'Undo and redo',
+  'menu.help': 'Help',
+  'menu.debug': 'Bug report',
+  'adv.search': 'Search the settings',
+  'adv.search.none': 'No setting matches.',
 });

@@ -871,4 +871,12 @@ I18n.add('nl', {
   'tour.export.body': "Klik op <b>Exporteer DXF</b> of <b>Exporteer SVG</b> om de geneste platen te downloaden voor je laser, plasma of CNC.",
   'tour.finish.title': "Je eerste onderdelen zijn genest",
   'tour.finish.body': "Meer is het niet. Alles draaide in je browser; je bestanden hebben je computer niet verlaten. Klik op <b>?</b> bovenaan om deze rondleiding opnieuw te volgen.",
+  'menu.settings': 'Instellingen',
+  'menu.close': 'Sluiten',
+  'menu.adv': 'Naar de geavanceerde instellingen ↓',
+  'menu.history': 'Ongedaan maken en opnieuw',
+  'menu.help': 'Hulp',
+  'menu.debug': 'Foutmelding',
+  'adv.search': 'Zoek in de instellingen',
+  'adv.search.none': 'Geen instelling gevonden.',
 });
