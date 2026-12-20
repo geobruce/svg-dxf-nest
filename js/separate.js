@@ -16,9 +16,18 @@
  *   Separate.usable(job)                        null when the step may be used on this job, else a short reason
  *   Separate.createDriver(job, hooks, opts)     the scheduling, shared by the app (js/app.js) and the benchmark (tools/sparrow-bench.js)
  *
- * A "unit" is an outermost part together with everything that lies in its holes. A unit with parts inside is SOLID: it only
- * slides (keeps its angle), nothing else may enter its holes, and the parts inside move with it by the same whole microns.
- * A single part may also turn to any other angle of its orientation list that the sheet allows (grain). Two kinds of tasks:
+ * A "unit" is an outermost part together with everything that lies in its holes. A unit with parts inside moves as one block: the parts
+ * inside follow by the same whole microns (and turn with it, to the host angles that keep every part inside allowed).
+ * A single part may also turn to any other angle of its orientation list that the sheet allows (grain). Five switches (cfg flags, all on
+ * unless false; false = the step as it was before, see flagsOf):
+ *   sepHoles      holes are free during the step (the true no-fit polygon): loose units may move into the empty room of a hole, and a part
+ *                 inside a hole may be taken out and placed elsewhere (a block still moves as one piece otherwise)
+ *   sepSmartSwap  after a failed try: swap units next to the largest free gap / the most overlapping region, or of similar size, or move the
+ *                 unit at the far end into the gap (random swap is one option among them)
+ *   sepFine       parts that may turn freely also take the engine's extra fine angles and small turns (1 to 5 degrees) while refining
+ *   sepSets       the parts of a set (tags gs / gi of the engine) move and turn as one rigid group (and are broken up now and then)
+ *   sepGoal       placement 'box': the bounding box is shrunk (x and y in turn); a squeeze step only counts when the engine's fitness is better
+ * Two kinds of tasks:
  *   squeeze  the last sheet: a shorter and shorter target length along the gravity direction, until time is up
  *   fill     sheet k and some extra units (from the last sheet, or parts without a place): the target is the whole sheet,
  *            done at the first layout without overlap */
@@ -39,6 +48,15 @@
   const MAX_UNITS = 500;
   const QUIET_MS = 4000; // the search must have been quiet this long before the threads help
   const SECONDS = { squeeze: 8000, fill: 6000, empty: 8000 };
+  const FINE_TURNS = [-5, -3, -2, -1, 1, 2, 3, 5]; // degrees: small turns of a freely turning part (always the same few, so the no-fit polygons are cached)
+  const BREAK_SET = 0.2; // chance per try that one set is broken up (its parts move alone)
+  let PF = null;         // the profiler (debug mode, see _profile)
+
+  // the five switches of this step (all off unless the cfg flag is true: measured on 2 seeds, none of them helped reliably)
+  function flagsOf(cfg) {
+    cfg = cfg || {};
+    return { holes: cfg.sepHoles === true, swap: cfg.sepSmartSwap === true, fine: cfg.sepFine === true, sets: cfg.sepSets === true && cfg.sets !== false, goal: cfg.sepGoal === true };
+  }
 
   // small seeded random numbers
   function rng(seed) {
@@ -59,28 +77,167 @@
     return E;
   }
 
-  /* The search on one sheet. core: the engine, si: the sheet, rnd: random numbers, now: the clock.
+  // the pose of a part inside a unit (in a hole of its host, or a member of a set) when the unit has outline B: at the angle of the start the
+  // offsets of the start, else the host's pose times the relative pose of the part (never a sum of steps)
+  function kidPoseAt(u, q, B) {
+    if (!u.B0 || u.B0 === B) return { angle: q.angle, flip: q.flip, dx: q.dx, dy: q.dy };
+    const M = SB.mul(SB.poseOf(B.angle, !!B.flip, 0, 0), q.rel), d = SB.decompose(M);
+    let angle = d.angle;
+    for (const o of q.oris) if (!!o.flip === d.flip && SB.angDiff(o.angle, angle) < 0.011) { angle = o.angle; break; }
+    angle = Math.round(angle * 1e9) / 1e9;
+    return { angle: angle >= 360 ? 0 : angle, flip: d.flip, dx: Math.round(M[4] * 1000), dy: Math.round(M[5] * 1000) };
+  }
+  const ringBox = (r) => {
+    if (r._bb) return r._bb;
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const p of r) { if (p.X < x0) x0 = p.X; if (p.X > x1) x1 = p.X; if (p.Y < y0) y0 = p.Y; if (p.Y > y1) y1 = p.Y; }
+    return (r._bb = { minX: x0, minY: y0, maxX: x1, maxY: y1 });
+  };
+
+  /* The search on one sheet. core: the engine, si: the sheet, rnd: random numbers, now: the clock, F: the switches (flagsOf), job: the job (the
+   * parts' orientation rules, for the fine turns).
    * U: [{id, t, B, x, y, list}]: the units (B: the prepared outline at the unit's angle, x y: its place in microns).
    * ax: 0 when the target length is measured along x, 1 along y. */
-  function search(core, si, ax, rnd, now) {
+  function search(core, si, ax, rnd, now, F, job) {
+    F = F || flagsOf(core.cfg);
     const S = core.prepSheet(si).bb;
     const lo = ax ? S.minY : S.minX;                     // where the sheet starts along the axis
     const ext = (B, x, y) => (ax ? y + B.bb.maxY : x + B.bb.maxX);
+    const ext2 = (B, x, y) => (ax ? x + B.bb.maxX : y + B.bb.maxY); // along the other axis
+    let lim2 = Infinity;                                 // sepGoal, box: the other axis may not get longer than this
     const R = (n) => Math.floor(rnd() * n);
-    const angsCache = new Map();
-    // the outlines a single part may take on this sheet: the list's own angles (no extra ones), grain applied, room on the sheet
+    const LEGACY = !!(core.cfg && core.cfg._sepLegacy); // hidden: the cost as it was before the speed-ups (only for the test that compares both)
+    const pairNfp = F.holes ? (A, B) => core.nfp(A, B) : (A, B) => core.outerNfp(A, B); // (holes free, or closed as before)
+    const angsCache = new Map(), freeMap = new Map();
+    // may the part turn freely (no grain, no rotation list of its own): the fine angles and small turns are for these only
+    const isFree = (t) => {
+      let v = freeMap.get(t);
+      if (v === undefined) { const ty = job && job.types[t]; v = !!(F.fine && ty && core.cfg.trueShape !== false && GAh.freeTurn(ty.orient)); freeMap.set(t, v); }
+      return v;
+    };
+    // the outlines a single part may take on this sheet: the list's own angles (the engine's extra ones too, a few, for a freely turning part
+    // with sepFine), grain applied, room on the sheet
     function anglesOf(t) {
       let a = angsCache.get(t);
       if (!a) {
         a = [];
+        const fr = isFree(t), ex = [];
         for (const o of core.allowedOn(t, si)) {
-          if (core.oris[t][o].extra) continue;
+          if (core.oris[t][o].extra) { if (fr) ex.push(o); continue; }
           const B = core.prep(t, o);
           if (core.ifp(si, B).length) a.push(B);
         }
+        const step = Math.max(1, ex.length / 6); // (at most 6 of the extra angles: every angle pair is a no-fit polygon of its own)
+        for (let k = 0; k < ex.length; k += step) { const B = core.prep(t, ex[Math.floor(k)]); if (core.ifp(si, B).length) a.push(B); }
         angsCache.set(t, a);
       }
       return a;
+    }
+    // the parts of a unit with outline B: [{B, dx, dy, hole}] (host first) with .bb (the box of all of them), or null when the host alone counts
+    // (a unit without parts inside; with sepHoles off a block counts by its host, its contents lie in the closed holes)
+    function partsFor(u, B) {
+      if (!u.kids.length || (!u.set && !F.holes)) return null;
+      if (u._pK !== u.kids) { u._pK = u.kids; u._pm = new Map(); }
+      let P = u._pm.get(B);
+      if (!P) {
+        P = [{ B, dx: 0, dy: 0, hole: false }];
+        for (const q of u.kids) { const p = kidPoseAt(u, q, B); P.push({ B: core.prepAt(q.t, p.angle, p.flip), dx: p.dx, dy: p.dy, hole: !q.set }); }
+        let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+        for (const p of P) { const b = p.B.bb; x0 = Math.min(x0, p.dx + b.minX); x1 = Math.max(x1, p.dx + b.maxX); y0 = Math.min(y0, p.dy + b.minY); y1 = Math.max(y1, p.dy + b.maxY); }
+        P.bb = { minX: x0, minY: y0, maxX: x1, maxY: y1 };
+        u._pm.set(B, P);
+      }
+      return P;
+    }
+    const partsOf = (u) => partsFor(u, u.B);
+    // the pair NFP of (A, B) with its flat edge array and box, remembered for this search (a task): {E, x0, y0, x1, y1}
+    const pairMemo = new Map();
+    function pairInfo(A, B) {
+      const key = A.uid * 67108864 + B.uid;
+      let r = pairMemo.get(key);
+      if (!r) {
+        if (pairMemo.size > 100000) pairMemo.clear();
+        const E = flat(pairNfp(A, B));
+        let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+        for (let k = 0; k < E.length; k += 2) { const X = E[k], Y = E[k + 1]; if (X < x0) x0 = X; if (X > x1) x1 = X; if (Y < y0) y0 = Y; if (Y > y1) y1 = Y; }
+        r = { E, x0, y0, x1, y1 };
+        pairMemo.set(key, r);
+      }
+      return r;
+    }
+    // depth of (x, y) in the pair NFP, or -Infinity when the point is further than GAP outside its box (it could not count: depth < -GAP)
+    function pairDepth(A, B, x, y) {
+      const r = pairInfo(A, B);
+      if (x < r.x0 - GAP || x > r.x1 + GAP || y < r.y0 - GAP || y > r.y1 + GAP) return -Infinity;
+      return depthG(r.E, x, y, 0);
+    }
+    // depth with an index (y-bands for the crossing test, edge boxes for pruning), the same value as depth() wherever a caller uses it:
+    // mode 0 (a pair NFP): exact when inside or less than GAP outside, else -Infinity; mode 1 (the sheet region): exact when outside or less
+    // than GAP inside, else GAP. The nearest point (NX, NY) is set whenever the value is exact.
+    function edgeIndex(E) {
+      if (E._ix) return E._ix;
+      const ne = E.length >> 2, box = new Float64Array(ne * 4);
+      let y0 = Infinity, y1 = -Infinity;
+      for (let e = 0, k = 0; e < ne; e++, k += 4) {
+        const ax_ = E[k], ay = E[k + 1], bx = E[k + 2], by = E[k + 3];
+        box[k] = Math.min(ax_, bx); box[k + 1] = Math.min(ay, by); box[k + 2] = Math.max(ax_, bx); box[k + 3] = Math.max(ay, by);
+        if (box[k + 1] < y0) y0 = box[k + 1]; if (box[k + 3] > y1) y1 = box[k + 3];
+      }
+      const nb = Math.max(1, Math.min(64, ne >> 2)), inv = y1 > y0 ? nb / (y1 - y0) : 0, bi = (y) => Math.max(0, Math.min(nb - 1, Math.floor((y - y0) * inv)));
+      const cnt = new Int32Array(nb + 1);
+      for (let e = 0; e < ne; e++) for (let b = bi(box[e * 4 + 1]), t = bi(box[e * 4 + 3]); b <= t; b++) cnt[b + 1]++;
+      for (let b = 0; b < nb; b++) cnt[b + 1] += cnt[b];
+      const list = new Int32Array(cnt[nb]), fill = cnt.slice(0, nb);
+      for (let e = 0; e < ne; e++) for (let b = bi(box[e * 4 + 1]), t = bi(box[e * 4 + 3]); b <= t; b++) list[fill[b]++] = e;
+      return (E._ix = { ne, box, y0, y1, inv, nb, cnt, list, bi });
+    }
+    function depthG(E, x, y, mode) {
+      if (E.length < 96) { const v = depth(E, x, y); return mode === 0 ? (v > -GAP ? v : -Infinity) : (v < GAP ? v : GAP); }
+      const I = edgeIndex(E), box = I.box;
+      let inside = false;
+      if (y >= I.y0 && y <= I.y1) {
+        const b = I.bi(y);
+        for (let p = I.cnt[b], q = I.cnt[b + 1]; p < q; p++) {
+          const k = I.list[p] * 4, ax_ = E[k], ay = E[k + 1], bx = E[k + 2], by = E[k + 3];
+          if ((ay > y) !== (by > y) && x < (bx - ax_) * (y - ay) / (by - ay) + ax_) inside = !inside;
+        }
+      }
+      let m = (mode === 0 ? !inside : inside) ? GAP * GAP : Infinity, found = false;
+      for (let e = 0, k = 0; e < I.ne; e++, k += 4) {
+        const ex = x < box[k] ? box[k] - x : x > box[k + 2] ? x - box[k + 2] : 0, ey = y < box[k + 1] ? box[k + 1] - y : y > box[k + 3] ? y - box[k + 3] : 0;
+        if (ex * ex + ey * ey >= m) continue;
+        const ax_ = E[k], ay = E[k + 1], dx = E[k + 2] - ax_, dy = E[k + 3] - ay, l = dx * dx + dy * dy;
+        let t = l > 0 ? ((x - ax_) * dx + (y - ay) * dy) / l : 0;
+        t = t < 0 ? 0 : t > 1 ? 1 : t;
+        const px = ax_ + t * dx, py = ay + t * dy, d = (x - px) * (x - px) + (y - py) * (y - py);
+        if (d < m) { m = d; NX = px; NY = py; found = true; }
+      }
+      if (!found) return mode === 0 ? -Infinity : GAP;
+      m = Math.sqrt(m);
+      return inside ? m : -m;
+    }
+    // index of the unit boxes (a grid), valid only while separate() runs on this U
+    let IX = null;
+    const unitBox = (u) => { const P = partsOf(u), b = P ? P.bb : u.B.bb; return [u.x + b.minX, u.y + b.minY, u.x + b.maxX, u.y + b.maxY]; };
+    function ixCells(u) {
+      const [a, b, c, d] = unitBox(u), g = IX.g, out = [];
+      for (let cx = Math.floor(a / g); cx <= Math.floor(c / g); cx++) for (let cy = Math.floor(b / g); cy <= Math.floor(d / g); cy++) out.push(cx * 65537 + cy);
+      return out;
+    }
+    function ixPut(j) { const cs = ixCells(IX.U[j]); IX.cells[j] = cs; for (const c of cs) { let a = IX.map.get(c); if (!a) IX.map.set(c, (a = [])); a.push(j); } }
+    function ixDrop(j) { for (const c of IX.cells[j]) { const a = IX.map.get(c); const p = a.indexOf(j); if (p >= 0) a.splice(p, 1); } }
+    function ixBuild(U) {
+      const ws = U.map((u) => { const b = unitBox(u); return Math.max(b[2] - b[0], b[3] - b[1]); }).sort((a, b) => a - b);
+      IX = { U, g: Math.max(20000, (ws[Math.floor(ws.length / 2)] || 0) * 1.5), map: new Map(), cells: new Array(U.length), stamp: new Int32Array(U.length), st: 0 };
+      for (let j = 0; j < U.length; j++) ixPut(j);
+    }
+    // the indices (ascending) of the units whose box may come within GAP of the box [a, b, c, d], or null (look at all)
+    function ixNear(a, b, c, d) {
+      const g = IX.g, x0 = Math.floor((a - GAP - 1) / g), x1 = Math.floor((c + GAP + 1) / g), y0 = Math.floor((b - GAP - 1) / g), y1 = Math.floor((d + GAP + 1) / g);
+      if ((x1 - x0 + 1) * (y1 - y0 + 1) > IX.U.length) return null;
+      const out = [], st = ++IX.st;
+      for (let cx = x0; cx <= x1; cx++) for (let cy = y0; cy <= y1; cy++) { const l = IX.map.get(cx * 65537 + cy); if (l) for (const j of l) if (IX.stamp[j] !== st) { IX.stamp[j] = st; out.push(j); } }
+      return out.sort((p, q) => p - q);
     }
     // nearest point of the last depth call
     let NX = 0, NY = 0;
@@ -100,26 +257,51 @@
       return inside ? m : -m;
     }
 
-    /* The weighted overlap of unit i placed as B at x, y: the sheet (how far outside the usable region, or beyond the target length L)
-     * and every other unit (how deep inside the no-fit polygon). The sum stops early when it reaches cap. det (optional) collects
-     * [what, depth, nearest point x, y, side] for the pushes of refine. */
+    /* The weighted overlap of unit i placed as B at x, y: the sheet (how far outside the usable region, or beyond the target length L) and
+     * every other unit (how deep inside the no-fit polygon). The sum stops early when it reaches cap. det (optional) collects
+     * [what, depth, nearest point x, y, side] for the pushes of refine. A unit of several parts (a set; with sepHoles also a block) is
+     * measured part by part (the sheet, the other units: the deepest pair counts). */
     function cost(U, i, B, x, y, L, W, cap, det) {
       let c = 0;
-      const n = U.length, bb = B.bb, reg = core.ifp(si, B);
-      if (!reg.length) return Infinity;
-      let wd = 0, wx = 0, wy = 0;
-      const d = GAP - depth(flat(reg), x, y);
-      if (d > 0) { wd = d; wx = NX; wy = NY; }
-      const ov = ext(B, x, y) - L;
-      if (ov > wd) { wd = ov; wx = ax ? x : x - ov; wy = ax ? y - ov : y; }
-      if (wd > CLEAR) { c += wd * W[i * n + i]; if (det) det.push([i, wd, wx, wy, 1]); }
+      const n = U.length, Pi = partsFor(U[i], B), bb = Pi ? Pi.bb : B.bb;
+      for (let k = 0, m = Pi ? Pi.length : 1; k < m; k++) {
+        const pt = Pi ? Pi[k] : null;
+        if (pt && pt.hole) continue; // (a part in a hole lies inside its host)
+        const PB = pt ? pt.B : B, px = pt ? x + pt.dx : x, py = pt ? y + pt.dy : y, reg = core.ifp(si, PB);
+        if (!reg.length) return Infinity;
+        let wd = 0, wx = 0, wy = 0;
+        const d = GAP - (LEGACY ? depth(flat(reg), px, py) : depthG(flat(reg), px, py, 1));
+        if (d > 0) { wd = d; wx = NX; wy = NY; }
+        const ov = ext(PB, px, py) - L;
+        if (ov > wd) { wd = ov; wx = ax ? px : px - ov; wy = ax ? py - ov : py; }
+        if (lim2 !== Infinity) { const o2 = ext2(PB, px, py) - lim2; if (o2 > wd) { wd = o2; wx = ax ? px - o2 : px; wy = ax ? py : py - o2; } }
+        if (wd > CLEAR) { c += wd * W[i * n + i]; if (det) det.push([i, wd, wx - (pt ? pt.dx : 0), wy - (pt ? pt.dy : 0), 1]); }
+      }
       if (c >= cap) return c;
-      for (let j = 0; j < n; j++) {
+      const near = !LEGACY && IX && IX.U === U ? ixNear(x + bb.minX, y + bb.minY, x + bb.maxX, y + bb.maxY) : null, nn = near ? near.length : n;
+      for (let jj = 0; jj < nn; jj++) {
+        const j = near ? near[jj] : jj;
         if (j === i) continue;
-        const u = U[j], b = u.B.bb;
+        const u = U[j], Pj = partsOf(u), b = Pj ? Pj.bb : u.B.bb;
         if (x + bb.minX >= u.x + b.maxX + GAP || x + bb.maxX + GAP <= u.x + b.minX || y + bb.minY >= u.y + b.maxY + GAP || y + bb.maxY + GAP <= u.y + b.minY) continue;
-        const q = depth(flat(core.outerNfp(u.B, B)), x - u.x, y - u.y) + GAP;
-        if (q > CLEAR) { c += (q + 300) * W[i * n + j]; if (det) det.push([j, q, NX + u.x, NY + u.y, q > GAP ? 1 : -1]); if (c >= cap) return c; }
+        let q, qx, qy, side;
+        if (!Pi && !Pj) {
+          q = (LEGACY ? depth(flat(pairNfp(u.B, B)), x - u.x, y - u.y) : pairDepth(u.B, B, x - u.x, y - u.y)) + GAP; qx = NX + u.x; qy = NY + u.y;
+        } else {
+          q = -Infinity;
+          const A = Pi || [{ B, dx: 0, dy: 0 }], Z = Pj || [{ B: u.B, dx: 0, dy: 0 }];
+          for (const pi of A) {
+            const ib = pi.B.bb;
+            for (const pj of Z) {
+              const jb = pj.B.bb, ox = (x + pi.dx) - (u.x + pj.dx), oy = (y + pi.dy) - (u.y + pj.dy);
+              if (ox + ib.minX >= jb.maxX + GAP || ox + ib.maxX + GAP <= jb.minX || oy + ib.minY >= jb.maxY + GAP || oy + ib.maxY + GAP <= jb.minY) continue;
+              const v = (LEGACY ? depth(flat(pairNfp(pj.B, pi.B)), ox, oy) : pairDepth(pj.B, pi.B, ox, oy)) + GAP;
+              if (v > q) { q = v; qx = NX + u.x + pj.dx - pi.dx; qy = NY + u.y + pj.dy - pi.dy; }
+            }
+          }
+          if (q === -Infinity) continue;
+        }
+        if (q > CLEAR) { c += (q + 300) * W[i * n + j]; if (det) det.push([j, q, qx, qy, q > GAP ? 1 : -1]); if (c >= cap) return c; }
       }
       return c;
     }
@@ -151,20 +333,36 @@
       return [c, x, y];
     }
 
+    // the empty room inside the holes of the other units (sepHoles): [{cx, cy, w, h}] in microns of the sheet
+    function holesOf(U, i) {
+      const out = [];
+      for (let j = 0; j < U.length; j++) {
+        if (j === i) continue;
+        const u = U[j];
+        for (const p of partsOf(u) || [{ B: u.B, dx: 0, dy: 0 }]) {
+          const rs = p.B.rings;
+          for (let h = 1; h < rs.length; h++) { const r = ringBox(rs[h]); out.push({ cx: u.x + p.dx + (r.minX + r.maxX) / 2, cy: u.y + p.dy + (r.minY + r.maxY) / 2, w: r.maxX - r.minX, h: r.maxY - r.minY }); }
+        }
+      }
+      return out;
+    }
+
     // move unit i to its cheapest place: random places (any angle for a single part), the best few refined
     function move(U, i, L, W) {
       const u = U[i], list = u.list || anglesOf(u.t);
       let best = [cost(U, i, u.B, u.x, u.y, L, W, Infinity), u.x, u.y, u.B];
       if (best[0] === 0) return false;
-      const c0 = best[0], cand = [best.slice()], hi = Math.min(L, ax ? S.maxY : S.maxX);
+      const c0 = best[0], cand = [best.slice()], hi = Math.min(L, ax ? S.maxY : S.maxX), holes = F.holes ? holesOf(U, i) : null;
       for (let k = 0; k < 50; k++) {
-        const local = k % 3 === 0, B = local || !list.length ? u.B : list[R(list.length)], bb = B.bb;
-        let x, y;
-        if (local) { x = Math.round(u.x + (rnd() - 0.5) * 60000); y = Math.round(u.y + (rnd() - 0.5) * 60000); }
+        const local = k % 3 === 0, B = local || !list.length ? u.B : list[R(list.length)], pb = u.kids.length ? (partsFor(u, B) || { bb: B.bb }).bb : B.bb;
+        let x, y, spot = null;
+        if (holes && holes.length && !local && k % 4 === 1) { const h = holes[R(holes.length)]; if (h.w > pb.maxX - pb.minX && h.h > pb.maxY - pb.minY) spot = h; } // (a try in the room of a hole)
+        if (spot) { x = Math.round(spot.cx - (pb.minX + pb.maxX) / 2); y = Math.round(spot.cy - (pb.minY + pb.maxY) / 2); }
+        else if (local) { x = Math.round(u.x + (rnd() - 0.5) * 60000); y = Math.round(u.y + (rnd() - 0.5) * 60000); }
         else {
-          const along = lo + rnd() * Math.max(0, hi - lo - ((ax ? bb.maxY - bb.minY : bb.maxX - bb.minX))), across = (ax ? S.minX : S.minY) + rnd() * Math.max(0, (ax ? S.maxX - S.minX - (bb.maxX - bb.minX) : S.maxY - S.minY - (bb.maxY - bb.minY)));
-          x = Math.round(ax ? across - bb.minX : along - bb.minX);
-          y = Math.round(ax ? along - bb.minY : across - bb.minY);
+          const along = lo + rnd() * Math.max(0, hi - lo - ((ax ? pb.maxY - pb.minY : pb.maxX - pb.minX))), across = (ax ? S.minX : S.minY) + rnd() * Math.max(0, (ax ? S.maxX - S.minX - (pb.maxX - pb.minX) : S.maxY - S.minY - (pb.maxY - pb.minY)));
+          x = Math.round(ax ? across - pb.minX : along - pb.minX);
+          y = Math.round(ax ? along - pb.minY : across - pb.minY);
         }
         cand.sort((a, b) => a[0] - b[0]);
         const cap = cand.length < 4 ? Infinity : cand[3][0], q = cost(U, i, B, x, y, L, W, cap);
@@ -180,7 +378,19 @@
           if (best[0] === 0) break;
         }
       }
-      if (best[0] < c0) { u.x = best[1]; u.y = best[2]; u.B = best[3]; return true; }
+      // sepFine: a part that turns freely also tries a few small turns about its centre
+      if (best[0] > 0 && F.fine && !u.kids.length && isFree(u.t) && rnd() < 0.5) {
+        for (let n = 0; n < 3 && best[0] > 0; n++) {
+          const B0 = best[3], B2 = core.prepAt(u.t, B0.angle + FINE_TURNS[R(FINE_TURNS.length)], !!B0.flip);
+          if (B2 === B0) continue;
+          const X = Math.round(best[1] + (B0.bb.minX + B0.bb.maxX) / 2 - (B2.bb.minX + B2.bb.maxX) / 2), Y = Math.round(best[2] + (B0.bb.minY + B0.bb.maxY) / 2 - (B2.bb.minY + B2.bb.maxY) / 2);
+          const q = cost(U, i, B2, X, Y, L, W, Infinity);
+          if (!isFinite(q)) continue;
+          const r = refine(U, i, B2, X, Y, L, W, q);
+          if (r[0] < best[0]) best = [r[0], r[1], r[2], B2];
+        }
+      }
+      if (best[0] < c0) { const ix = IX && IX.U === U; if (ix) ixDrop(i); u.x = best[1]; u.y = best[2]; u.B = best[3]; if (ix) ixPut(i); return true; }
       return false;
     }
 
@@ -196,18 +406,25 @@
         if (st.weights) { const ix = new Map(U.map((u, i) => [u.id, i])); for (const [a, b, w] of st.weights) { const i = ix.get(a), j = ix.get(b); if (i !== undefined && j !== undefined) { W[i * n + j] = w; W[j * n + i] = w; } } }
       }
       const keep = () => { if (st) { const wl = []; for (let i = 0; i < n; i++) for (let j = i; j < n; j++) if (W[i * n + j] > 1.01) wl.push([U[i].id, U[j].id, Math.round(W[i * n + j] * 1000) / 1000]); wl.sort((x, y) => y[2] - x[2]); st.weights = wl.slice(0, 200); } };
+      if (!LEGACY) ixBuild(U);
+      try { return run(); } finally { IX = null; }
+      function run() {
+      let flags = null; // units that overlap something (kept from the pass at the end of each round; nothing moves in between)
       while (now() < until) {
         const bad = [];
-        for (let i = 0; i < n; i++) if (cost(U, i, U[i].B, U[i].x, U[i].y, L, W, 1e-9) > 0) bad.push(i);
+        if (flags && !LEGACY) { for (let i = 0; i < n; i++) if (flags[i]) bad.push(i); }
+        else for (let i = 0; i < n; i++) if (cost(U, i, U[i].B, U[i].x, U[i].y, L, W, 1e-9) > 0) bad.push(i);
         if (!bad.length) return true;
         for (let k = bad.length - 1; k > 0; k--) { const j = R(k + 1); const t = bad[k]; bad[k] = bad[j]; bad[j] = t; }
         for (const i of bad) { if (now() >= until) return false; move(U, i, L, W); }
         // the overlaps that are left, and the weights: the pairs that stay stuck get dearer
         let total = 0, worst = 0;
         const pairs = [];
+        flags = new Uint8Array(n);
         for (let i = 0; i < n; i++) {
           const D = [];
           cost(U, i, U[i].B, U[i].x, U[i].y, L, W, Infinity, D);
+          if (D.length) flags[i] = 1;
           for (const e of D) if (e[0] === i || e[0] > i) { pairs.push([i, e[0], e[1]]); total += e[1]; if (e[1] > worst) worst = e[1]; }
         }
         if (!pairs.length) return true;
@@ -218,8 +435,10 @@
       }
       keep();
       return false;
+      }
     }
-    return { separate, cost, anglesOf, ext, lo, S };
+    if (PF) { depth = PF.fn('sep.depth', depth); depthG = PF.fn('sep.depth', depthG); cost = PF.fn('sep.search.cost', cost); refine = PF.fn('sep.refine', refine); move = PF.fn('sep.move', move); separate = PF.fn('sep.separate()', separate); }
+    return { separate, cost, depth, depthG, flat, nearest: () => [NX, NY], anglesOf, ext, lo, S, partsOf, partsFor, isFree, setL2: (v) => { lim2 = v; } };
   }
 
   // ---------- units of a task ----------
@@ -240,10 +459,12 @@
   }
 
   /* The units of sheet k of the layout, and the extras of the task. Returns {si, units, extras} or {error}. A unit: {id, t, B, x, y,
-   * ids, kids: [{id, t, angle, flip, dx, dy, rel}]} (kids: what lies in its holes: pose at the start, and rel, the pose relative to the host, as the
-   * bridge keeps it; a unit with kids turns as one piece, see hostList). An extra from the unplaced parts
+   * ids, kids: [{id, t, angle, flip, dx, dy, rel, set?}]} (kids: what lies in its holes: pose at the start, and rel, the pose relative to the host, as the
+   * bridge keeps it; a unit with kids turns as one piece, see hostList; with sepSets (F.sets) the parts of a set of the engine are the kids of
+   * the set's first part, marked set: they are no contents of holes, set: true on the unit). An extra from the unplaced parts
    * has no place yet (B null). */
-  function unitsOf(core, job, layout, k, task) {
+  const inv = (M) => { const det = M[0] * M[3] - M[2] * M[1], a = M[3] / det, b = -M[1] / det, c = -M[2] / det, d = M[0] / det; return [a, b, c, d, -(a * M[4] + c * M[5]), -(b * M[4] + d * M[5])]; };
+  function unitsOf(core, job, layout, k, task, F) {
     const sh = layout.sheets[k], si = sh.si, U = SB.layoutUnits(job, layout);
     const at = new Map(), roots = SB.rootsOf(job, layout);
     for (const s of layout.sheets) for (const p of s.placements) at.set(p.id, p);
@@ -255,9 +476,30 @@
       if (kids.some((q) => !q.rel)) return { id: u.id, t: u.t, B: core.prepOf(h), x: h.xi, y: h.yi, ids: u.ids, kids, noTurn: true };
       return { id: u.id, t: u.t, B: core.prepOf(h), x: h.xi, y: h.yi, ids: u.ids, kids };
     };
-    const units = U.sheets[k].map(make), by = new Map();
+    let units = U.sheets[k].map(make);
+    const by = new Map();
     for (const l of U.sheets) for (const u of l) by.set(u.id, u);
     for (const u of U.unplaced) by.set(u.id, u);
+    // sepSets: the parts of a set (all of it on this sheet, none with parts in its holes) become one unit
+    if (F && F.sets && task.kind !== 'swap') {
+      const poseOf = (p) => SB.poseOf(p.angle || 0, !!p.flip, p.xi / 1000, p.yi / 1000), groups = new Map();
+      for (const u of units) { const p = at.get(u.id); if (p && typeof p.gs === 'string' && !u.kids.length) { const key = p.g + '|' + p.gs; let G = groups.get(key); if (!G) groups.set(key, (G = [])); G.push({ u, p }); } }
+      const gone = new Set();
+      for (const G of groups.values()) {
+        let n = 0;
+        try { n = JSON.parse(G[0].p.gs.slice(G[0].p.gs.indexOf('['))).length; } catch (e) { n = 0; }
+        if (n < 2 || G.length !== n) continue;
+        const m = new Array(n).fill(null);
+        let ok = true;
+        for (const e of G) { if (!(e.p.gi >= 0 && e.p.gi < n) || m[e.p.gi]) { ok = false; break; } m[e.p.gi] = e; }
+        if (!ok || m.some((e) => !e)) continue;
+        const h = m[0], Hi = inv(poseOf(h.p));
+        h.u.kids = m.slice(1).map((e) => ({ id: e.u.id, t: e.u.t, angle: e.p.angle, flip: !!e.p.flip, dx: e.p.xi - h.p.xi, dy: e.p.yi - h.p.yi, rel: SB.mul(Hi, poseOf(e.p)).map((v) => Math.round(v * 1e9) / 1e9), oris: core.oris[e.u.t], set: true }));
+        h.u.ids = m.map((e) => e.u.id); h.u.set = true;
+        for (const e of m.slice(1)) gone.add(e.u);
+      }
+      units = units.filter((u) => !gone.has(u));
+    }
     const extras = [];
     for (const id of task.extras || []) {
       const u = by.get(id);
@@ -267,7 +509,7 @@
     return { si, units, extras };
   }
 
-  /* The angles a unit with parts in its holes may take (the host's own outlines of the list on this sheet, as the bridge does in toInput): every
+  /* The angles a unit with parts in its holes (or a set) may take (the host's own outlines of the list on this sheet, as the bridge does in toInput): every
    * part inside must keep an allowed orientation after the turn (grain of this sheet, its orientation list, any angle for a part that turns
    * freely), else only the angle it has now (when that is valid here). Units without parts: null (any angle, see anglesOf). */
   function hostList(core, job, si, u, base, own) {
@@ -278,7 +520,7 @@
       const d = SB.decompose(SB.mul(SB.poseOf(B.angle, !!B.flip, 0, 0), m.rel)), ty = job.types[m.t];
       if (!grainOk(job, m.t, si, d.angle, d.flip)) return false;
       if (GAh.orientAllowed(core.oris[m.t], ty.rings, ty.orient, symOpts, d.angle, d.flip)) return true;
-      return cfg.sets !== false && GAh.freeTurn(ty.orient) && (!d.flip || !!(ty.orient && ty.orient.flip)); // (a part that turns freely may sit at any angle in a hole)
+      return (cfg.sets !== false || u.set) && GAh.freeTurn(ty.orient) && (!d.flip || !!(ty.orient && ty.orient.flip)); // (a part that turns freely may sit at any angle in a hole)
     });
     const list = u.noTurn ? [] : base.filter(memberOk);
     // the present angle stays possible (a unit that is on this sheet already is valid as it is; an extra must be allowed here)
@@ -288,7 +530,7 @@
 
   /* The placements of the units for NestCore.adoptSheet. A unit with parts inside: the parts follow the host rigidly. At the host's angle of
    * the start they keep their whole-micron offsets; at another angle their pose is the host's final pose times the relative pose (never a sum
-   * of steps), the angle taken from the list where it matches, the place in whole microns. */
+   * of steps), the angle taken from the list where it matches, the place in whole microns. The parts of a set are no members of a hole. */
   function placementsOf(U) {
     const out = [];
     for (const u of U) {
@@ -296,39 +538,79 @@
       const same = !u.B0 || (u.B0 === u.B);
       const Mh = same ? null : SB.poseOf(u.B.angle, !!u.B.flip, u.x / 1000, u.y / 1000);
       for (const q of u.kids) {
-        if (same) { out.push({ id: q.id, t: q.t, angle: q.angle, flip: q.flip, x: u.x + q.dx, y: u.y + q.dy, member: true }); continue; }
+        if (same) { out.push({ id: q.id, t: q.t, angle: q.angle, flip: q.flip, x: u.x + q.dx, y: u.y + q.dy, member: !q.set }); continue; }
         const Mm = SB.mul(Mh, q.rel), d = SB.decompose(Mm);
         let angle = d.angle;
         for (const o of q.oris) if (!!o.flip === d.flip && SB.angDiff(o.angle, angle) < 0.011) { angle = o.angle; break; }
         angle = Math.round(angle * 1e9) / 1e9;
-        out.push({ id: q.id, t: q.t, angle: angle >= 360 ? 0 : angle, flip: d.flip, x: Math.round(Mm[4] * 1000), y: Math.round(Mm[5] * 1000), member: true });
+        out.push({ id: q.id, t: q.t, angle: angle >= 360 ? 0 : angle, flip: d.flip, x: Math.round(Mm[4] * 1000), y: Math.round(Mm[5] * 1000), member: !q.set });
       }
     }
     return out;
   }
 
+  const outerArea = (B) => { // area of the outer outline of a prepared part (microns squared), kept on the part
+    if (B._oa === undefined) { let s = 0; const r = B.rings[0]; for (let i = 0, n = r.length; i < n; i++) { const a = r[i], b = r[(i + 1) % n]; s += a.X * b.Y - b.X * a.Y; } B._oa = Math.abs(s / 2); }
+    return B._oa;
+  };
+  const inRingXY = (r, x, y) => {
+    let c = false;
+    for (let i = 0, j = r.length - 1; i < r.length; j = i++) if ((r[i].Y > y) !== (r[j].Y > y) && x < (r[j].X - r[i].X) * (y - r[i].Y) / (r[j].Y - r[i].Y) + r[i].X) c = !c;
+    return c;
+  };
+  /* The largest free gap of the sheet before the end of the layout along the axis: a coarse grid of the sheet, a cell is taken when its middle is
+   * inside the outline of a part (the holes count as taken), the free cell farthest from every taken one wins. {x, y} in microns, or null. */
+  function gapOf(V, sp, axis, limit) {
+    const S = sp.S, G = 28, cw = (S.maxX - S.minX) / G, ch = (S.maxY - S.minY) / G;
+    if (!(cw > 0 && ch > 0)) return null;
+    const occ = new Uint8Array(G * G), cl = (v, n) => Math.max(0, Math.min(n - 1, v));
+    for (const u of V) {
+      for (const p of sp.partsOf(u) || [{ B: u.B, dx: 0, dy: 0 }]) {
+        const bb = p.B.bb, ox = u.x + p.dx, oy = u.y + p.dy, r = p.B.rings[0];
+        const i0 = cl(Math.floor((ox + bb.minX - S.minX) / cw), G), i1 = cl(Math.floor((ox + bb.maxX - S.minX) / cw), G), j0 = cl(Math.floor((oy + bb.minY - S.minY) / ch), G), j1 = cl(Math.floor((oy + bb.maxY - S.minY) / ch), G);
+        for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) if (inRingXY(r, S.minX + (i + 0.5) * cw - ox, S.minY + (j + 0.5) * ch - oy)) occ[j * G + i] = 1;
+      }
+    }
+    const taken = [];
+    for (let j = 0; j < G; j++) for (let i = 0; i < G; i++) if (occ[j * G + i]) taken.push([i, j]);
+    let best = null;
+    for (let j = 0; j < G; j++) for (let i = 0; i < G; i++) {
+      if (occ[j * G + i] || (axis ? S.minY + (j + 0.5) * ch : S.minX + (i + 0.5) * cw) > limit) continue;
+      let m = Infinity;
+      for (const [a, b] of taken) { const d = (a - i) * (a - i) + (b - j) * (b - j); if (d < m) m = d; }
+      if (!best || m > best.d) best = { d: m, x: S.minX + (i + 0.5) * cw, y: S.minY + (j + 0.5) * ch };
+    }
+    return best && best.d > 1 ? best : null;
+  }
+
   /* One task (see the header). Returns {kind, ok, tried, done, adopted, rejected, ms, error}: ok = a better layout was posted. */
   function run(core, job, msg, post, clock) { // msg.resume: an attempt (info.attempt of an earlier try of the same task) to go on from
-    const now = clock || Date.now, t0 = now(), end = t0 + Math.max(200, msg.ms || 6000), task = msg.task;
+    const now = clock || Date.now, t0 = now(), end = t0 + Math.max(200, msg.ms || 6000), task = msg.task, F = flagsOf(core.cfg);
     const info = { kind: task.kind, ok: false, tried: 0, done: 0, adopted: 0, rejected: {}, ms: 0, error: '' };
+    const sw = { gap: [0, 0], similar: [0, 0], far: [0, 0], random: [0, 0] };
+    if (F.swap || F.holes || F.sets) info.moves = { swaps: sw, extracted: 0, broken: 0 };
     let attempt = null; // the best unfinished attempt of this task: the poses with the least total overlap
     const reject = (why) => { why = String(why).replace(/[0-9.]+/g, '#'); info.rejected[why] = (info.rejected[why] || 0) + 1; };
     try {
       const layout = msg.layout, k = task.k;
       if (!layout || !layout.sheets[k]) { info.error = 'no such sheet'; return info; }
-      const T = unitsOf(core, job, layout, k, task);
+      const T = unitsOf(core, job, layout, k, task, F);
       if (T.error) { info.error = T.error; return info; }
       const si = T.si, rnd = rng(msg.seed), SS = core.prepSheet(si).bb, ax = axisOf(core.cfg, SS);
-      const sep = search(core, si, ax, rnd, now);
+      const boxMode = F.goal && core.cfg.placement === 'box'; // sepGoal: the box is shrunk along x and y in turn
+      const seps = boxMode ? [search(core, si, 0, rnd, now, F, job), search(core, si, 1, rnd, now, F, job)] : [search(core, si, ax, rnd, now, F, job)];
+      const sep = seps[0];
       for (const u of T.units.concat(T.extras)) {
         u.B0 = u.B; // (the angle at the start: kids keep their offsets there)
-        u.list = hostList(core, job, si, u, sep.anglesOf(u.t), T.units.includes(u));
+        u.own = T.units.includes(u);
+        u.list = hostList(core, job, si, u, sep.anglesOf(u.t), u.own);
         if (u.list && !u.list.length) { info.error = 'extra unit ' + u.id + ' does not fit this sheet'; return info; }
       }
       let best = msg.bestFitness === undefined || msg.bestFitness === null ? Infinity : msg.bestFitness;
       // a result goes through the engine's own check; it is posted when it is better than the best so far
-      const adopt = (V, fitnessOnly) => {
-        const res = core.adoptSheet(layout, k, placementsOf(V), msg.sheetQueue, { prev: layout, maxFitness: fitnessOnly ? best : undefined, out: task.kind === 'swap' ? task.outs : undefined });
+      const anyAngle = F.fine || F.sets; // (parts that turn freely may stand at any angle: fine turns, sets)
+      const adopt0 = (V, fitnessOnly) => {
+        const res = core.adoptSheet(layout, k, placementsOf(V), msg.sheetQueue, { prev: layout, maxFitness: fitnessOnly ? best : undefined, out: task.kind === 'swap' ? task.outs : undefined, anyAngle });
         if (!res) { reject(core.adoptWhy()); return null; }
         if (res.fitness < best - 1e-9) {
           best = res.fitness; res.by = 'separate'; info.adopted++; info.ok = true;
@@ -336,7 +618,16 @@
         }
         return res;
       };
-      const extent = (V) => { let m = -Infinity; for (const u of V) m = Math.max(m, sep.ext(u.B, u.x, u.y)); return m; };
+      const adopt = PF ? PF.fn('sep.adopt (adoptSheet + post)', adopt0) : adopt0;
+      const extentOf = (V, a) => {
+        let m = -Infinity;
+        for (const u of V) {
+          const P = sep.partsOf(u);
+          if (P) { for (const p of P) if (!p.hole) m = Math.max(m, a ? u.y + p.dy + p.B.bb.maxY : u.x + p.dx + p.B.bb.maxX); }
+          else m = Math.max(m, a ? u.y + u.B.bb.maxY : u.x + u.B.bb.maxX);
+        }
+        return m;
+      };
       if (task.kind === 'swap') { // the single parts that leave go: they are not units of this sheet any more (the engine places them elsewhere)
         const gone = new Set(task.outs || []);
         T.units = T.units.filter((u) => !gone.has(u.id));
@@ -360,27 +651,103 @@
       };
       const note = (st, target) => { if (st.poses && (!attempt || st.total < attempt.total)) attempt = { total: st.total, target: target === Infinity ? null : target, poses: st.poses, weights: st.weights || [] }; };
       let resume = msg.resume && msg.resume.poses ? msg.resume : null;
+      const symOpts = GAh.symmetryOpts(core.cfg);
+
+      // ---- sepHoles: a part inside a hole is taken out of its block and becomes a unit of its own (the block keeps the rest) ----
+      const extractKid = (V) => {
+        const ok = (q) => !q.set && q.rel && job.types[q.t].rings.length === 1;
+        const hosts = [];
+        V.forEach((u, i) => { if (u.kids.some(ok)) hosts.push(i); });
+        if (!hosts.length) return false;
+        const hi = hosts[Math.floor(rnd() * hosts.length)], h = V[hi], cands = h.kids.filter(ok), q = cands[Math.floor(rnd() * cands.length)];
+        const p = kidPoseAt(h, q, h.B), ty = job.types[q.t];
+        if (!grainOk(job, q.t, si, p.angle, p.flip)) return false;
+        if (!GAh.orientAllowed(core.oris[q.t], ty.rings, ty.orient, symOpts, p.angle, p.flip) && !(anyAngle && GAh.freeTurn(ty.orient) && (!p.flip || !!(ty.orient && ty.orient.flip)))) return false;
+        const kids = h.kids.filter((z) => z !== q), host = Object.assign({}, h, { kids, ids: h.ids.filter((id) => id !== q.id), noTurn: kids.some((z) => !z.rel), _pK: null, _pm: null });
+        host.list = hostList(core, job, si, host, sep.anglesOf(host.t), h.own);
+        if (host.list && !host.list.length) return false;
+        const B = core.prepAt(q.t, p.angle, p.flip), kid = { id: q.id, t: q.t, B, B0: B, x: h.x + p.dx, y: h.y + p.dy, ids: [q.id], kids: [], own: h.own };
+        V[hi] = host; V.push(kid);
+        return true;
+      };
+      // ---- sepSets: a set is broken up: its parts move alone (their tags are lost unless they stay where they are) ----
+      const breakSet = (V) => {
+        const idx = [];
+        V.forEach((u, i) => { if (u.set) idx.push(i); });
+        if (!idx.length) return false;
+        const hi = idx[Math.floor(rnd() * idx.length)], h = V[hi], out = [Object.assign({}, h, { kids: [], ids: [h.id], set: false, noTurn: false, list: null, _pK: null, _pm: null })];
+        for (const q of h.kids) { const p = kidPoseAt(h, q, h.B), B = core.prepAt(q.t, p.angle, p.flip); out.push({ id: q.id, t: q.t, B, B0: B, x: h.x + p.dx, y: h.y + p.dy, ids: [q.id], kids: [], own: h.own }); }
+        V.splice(hi, 1, ...out);
+        return true;
+      };
+      // ---- sepSmartSwap: what to change after a failed try; returns the name of the kind used ----
+      const swapRandom = (V) => {
+        const a = V[Math.floor(rnd() * V.length)], b = V[Math.floor(rnd() * V.length)];
+        if (a !== b) { const ca = centre(a), cb = centre(b); a.x = Math.round(a.x + cb[0] - ca[0]); a.y = Math.round(a.y + cb[1] - ca[1]); b.x = Math.round(b.x + ca[0] - cb[0]); b.y = Math.round(b.y + ca[1] - cb[1]); }
+      };
+      const nearest = (V, p, skip) => { let m = null, d = Infinity; for (const u of V) { if (u === skip) continue; const c = centre(u), e = (c[0] - p[0]) * (c[0] - p[0]) + (c[1] - p[1]) * (c[1] - p[1]); if (e < d) { d = e; m = u; } } return m; };
+      const swapSmart = (V, s, axis, hot) => {
+        const r = rnd();
+        let kind = r < 0.3 ? 'gap' : r < 0.55 ? 'similar' : r < 0.8 ? 'far' : 'random';
+        const g = kind === 'gap' || kind === 'far' ? gapOf(V, s, axis, extentOf(V, axis)) : null;
+        if ((kind === 'gap' || kind === 'far') && !g) kind = 'random';
+        const swap2 = (a, b) => { const ca = centre(a), cb = centre(b); a.x = Math.round(a.x + cb[0] - ca[0]); a.y = Math.round(a.y + cb[1] - ca[1]); b.x = Math.round(b.x + ca[0] - cb[0]); b.y = Math.round(b.y + ca[1] - cb[1]); };
+        if (kind === 'gap') { // the unit next to the largest gap and the unit in the most crowded place trade places
+          const a = nearest(V, [g.x, g.y], null), b = hot ? nearest(V, hot, a) : V[Math.floor(rnd() * V.length)];
+          if (a && b && a !== b) { swap2(a, b); return kind; }
+          kind = 'random';
+        } else if (kind === 'similar') { // two units of nearly the same outer area (within 25%)
+          const a = V[Math.floor(rnd() * V.length)], A = outerArea(a.B), c = V.filter((u) => u !== a && Math.abs(outerArea(u.B) - A) <= 0.25 * A);
+          if (c.length) { swap2(a, c[Math.floor(rnd() * c.length)]); return kind; }
+          kind = 'random';
+        } else if (kind === 'far') { // the unit at the far end moves into the free room beside it
+          let a = null, m = -Infinity;
+          for (const u of V) { const e = axis ? u.y + u.B.bb.maxY : u.x + u.B.bb.maxX; if (e > m) { m = e; a = u; } }
+          const c = centre(a);
+          if (a && (axis ? g.y : g.x) < (axis ? c[1] : c[0])) { a.x = Math.round(a.x + g.x - c[0]); a.y = Math.round(a.y + g.y - c[1]); return kind; }
+          kind = 'random';
+        }
+        swapRandom(V);
+        return 'random';
+      };
+      // the most overlapping place of a failed try (where the units are stuck): [x, y] or null
+      const hotOf = (V, s, L) => {
+        const W1 = new Float64Array(V.length * V.length).fill(1);
+        let d = 0, h = null;
+        for (let i = 0; i < V.length; i++) { const D = []; s.cost(V, i, V[i].B, V[i].x, V[i].y, L, W1, Infinity, D); for (const e of D) if (e[1] > d && e[0] !== i) { d = e[1]; h = [e[2], e[3]]; } }
+        return h;
+      };
 
       if (task.kind === 'squeeze') {
-        // a shorter and shorter target; a try that works is the new start, a try that does not makes the step smaller
-        let good = T.units, L = extent(good), r = STEP0, bad = 0;
+        // a shorter and shorter target; a try that works is the new start, a try that does not makes the step smaller. With sepGoal and placement
+        // 'box' the two axes take turns (the other one may not get longer) and a try only counts when the box is smaller; with sepGoal every try
+        // only counts when the fitness of the engine is better than that of the layout it started from.
+        let good = T.units, bad = 0, axis = ax, goodFit = isFinite(layout.fitness) ? layout.fitness : Infinity, hot = null;
+        const ex = [extentOf(good, 0), extentOf(good, 1)], rr = [STEP0, STEP0];
+        if (boxMode) axis = (ex[0] - SS.minX) >= (ex[1] - SS.minY) ? 0 : 1;
         while (now() < end) {
-          const target = L - Math.max(100, (L - sep.lo) * r);
-          let V = copyUnits(good), tg = target, st = { weights: null };
-          if (resume && resume.target !== null && resume.target !== undefined) { // go on from an earlier attempt (once)
+          const s = seps[boxMode ? axis : 0], L = ex[axis], target = L - Math.max(100, (L - s.lo) * rr[axis]);
+          s.setL2(boxMode ? ex[1 - axis] : Infinity);
+          let V = copyUnits(good), tg = target, st = { weights: null }, kind = null;
+          if (resume && resume.target !== null && resume.target !== undefined && !boxMode) { // go on from an earlier attempt (once)
             const W2 = copyUnits(good);
-            if (applyPoses(W2, resume.poses) && resume.target < extent(good)) { V = W2; tg = resume.target; st.weights = resume.weights; info.resumed = true; }
+            if (applyPoses(W2, resume.poses) && resume.target < ex[axis]) { V = W2; tg = resume.target; st.weights = resume.weights; info.resumed = true; }
             resume = null;
-          } else if (bad > 0 && rnd() < 0.7) { // after a failure: two units swap places
-            const a = V[Math.floor(rnd() * V.length)], b = V[Math.floor(rnd() * V.length)];
-            if (a !== b) { const ca = centre(a), cb = centre(b); a.x = Math.round(a.x + cb[0] - ca[0]); a.y = Math.round(a.y + cb[1] - ca[1]); b.x = Math.round(b.x + ca[0] - cb[0]); b.y = Math.round(b.y + ca[1] - cb[1]); }
+          } else if (bad > 0 && rnd() < 0.7) { // after a failure: two units swap places (or a smarter change, see swapSmart)
+            if (F.swap) kind = swapSmart(V, s, axis, hot); else swapRandom(V);
           }
+          if (F.sets && rnd() < BREAK_SET && breakSet(V)) info.moves.broken++;
+          if (F.holes && bad > 0 && rnd() < 0.25 && extractKid(V)) info.moves.extracted++;
           info.tried++;
-          const done = sep.separate(V, tg, Math.min(end, now() + 8000), PATIENCE, st);
+          const done = s.separate(V, tg, Math.min(end, now() + 8000), PATIENCE, st);
           let res = null;
-          if (done) { info.done++; res = adopt(V, false); } else note(st, tg);
-          if (res) { good = V; L = extent(V); bad = 0; }
-          else { bad++; r = Math.max(0.001, r * 0.7); }
+          if (done) {
+            info.done++; res = adopt(V, false);
+            if (res && F.goal && !(res.fitness < goodFit - 1e-9)) { reject('not better by the engine fitness'); res = null; }
+          } else { note(st, tg); hot = F.swap ? hotOf(V, s, tg) : null; }
+          if (kind) { sw[kind][0]++; if (res) sw[kind][1]++; }
+          if (res) { good = V; ex[0] = extentOf(V, 0); ex[1] = extentOf(V, 1); goodFit = res.fitness; bad = 0; if (boxMode) axis = 1 - axis; }
+          else { bad++; rr[axis] = Math.max(0.001, rr[axis] * 0.7); if (boxMode) axis = 1 - axis; }
         }
       } else {
         // fill: the extras start at the place with the least overlap, then everything is separated; the first success ends the task
@@ -582,7 +949,16 @@
     return D;
   }
 
-  const Separate = { _units: unitsOf, _placements: placementsOf, _hostList: hostList, run, plan, tasks, newMemory, report, usable, createDriver, usableArea, search, GAP, CLEAR, QUIET_MS, MAX_FAILS, CAP };
+  /* Debug mode (js/profiler.js): the main functions of this step are replaced by timed copies. Call once, with the profiler enabled, before the first task. */
+  function _profile(P) {
+    PF = P && P.enabled && P.enabled() ? P : null;
+    if (!PF || _profile.done) return;
+    _profile.done = true;
+    run = PF.fn('sep.run', run); unitsOf = PF.fn('sep.unitsOf', unitsOf); hostList = PF.fn('sep.hostList', hostList); placementsOf = PF.fn('sep.placementsOf', placementsOf);
+    gapOf = PF.fn('sep.gapOf', gapOf); plan = PF.fn('sep.plan', plan); tasks = PF.fn('sep.tasks', tasks);
+    Separate.run = run; Separate.plan = plan; Separate.tasks = tasks; Separate._units = unitsOf; Separate._placements = placementsOf; Separate._hostList = hostList;
+  }
+  const Separate = { _units: unitsOf, _placements: placementsOf, _hostList: hostList, _profile, run, plan, tasks, newMemory, report, usable, createDriver, usableArea, search, flagsOf, GAP, CLEAR, QUIET_MS, MAX_FAILS, CAP, FINE_TURNS };
   root.Separate = Separate;
   if (typeof module !== 'undefined' && module.exports) module.exports = Separate;
 })(typeof self !== 'undefined' ? self : globalThis);

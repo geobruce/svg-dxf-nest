@@ -22,7 +22,7 @@ const net = (rings) => Math.abs(Geo.area(rings[0])) - rings.slice(1).reduce((s, 
 const type = (rings, orient) => { const t = { rings, area: net(rings) }; if (orient) t.orient = orient; return t; };
 const frame = (o, i) => [rect(o, o), rect(o - 2 * i, o - 2 * i, i, i).reverse()];
 
-const BASE_CFG = { spacing: 2, margin: 5, rotations: 4, trueShape: true, partInPart: true, tolerance: 0.3, placement: 'gravity', patterns: false, sets: true, snug: false, preRotate: false, edgeAlign: false, keepoutGap: 5, fillHoles: true };
+const BASE_CFG = { spacing: 2, margin: 5, rotations: 4, trueShape: true, partInPart: true, tolerance: 0.3, placement: 'gravity', patterns: false, sets: true, sepSets: true, snug: false, preRotate: false, edgeAlign: false, keepoutGap: 5, fillHoles: true };
 function mkJob(types, counts, sheetDefs, queue, cfgOver) {
   const cfg = Object.assign({}, BASE_CFG, cfgOver || {});
   const sheets = sheetDefs.map((s) => {

@@ -14,7 +14,7 @@
  * solved {info} (the run is over), merged {result} (the layout of merge, or null), failed {message} (no SIMD in this browser, a
  * file that did not load, input sparrow refuses: the app stops using sparrow for the run).
  * A run is synchronous, so the worker hears nothing while it runs: stopping means terminate(). */
-importScripts('../lib/clipper.js', 'geometry.js', 'minkowski.js', 'ga.js', 'polyomino.js', 'ring-pattern.js', 'nest-core.js', 'sparrow-bridge.js');
+importScripts('profiler.js', '../lib/clipper.js', 'geometry.js', 'minkowski.js', 'ga.js', 'polyomino.js', 'ring-pattern.js', 'nest-core.js', 'sparrow-bridge.js');
 const post = self.postMessage.bind(self);
 // the solver logs through postMessage ({type: 'solver-log'}): not wanted by the app
 self.postMessage = (m, t) => { if (!(m && m.type === 'solver-log')) post(m, t); };
@@ -26,16 +26,24 @@ async function load() {
   await mod.default({ module_or_path: await res.arrayBuffer() });
   return mod;
 }
+let profAt = 0;
+const profTick = () => {
+  if (!Profiler.enabled()) return;
+  const now = Date.now();
+  if (now - profAt > 2000) { profAt = now; post({ type: 'profile', data: Profiler.snapshot() }); }
+};
 self.onmessage = async (e) => {
   const m = e.data;
   try {
     if (m.type === 'init') {
+      if (m.data.debug) { Profiler.enable(); Profiler.reset(); SparrowBridge._profile(Profiler); }
       core = NestCore.create(m.data);
       const instances = [];
       (m.data.counts || []).forEach((n, t) => { for (let k = 0; k < n; k++) instances.push({ id: instances.length, t }); });
       job = { types: m.data.types, sheets: m.data.sheets, cfg: m.data.cfg, instances };
       loading = load();
       wasm = await loading;
+      if (Profiler.enabled()) wasm = Object.assign({}, wasm, { run: Profiler.fn('sparrow.wasm.run (the solver)', wasm.run) }); // (the module object itself cannot be changed)
       post({ type: 'ready' });
     } else if (m.type === 'solve') {
       if (!wasm) wasm = await loading;
@@ -51,5 +59,5 @@ self.onmessage = async (e) => {
     }
   } catch (err) {
     post({ type: 'failed', message: String(err && err.message || err) });
-  }
+  } finally { profTick(); }
 };

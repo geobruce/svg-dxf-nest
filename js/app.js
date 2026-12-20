@@ -14,13 +14,14 @@
   const DEFAULTS = {
     spacing: 2, margin: 2, rotations: 4, placement: 'auto', trueShape: true, partInPart: true, allRotations: false,
     workers: Math.max(1, Math.min(cores - 1, 16)), population: 10, mutation: 10, tolerance: 0.3, svgUnits: '0.2645833333',
-    merge: true, live: true, fillAngles: true, snug: false, sets: true, fillHoles: true, preRotate: true, seedDrawn: false, patterns: true, sparrow: true, largestFirst: false, edgeAlign: true, edgeMatch: false, allowMirror: false,
+    merge: true, live: true, fillAngles: true, snug: false, sets: true, sepHoles: false, sepSmartSwap: false, sepFine: false, sepSets: false, sepGoal: false, debugMode: false, fillHoles: true, preRotate: true, seedDrawn: false, patterns: true, sparrow: true, largestFirst: false, edgeAlign: true, edgeMatch: false, allowMirror: false,
     cutMode: 'off', cutGap: 2, skelGrid: 0, skelMax: 0, skelGap: 1, skelThin: false, thinTarget: 150, exportKeepouts: false, exportCuts: true, exportTexts: true,
     units: 'mm', exportInches: false,
     keepoutGap: null, // clearance between parts and no-cut zones; null = auto: max(part spacing, edge margin)
   };
   // nothing is stored in the browser: every visit starts with these settings and the sheet below
   let settings = Object.assign({}, DEFAULTS);
+  if (new URLSearchParams(location.search).get('debug') === '1') settings.debugMode = true; // debug mode (measure functions, profiler panel): ?debug=1
   Units.set(settings.units);
   settings.units = Units.get();
   // imported shapes: {id, name, file, outer, holes, extras, w, h, area, qty, baseQty, isSheet, color,
@@ -52,8 +53,8 @@
   const LEN_FIELDS = { spacing: 0.1, margin: 0.1, keepoutGap: 0.1, tolerance: 0.05, cutGap: 0.5, skelGrid: 5, skelMax: 5, skelGap: 0.5, thinTarget: 5 };
   const OPTIONAL_LEN = ['keepoutGap']; // blank = automatic
   const autoKeepoutGap = () => Math.max(+settings.spacing || 0, +settings.margin || 0);
-  const fields = ['units', 'spacing', 'margin', 'keepoutGap','rotations', 'allowMirror', 'placement', 'trueShape', 'partInPart', 'snug', 'sets', 'fillHoles', 'preRotate', 'seedDrawn', 'patterns', 'sparrow', 'allRotations', 'largestFirst', 'edgeAlign', 'edgeMatch', 'workers', 'population', 'mutation', 'tolerance', 'svgUnits', 'merge', 'live', 'fillAngles'].concat(CUT_FIELDS, OUTPUT_FIELDS);
-  const NO_CHECK = ['live', 'fillHoles', 'svgUnits', 'merge', 'sparrow', 'workers', 'population', 'mutation', 'largestFirst', 'edgeMatch'].concat(CUT_FIELDS, OUTPUT_FIELDS);
+  const fields = ['units', 'spacing', 'margin', 'keepoutGap','rotations', 'allowMirror', 'placement', 'trueShape', 'partInPart', 'snug', 'sets', 'fillHoles', 'preRotate', 'seedDrawn', 'patterns', 'sparrow', 'allRotations', 'largestFirst', 'edgeAlign', 'edgeMatch', 'workers', 'population', 'mutation', 'tolerance', 'svgUnits', 'merge', 'live', 'fillAngles', 'sepHoles', 'sepSmartSwap', 'sepFine', 'sepSets', 'sepGoal', 'debugMode'].concat(CUT_FIELDS, OUTPUT_FIELDS);
+  const NO_CHECK = ['live', 'fillHoles', 'svgUnits', 'merge', 'sparrow', 'sepHoles', 'sepSmartSwap', 'sepFine', 'sepSets', 'sepGoal', 'debugMode', 'workers', 'population', 'mutation', 'largestFirst', 'edgeMatch'].concat(CUT_FIELDS, OUTPUT_FIELDS);
   // show a stored setting in its input (lengths in the display unit)
   function showField(f) {
     const el = $(f);
@@ -78,6 +79,7 @@
       updateSteps();
       if (CUT_FIELDS.includes(f)) { recomputeCuts(); return; }
       if (OUTPUT_FIELDS.includes(f)) return;
+      if (f === 'debugMode') { applyDebug(); return; } // (takes effect with the next start)
       if (!['live', 'svgUnits', 'merge'].includes(f)) restartNeeded();
       if (f === 'allowMirror') renderLists(true); // the mirror buttons of the rows follow the global setting
       if (!NO_CHECK.includes(f)) scheduleCheck();
@@ -1220,6 +1222,7 @@
     trueShape: settings.trueShape, partInPart: settings.partInPart, tolerance: Math.max(0, +settings.tolerance || 0),
     placement: settings.placement, allRotations: settings.allRotations, snug: settings.snug, sets: settings.sets !== false, fillHoles: settings.fillHoles !== false, preRotate: settings.preRotate !== false, largestFirst: !!settings.largestFirst,
     edgeAlign: !!settings.edgeAlign, edgeMatch: !!settings.edgeMatch, seedDrawn: settings.seedDrawn !== false, patterns: settings.patterns !== false, sparrow: settings.sparrow !== false, separate: settings.separate !== false, adaptive: settings.adaptive !== false,
+    sepHoles: settings.sepHoles === true, sepSmartSwap: settings.sepSmartSwap === true, sepFine: settings.sepFine === true, sepSets: settings.sepSets === true, sepGoal: settings.sepGoal === true,
     keepoutGap: settings.keepoutGap != null && settings.keepoutGap >= 0 ? +settings.keepoutGap : autoKeepoutGap(),
   });
   // Everything that decides what the search computes: parts (shape, quantity, orientation), sheets (size, quantity,
@@ -1295,6 +1298,7 @@
     try { job = buildJob(); } catch (e) { toast(e.message); return; }
     abortRun();
     cancelDistribute();
+    profStart();
     const nWorkers = Math.max(1, Math.min(64, settings.workers | 0));
     const makeGA = (patterns) => new GA(job.instances, { rotations: job.cfg.rotations, population: settings.population, mutation: settings.mutation, largestFirst: job.cfg.largestFirst, splitGenes: job.cfg.sets !== false && job.cfg.trueShape !== false, seedGene: job.seeds.length > 0, patterns });
     const ga = makeGA(0);
@@ -1375,6 +1379,7 @@
   // (setting sparrow) when it can be used on this job
   function nestData() {
     const job = run.job, data = { types: job.types, sheets: job.sheets, cfg: job.cfg, seeds: job.seeds || [], counts: job.counts };
+    if (debugOn()) data.debug = true; // (debug mode: the workers measure their functions, see js/profiler.js)
     if (run.patList) data.patterns = { si: 0, list: run.patList }; // the first worker's pattern candidates (see 'patterns')
     return data;
   }
@@ -1400,12 +1405,13 @@
       run.sep = window.Separate && !Separate.usable(job) ? Separate.createDriver(job, sepHooks()) : null;
       run.spMax = Math.max(1, Math.floor(n * 0.6)); run.targets = { search: n, separate: 0, sparrow: 0 };
       run.alloc = Allocator.create({ techs: techsNow(), total: n, now: performance.now() });
+      if (debugOn()) { Profiler.wrap(run.alloc, 'update', 'allocator.update'); Profiler.wrap(run.alloc, 'sample', 'allocator.sample'); }
       if (best && !best.stale && best.job === run.job) run.alloc.start(performance.now());
       return;
     }
     run.alloc = null;
     for (let i = 0; i < n - k; i++) addNestWorker(data);
-    const sdata = { types: job.types, sheets: job.sheets, cfg: job.cfg, counts: job.counts };
+    const sdata = { types: job.types, sheets: job.sheets, cfg: job.cfg, counts: job.counts, debug: debugOn() || undefined };
     run.sp = k ? SparrowBridge.createDriver(job, sparrowHooks()) : null;
     addSparrowWorkers(k);
     run.sep = window.Separate && !Separate.usable(job) ? Separate.createDriver(job, sepHooks()) : null; // (overlap and separate: after the search has been quiet for a while)
@@ -1822,6 +1828,7 @@
 
   function onWorkerMessage(w, m) {
     if (!run || !run.workers.includes(w)) return; // a worker of an earlier job (sheets changed) may still have posted
+    if (m.type === 'profile') { profWorkers.set('n' + w.index, m.data); return; }
     if (m.type === 'phase') { onPhase(m); return; }
     if (w.sep && (m.type === 'improve' || m.type === 'separated')) { run.sep.onMessage(run.workers, w, m); return; } // (a task of overlap and separate)
     if (m.type === 'holes') { // the holes are filled before the first layout (setting fillHoles)
@@ -1982,6 +1989,7 @@
   }
   function onSparrowMessage(w, m) {
     if (!run || !run.spW.includes(w)) return; // of an earlier run or job
+    if (m.type === 'profile') { profWorkers.set('s' + w.index, m.data); return; }
     if (m.type === 'ready') clearTimeout(w.loadTimer);
     run.sp.onMessage(run.spW, w, m);
   }
@@ -2600,11 +2608,16 @@
     }
     const el = $('view');
     if (el.clientWidth < 2 || el.clientHeight < 2) return false; // not on screen: fitted when it is shown
-    const ar = el.clientWidth / Math.max(1, el.clientHeight);
+    // a bottom sheet (the sheet editor on a phone) covers the lower part of the drawing: fit into what stays visible
+    let inset = 0;
+    const sp = SheetEditor.isOpen() ? document.querySelector('.se-panel') : null;
+    if (sp && getComputedStyle(sp).position === 'fixed' && sp.getBoundingClientRect().width >= el.clientWidth * 0.9) inset = Math.min(el.clientHeight * 0.7, Math.max(0, el.getBoundingClientRect().bottom - sp.getBoundingClientRect().top));
+    const eh = Math.max(1, el.clientHeight - inset);
+    const ar = el.clientWidth / eh;
     const pad = Math.max(w, h) * 0.04;
     let vw = w + 2 * pad, vh = h + 2 * pad + Math.max(w, h) * 0.06;
     if (vw / vh < ar) vw = vh * ar; else vh = vw / ar;
-    viewBox = { x: w / 2 - vw / 2, y: h / 2 - vh / 2 - Math.max(w, h) * 0.02, w: vw, h: vh };
+    viewBox = { x: w / 2 - vw / 2, y: h / 2 - vh / 2 - Math.max(w, h) * 0.02, w: vw, h: vh * el.clientHeight / eh };
     applyView();
   }
   function applyView() { $('view').setAttribute('viewBox', `${viewBox.x} ${viewBox.y} ${viewBox.w} ${viewBox.h}`); if (viewHook) viewHook(); }
@@ -2623,8 +2636,38 @@
       applyView();
       if (run) run.userView = true;
     }, { passive: false });
-    el.addEventListener('pointerdown', (e) => { if (e.editorHandled) return; drag = { x: e.clientX, y: e.clientY, vb: Object.assign({}, viewBox) }; el.setPointerCapture(e.pointerId); el.classList.add('panning'); });
+    // touch: one finger pans, two fingers pinch-zoom (and pan) around their midpoint
+    const ptrs = new Map();
+    let pinch = null;
+    const startPinch = () => {
+      const [a, b] = [...ptrs.values()];
+      const r = el.getBoundingClientRect();
+      const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
+      pinch = { d: Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)), mx, my, vb: Object.assign({}, viewBox), r };
+    };
+    el.addEventListener('pointerdown', (e) => {
+      if (e.editorHandled) return;
+      ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      el.setPointerCapture(e.pointerId);
+      if (ptrs.size === 2) { drag = null; startPinch(); return; }
+      if (ptrs.size > 2) return;
+      drag = { x: e.clientX, y: e.clientY, vb: Object.assign({}, viewBox) }; el.classList.add('panning');
+    });
     el.addEventListener('pointermove', (e) => {
+      if (ptrs.has(e.pointerId)) ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (pinch && ptrs.size >= 2) {
+        const [a, b] = [...ptrs.values()];
+        const d = Math.max(1, Math.hypot(a.x - b.x, a.y - b.y));
+        const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
+        const k = Math.min(50, Math.max(0.02, pinch.d / d)); // new view size = old size * k
+        const p = pinch, r = p.r;
+        const wx = p.vb.x + ((p.mx - r.left) / r.width) * p.vb.w, wy = p.vb.y + ((p.my - r.top) / r.height) * p.vb.h; // world point under the start midpoint
+        const w2 = p.vb.w * k, h2 = p.vb.h * k;
+        viewBox = { x: wx - ((mx - r.left) / r.width) * w2, y: wy - ((my - r.top) / r.height) * h2, w: w2, h: h2 };
+        applyView();
+        if (run) run.userView = true;
+        return;
+      }
       if (!drag) return;
       const r = el.getBoundingClientRect();
       viewBox.x = drag.vb.x - ((e.clientX - drag.x) / r.width) * viewBox.w;
@@ -2632,9 +2675,19 @@
       applyView();
       if (run) run.userView = true;
     });
-    const end = () => { drag = null; el.classList.remove('panning'); };
+    const end = (e) => {
+      ptrs.delete(e.pointerId);
+      if (pinch) { pinch = null; drag = null; el.classList.remove('panning'); if (ptrs.size === 1) { const [p] = [...ptrs.values()]; drag = { x: p.x, y: p.y, vb: Object.assign({}, viewBox) }; } return; }
+      if (ptrs.size === 0) { drag = null; el.classList.remove('panning'); }
+    };
     el.addEventListener('pointerup', end); el.addEventListener('pointercancel', end);
-    window.addEventListener('resize', () => { if ((best || shownLayout) && !(run && run.userView) && !SheetEditor.isOpen()) fit(); });
+    // refit when the drawing area changes size (window resize, rotating the phone, a panel opening), unless the user zoomed
+    const refit = () => {
+      if (SheetEditor.isOpen()) { const e = SheetEditor.current(); if (e) fit(e.w, e.h); return; }
+      if ((best || shownLayout) && !(run && run.userView)) fit();
+    };
+    if (window.ResizeObserver) { let raf = 0; new ResizeObserver(() => { cancelAnimationFrame(raf); raf = requestAnimationFrame(refit); }).observe(el); }
+    else window.addEventListener('resize', refit);
   })();
   $('btnFit').addEventListener('click', () => {
     if (run) run.userView = false;
@@ -2826,6 +2879,58 @@
   for (const b of modeBtns) b.addEventListener('click', () => setMode(b.dataset.mode));
   setMode(uiMode);
 
+  // ---------- settings menu (the gear in the top bar): language, units, mode, undo/redo, help, bug report ----------
+  (function () {
+    const gear = $('btnSettings'), menu = $('settingsMenu');
+    if (!gear || !menu) return;
+    const open = () => {
+      menu.hidden = false; gear.setAttribute('aria-expanded', 'true'); document.body.classList.add('sm-open');
+      const first = menu.querySelector('.lang-toggle button.on') || menu.querySelector('button:not(:disabled)');
+      if (first) first.focus();
+    };
+    const close = (back) => {
+      if (menu.hidden) return;
+      menu.hidden = true; gear.setAttribute('aria-expanded', 'false'); document.body.classList.remove('sm-open');
+      if (back) gear.focus();
+    };
+    gear.addEventListener('click', () => (menu.hidden ? open() : close(true)));
+    $('smClose').addEventListener('click', () => close(true));
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !menu.hidden) { e.preventDefault(); e.stopPropagation(); close(true); } }, true);
+    document.addEventListener('pointerdown', (e) => { if (!menu.hidden && !menu.contains(e.target) && !gear.contains(e.target)) close(false); }, true);
+    // tab leaves the menu at its ends: back to the gear
+    menu.addEventListener('keydown', (e) => {
+      if (e.key !== 'Tab') return;
+      const f = [...menu.querySelectorAll('button:not(:disabled)')].filter((b) => b.offsetParent);
+      if (!f.length) return;
+      if (e.shiftKey && document.activeElement === f[0]) { e.preventDefault(); f[f.length - 1].focus(); }
+      else if (!e.shiftKey && document.activeElement === f[f.length - 1]) { e.preventDefault(); f[0].focus(); }
+    });
+    $('btnTour').addEventListener('click', () => close(false));
+    $('btnMenuAdv').addEventListener('click', () => {
+      close(false); setMode('advanced');
+      if (screen === 'parts') setScreen('nest');
+      requestAnimationFrame(() => { const el = $('step4'); if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' }); });
+    });
+    window.SettingsMenu = { open, close, get isOpen() { return !menu.hidden; } };
+  })();
+
+  // ---------- search over the advanced settings: hides the settings whose label does not match ----------
+  (function () {
+    const sec = $('step4'); const inp = $('advSearch');
+    if (!sec || !inp) return;
+    const none = $('advNone');
+    const items = [...sec.querySelectorAll('.grid > label')];
+    const apply = () => {
+      const q = inp.value.trim().toLowerCase();
+      let shown = 0;
+      for (const l of items) { const hit = !q || (l.textContent + ' ' + (l.title || '')).toLowerCase().includes(q); l.hidden = !hit; if (hit) shown++; }
+      for (const h of sec.querySelectorAll('.grid')) { h.hidden = !!q && ![...h.children].some((c) => !c.hidden); const sub = h.previousElementSibling; if (sub && sub.classList.contains('sub-h')) sub.hidden = h.hidden; }
+      none.hidden = !q || shown > 0;
+    };
+    inp.addEventListener('input', apply);
+    if (window.I18n) I18n.onChange(apply);
+  })();
+
   function updateSteps() {
     if (restartRun) drawRestart(); // undo / redo can take a change back
     const { S, cur, why, sheetN, parts, nofit } = stepState();
@@ -2935,7 +3040,7 @@
   // the usual globals (settings, best, paused, chartRun, exportedOnce); switching runs swaps them. One run searches
   // at a time (switching pauses it, it can be resumed later), so every run gets all the threads.
   const RUN_FIELDS = ['spacing', 'margin', 'keepoutGap', 'rotations', 'allowMirror', 'placement', 'trueShape', 'partInPart', 'snug', 'sets', 'fillHoles', 'preRotate', 'seedDrawn', 'patterns', 'sparrow',
-    'allRotations', 'largestFirst', 'edgeAlign', 'edgeMatch', 'fillAngles', 'tolerance', 'population', 'mutation'].concat(CUT_FIELDS);
+    'allRotations', 'largestFirst', 'edgeAlign', 'edgeMatch', 'fillAngles', 'tolerance', 'population', 'mutation', 'sepHoles', 'sepSmartSwap', 'sepFine', 'sepSets', 'sepGoal'].concat(CUT_FIELDS);
   const GOALS = [
     { k: 'fewest', set: { placement: 'auto', cutMode: 'off', allRotations: false, edgeMatch: false, largestFirst: false } },
     { k: 'long', set: { placement: 'auto', cutMode: 'straight', allRotations: false, edgeMatch: false, largestFirst: false } },
@@ -3243,6 +3348,45 @@
       if (w) { w.document.title = 'Debug info'; const p = w.document.createElement('pre'); p.textContent = text; w.document.body.appendChild(p); } else toast(T('toast.debugFail'));
     }
   });
+  // ---------- debug mode: the profiler (js/profiler.js) ----------
+  // Measures how often and how long the functions of the engine, the search, sparrow and this page run. Off: nothing is wrapped. The workers send their
+  // numbers every 2 s; they are merged per function here and shown in the Profiler panel (only in debug mode).
+  const debugOn = () => !!settings.debugMode && !!window.Profiler;
+  const profWorkers = new Map(); // 'n<i>' nesting worker i, 's<i>' sparrow worker i: its last numbers
+  let profWrapped = false, profSort = { key: 'self', dir: -1 };
+  function profStart() { // a run starts: new numbers; the page's own functions are wrapped once
+    if (!window.Profiler) return;
+    profWorkers.clear();
+    if (!debugOn()) { Profiler.disable(); return; }
+    Profiler.enable(); Profiler.reset();
+    if (profWrapped) return;
+    profWrapped = true;
+    pump = Profiler.fn('app.pump', pump); offerBest = Profiler.fn('app.offerBest', offerBest); drawLayout = Profiler.fn('app.render (drawLayout)', drawLayout);
+    onWorkerMessage = Profiler.fn('app.onWorkerMessage', onWorkerMessage); onSparrowMessage = Profiler.fn('app.onSparrowMessage', onSparrowMessage);
+    for (const k of ['next', 'mutate', 'mate', 'pick', 'random']) Profiler.wrap(GA.prototype, k, 'ga.' + (k === 'mate' ? 'crossover (mate)' : k));
+  }
+  const profRows = () => {
+    const rows = Profiler.rows(Profiler.merge([Profiler.snapshot()].concat([...profWorkers.values()])));
+    const k = profSort.key, d = profSort.dir;
+    return rows.sort((a, b) => (k === 'name' ? a.name.localeCompare(b.name) * -d : (a[k] - b[k]) * d) || a.name.localeCompare(b.name));
+  };
+  const profText = () => Profiler.text(profRows());
+  function renderProf() {
+    const tb = $('profTable').tBodies[0], f = (v) => (v >= 100 ? v.toFixed(0) : v >= 1 ? v.toFixed(2) : v.toFixed(4));
+    tb.textContent = '';
+    for (const r of profRows().slice(0, 200)) {
+      const tr = document.createElement('tr');
+      for (const v of [r.name + (r.phase ? ' (phase)' : ''), r.calls, f(r.total), f(r.self), r.phase ? '-' : r.pct.toFixed(1), f(r.min), f(r.median), f(r.avg), f(r.max)]) { const td = document.createElement('td'); td.textContent = v; tr.appendChild(td); }
+      tb.appendChild(tr);
+    }
+    for (const th of $('profTable').tHead.rows[0].cells) th.className = th.dataset.k === profSort.key ? (profSort.dir < 0 ? 'desc' : 'asc') : '';
+  }
+  function applyDebug() { $('profPanel').hidden = !debugOn(); document.querySelector('.sm-debug').hidden = !debugOn(); if (debugOn()) renderProf(); }
+  for (const th of $('profTable').tHead.rows[0].cells) th.addEventListener('click', () => { profSort = { key: th.dataset.k, dir: profSort.key === th.dataset.k ? -profSort.dir : (th.dataset.k === 'name' ? 1 : -1) }; renderProf(); });
+  $('btnProfCopy').addEventListener('click', async () => { try { await navigator.clipboard.writeText(profText()); toast(T('prof.copied')); } catch (e) { toast(T('toast.debugFail')); } });
+  setInterval(() => { if (debugOn() && !$('profPanel').hidden) renderProf(); }, 1500);
+  applyDebug();
+
   // ---------- debug package: one .zip with everything needed to reproduce a problem ----------
   const DEBUG_SVG_PROPS = ['fill', 'fill-opacity', 'fill-rule', 'stroke', 'stroke-width', 'stroke-opacity', 'stroke-dasharray', 'stroke-linejoin', 'stroke-linecap', 'opacity', 'vector-effect', 'font-family', 'font-size', 'font-weight', 'text-anchor', 'paint-order', 'display'];
   // a standalone copy of an inline <svg>: the computed style of every element is written into its style attribute
@@ -3288,6 +3432,11 @@
     const stamp = (() => { const d = new Date(), z = (n) => String(n).padStart(2, '0'); return `${d.getFullYear()}${z(d.getMonth() + 1)}${z(d.getDate())}-${z(d.getHours())}${z(d.getMinutes())}${z(d.getSeconds())}`; })();
     const stampName = `nest-debug-${stamp}.zip`;
     files.push({ name: 'debug.json', data: debugInfo() });
+    if (debugOn()) { // debug mode: the profiler table (all functions, merged over the threads)
+      const rows = profRows();
+      files.push({ name: 'profile.json', data: json({ unit: 'ms', note: 'merged over the page and all workers; self = without the measured functions it calls; median from a sample of 512 calls', rows }) });
+      files.push({ name: 'profile.txt', data: Profiler.text(rows) });
+    }
     // job.json: what the engine gets, so the run can be reproduced in Node
     // It describes the job of the result that is shown (best.job), else the running or paused search; the UI's
     // current job is added as `current` when it differs (or when that cannot be told).
@@ -3366,6 +3515,7 @@
       '               If the UI has changed since, "current" holds the job of the UI now in the same shape.',
       'layout.json   the current best layout (sheets with placements, unplaced parts, fitness) and the settings it was nested with',
       'progress.json the data of the progress graph (best layouts and heat over time) and the state of the search',
+      'profile.json  (debug mode only) calls and times per function, merged over all threads; profile.txt the same as a table',
       'view.svg      the nesting view as it was on screen, as a standalone SVG',
       'screenshot.png  the same view as an image',
       'graph.png     the progress graph as an image',
@@ -3503,6 +3653,8 @@
   let toastTimer = null;
   function toast(msg) {
     const t = $('toast'); t.textContent = msg; t.hidden = false;
+    const hb = document.querySelector('header.topbar'); if (hb) t.style.setProperty('--toast-top', Math.round(hb.getBoundingClientRect().bottom + 8) + 'px'); // phones: under the top bar
+    if (!t.dataset.tap) { t.dataset.tap = '1'; t.addEventListener('click', () => { t.hidden = true; }); }
     clearTimeout(toastTimer); toastTimer = setTimeout(() => (t.hidden = true), 4500);
   }
   // s: text, or a function that builds the text (re-run when the language changes)
@@ -3567,6 +3719,7 @@
   const TESTED = {
     spacing: 2, margin: 5, rotations: 4, placement: 'auto', trueShape: true, partInPart: true,
     snug: true, sets: true, fillHoles: true, preRotate: true, seedDrawn: true, patterns: true, sparrow: true, allRotations: false, largestFirst: false, edgeAlign: false, edgeMatch: false, allowMirror: false, population: 10, mutation: 10, tolerance: 0.3,
+    sepHoles: false, sepSmartSwap: false, sepFine: false, sepSets: false, sepGoal: false,
   };
   const withTested = (o) => Object.assign({}, TESTED, o);
   const UD = { get digits() { return Units.isInch() ? 1 : 0; } };

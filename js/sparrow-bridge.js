@@ -1253,7 +1253,17 @@
     return D;
   }
 
-  const SparrowBridge = { poseOf, decompose, mul, angDiff, solve, solveSheet, solveGaps, applyWork, makeStall, sheetEff, rankSheets, focusTasks, swapTasks, gapsTask, nextWork, reportWork, recFor, solveStrip, pickUnits, unitReach, mergeSheet, runSeconds, extraAngles, seedFor, threadSplit, reason, modeOf, sheetRect, plainRect, zonesOf, zoneArea, buildKey, toInput, fromSolution, rectOf, frameOf, clearanceOf, outline, simplifyOutward, rootsOf, layoutUnits, newPlan, planTasks, reportTask, nextTask, createDriver, PLAN, MAX_ITEMS };
+  /* Debug mode (js/profiler.js): the main functions are replaced by timed copies (call once, with the profiler enabled; the time inside the solver is
+   * measured by the worker around wasm.run). */
+  function _profile(P) {
+    if (!P || !P.enabled || !P.enabled() || _profile.done) return;
+    _profile.done = true;
+    toInput = P.fn('bridge.toInput', toInput); fromSolution = P.fn('bridge.fromSolution', fromSolution); solve = P.fn('bridge.solve', solve);
+    solveSheet = P.fn('bridge.solveSheet', solveSheet); solveStrip = P.fn('bridge.solveStrip', solveStrip); mergeSheet = P.fn('bridge.mergeSheet', mergeSheet);
+    rootsOf = P.fn('bridge.rootsOf', rootsOf); layoutUnits = P.fn('bridge.layoutUnits', layoutUnits); outline = P.fn('bridge.outline', outline);
+    Object.assign(SparrowBridge, { toInput, fromSolution, solve, solveSheet, solveStrip, mergeSheet, rootsOf, layoutUnits, outline });
+  }
+  const SparrowBridge = { _profile, poseOf, decompose, mul, angDiff, solve, solveSheet, solveGaps, applyWork, makeStall, sheetEff, rankSheets, focusTasks, swapTasks, gapsTask, nextWork, reportWork, recFor, solveStrip, pickUnits, unitReach, mergeSheet, runSeconds, extraAngles, seedFor, threadSplit, reason, modeOf, sheetRect, plainRect, zonesOf, zoneArea, buildKey, toInput, fromSolution, rectOf, frameOf, clearanceOf, outline, simplifyOutward, rootsOf, layoutUnits, newPlan, planTasks, reportTask, nextTask, createDriver, PLAN, MAX_ITEMS };
   root.SparrowBridge = SparrowBridge;
   if (typeof module !== 'undefined' && module.exports) module.exports = SparrowBridge;
 })(typeof self !== 'undefined' ? self : globalThis);
