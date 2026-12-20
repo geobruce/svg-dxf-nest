@@ -901,27 +901,31 @@
       const all = cfg.allRotations || forceAll;
       if (keep && !(keep.r < 0 && all && grainOk(t, ss.si, keep.angle, keep.flip))) keep = null;
       if (o0 < 0 && !keep) return null; // no allowed orientation on this sheet (grain)
-      const tries = o0 >= 0 ? [prep(t, o0)] : [];
+      const tries = o0 >= 0 ? [o0] : []; // prepare only rotations reached by the search
       const snugOn = cfg.snug !== false && cfg.trueShape && ss.placed.length > 0;
       if (onlySnug && !snugOn) return null;
       if (o0 >= 0 && (rotFallback || all || snugOn)) {
         const L = allowedOn(t, ss.si), n = L.length;
-        if (L.full) for (let k = 1; k < n; k++) tries.push(prep(t, (o0 + k) % n));
-        else { const i0 = L.indexOf(o0); for (let k = 1; k < n; k++) tries.push(prep(t, L[(i0 + k) % n])); }
+        if (L.full) for (let k = 1; k < n; k++) tries.push((o0 + k) % n);
+        else { const i0 = L.indexOf(o0); for (let k = 1; k < n; k++) tries.push(L[(i0 + k) % n]); }
       }
-      if (keep) tries.push(keep);
+      if (keep) tries.push(-1); // retained off-list angle
       let best = null;
       let snugOnly = !!onlySnug; // past the preferred rotation: only snug spots count
       let blocked = false; // preferred rotation had no room: any spot at another rotation counts
-      for (const B of tries) {
-        if (B.area > ss.free + EPS) break;
+      for (const o of tries) {
         // the extra angles (symmetry steps, fine angles for many copies: see GA nBase) are tried
         // through the genes only: trying them for every placement multiplies the work (and the NFP
         // caches) by the size of the list
-        if (B !== tries[0] && B.r >= 0 && oris[t][B.r] && oris[t][B.r].extra) continue;
+        if (o !== o0 && o >= 0 && oris[t][o].extra) continue;
         // the snug search skips the edge-aligned extras (cfg.edgeAlign): it would cost as many
         // NFP unions as there are extra angles, and snug spots come from the drawn angles
-        if (snugOnly && !all && B.r >= 0 && oris[t][B.r].edge) continue;
+        if (snugOnly && !all && o >= 0 && oris[t][o].edge) continue;
+        const B = o < 0 ? keep : prep(t, o);
+        if (B.area > ss.free + EPS) {
+          if (cfg.trueShape) break;
+          continue; // a different rotation may have a smaller bounding box
+        }
         const inner = ifp(ss.si, B);
         if (!inner.length) continue; // does not fit the sheet at this rotation
         let feasible = ss.placed.length ? placedFree(ss, B, inner) : inner;
@@ -2362,11 +2366,11 @@
       const kos = (sh.keepouts || []).filter((r) => r && r.length >= 3).map((r) => { const q = toPath(r); return CL.Clipper.Orientation(q) ? q : q.reverse(); });
       const kGap = cfg.keepoutGap != null && isFinite(cfg.keepoutGap) ? Math.max(0, +cfg.keepoutGap) : Math.max(cfg.spacing, cfg.margin);
       const half = (cfg.spacing * SCALE - SL) / 2; // split the total rounding allowance across both outlines
-      const P = PL.place.map((e) => {
+      const P = PL.place.map((e, index) => {
         const base = trueBase[e.t] || (trueBase[e.t] = orient(types[e.t].rings.map(toPath)));
         const a = e.angle * Math.PI / 180, c = Math.cos(a), s = Math.sin(a), f = e.flip ? -1 : 1;
         const R = base.map((ring) => { const o = ring.map((q) => ({ X: Math.round(f * q.X * c - q.Y * s) + e.x, Y: Math.round(f * q.X * s + q.Y * c) + e.y })); return e.flip ? o.reverse() : o; });
-        return { R, G: grow(R, half), bb: pathsBBox(R) };
+        return { index, R, G: grow(R, half), bb: pathsBBox(R) };
       });
       const pad = cfg.spacing * SCALE;
       trueWhy = '';
@@ -2376,10 +2380,16 @@
         const A = P[i];
         if (area(clip(grow(A.R, cfg.margin * SCALE - SL), S, CL.ClipType.ctDifference)) > OVL) return no('outside the sheet margin', i);
         if (kos.length && area(clip(grow(A.R, kGap * SCALE - SL), kos, CL.ClipType.ctIntersection)) > OVL) return no('too close to a no-cut zone', i);
+      }
+      // Sweep along X. Preserve original indices for validation diagnostics.
+      P.sort((a, b) => a.bb.minX - b.bb.minX);
+      for (let i = 0; i < P.length; i++) {
+        const A = P[i];
         for (let j = i + 1; j < P.length; j++) {
           const B = P[j];
-          if (A.bb.minX > B.bb.maxX + pad || B.bb.minX > A.bb.maxX + pad || A.bb.minY > B.bb.maxY + pad || B.bb.minY > A.bb.maxY + pad) continue;
-          if (area(clip(A.G, B.G, CL.ClipType.ctIntersection)) > OVL) return no('parts closer than the spacing', i, j);
+          if (B.bb.minX > A.bb.maxX + pad) break;
+          if (A.bb.minY > B.bb.maxY + pad || B.bb.minY > A.bb.maxY + pad) continue;
+          if (area(clip(A.G, B.G, CL.ClipType.ctIntersection)) > OVL) return no('parts closer than the spacing', A.index, B.index);
         }
       }
       return true;
