@@ -1,7 +1,7 @@
 # Nesting handoff
 
 Updated 2026-12-22. All four phases implemented. Local branch nesting/four-way-compaction. No push requested.
-Latest verified rollback point: a75571b (pocket preassembly). Earlier 5701555 (multi-sheet exchanges), 220f2a5 (gap maps). Original pre-phase fallback 8b03acc.
+Latest verified rollback point: eb9db08490fa4ab5df43fdee16dba7b9d11fe090 (all four phases). Earlier a75571b (pocket preassembly), 5701555 (multi-sheet exchanges), 220f2a5 (gap maps). Original pre-phase fallback 8b03acc.
 Use git log -8 --oneline and git status -sb first. A documentation commit may follow the latest code checkpoint. To compare safely use git worktree add --detach ../nest-compare <verified-hash>. Keep any uncommitted changes. Private input files are ignored and stay local. Leave unrelated examples/test_obj3.svg, examples/testobj1.dxf and examples/testobj2.dxf alone.
 
 ## Work queue
@@ -34,3 +34,10 @@ The four features were developed in parallel and landed in order 2, 3, 1, 4. Eac
 - The four-phase tests are in the npm test chain. Focused commands are node test/pocket-assembly.test.js --stairs, node test/gap-maps.test.js, node test/multi-exchange.test.js and node test/strategy-feedback.test.js. Omit --stairs on a clean checkout without the private archive.
 - At 8b03acc the legacy orientation test failed because it expected the GA winner to be mirrored. Its independent winning-layout check remains. The new explicit mirror fixture checks the same full job without grouping, plus compaction and distribution.
 - A 48-second run on the combined build before the drill-hole classification refinement retained 9 sheets, no unplaced parts, 2 mm minimum distance. The first three trial buckets revealed drill holes classified ordinary parts as frames, now corrected.
+
+- Final preview http://127.0.0.1:8775/?example=staircase (local snapshot, available while the server is running). First nine sheets at 12.668 s with 8 requested workers, 4 effective. At 40 s all 102 placed, original outlines validated with 2 mm minimum gap. Final bounding right edge 2836.426 mm, sampled renderer peak 985 MiB. This does not beat the best prior offcut. No long-term memory guarantee. Focused tests and benchmarks were run, not the full npm suite.
+
+## Next session
+
+No unfinished phase. To continue, read this file first, run git status -sb and compare git log -8 --oneline. For a fresh preview, serve a localhost-only snapshot of index.html, js, css, lib and examples/staircase.zip. Do not publish the archive. Keep a local code checkpoint and update this log after each change.
+Suggested next experiment: try additional filler choices and host orientations while preserving the original 9-sheet incumbent. Measure accepted improvements across repeated runs at fixed time budgets. The observed standalone U candidate still needs one extra sheet, and quick slender transfers had no accepted wins in the 40-second sample. Obtain original trials 18 and 19 when available.
