@@ -1767,8 +1767,18 @@
 
   function pump() {
     if (!run || run.waitPat) return;
-    pumpSparrow();
     const pop = run.ga.population;
+    // Give the paired seed a short head start. Other workers can initialise
+    // and receive the shared hole plan without competing on full evaluations.
+    if (!run.pairStarted && run.workers.length > 1 && !run.evaluated &&
+        pop.some(p => p.pair && p.fitness === undefined) && run.job.cfg.trueShape) {
+      run.pairStarted = true;
+      run.pairUntil = performance.now() + 12000;
+      run.firstPairSheets = 0;
+    }
+    if (run.pairUntil && (performance.now() >= run.pairUntil ||
+        !pop.some(p => p.pair && p.fitness === undefined))) run.pairUntil = 0;
+    pumpSparrow();
     // no better result for 8 s on several sheets: the parts of the last sheet go first in a copy of the best order
     // (once, then every 20 s), so they are placed before the gaps of the earlier sheets are used up
     if (best && !best.stale && best.job === run.job && best.layout.sheets.length > 1) {
@@ -1785,7 +1795,7 @@
     // adaptive threads: how many more the search may use (the others are for overlap and separate and for sparrow)
     let room = run.alloc ? (run.targets.search | 0) - run.workers.filter((x) => x.busy && !x.sep).length : Infinity;
     // compaction of the newest GA best gets priority on one worker
-    if (run.compactQueue && !run.compacting) {
+    if (!run.pairUntil && run.compactQueue && !run.compacting) {
       const w = room > 0 ? run.workers.find((x) => !x.busy) : null;
       if (w) {
         room--;
@@ -1796,10 +1806,10 @@
         w.postMessage({ type: 'compact', job: ++run.jobSeq, layout, sheetQueue: run.job.queue, budget: Math.min(10000, 1500 + 60 * n) });
       }
     }
-    if (run.sep) run.sep.pump(run.workers); // (tasks of overlap and separate take free workers, up to half of them, when the search is quiet)
+    if (!run.pairUntil && run.sep) run.sep.pump(run.workers); // (tasks of overlap and separate take free workers, up to half of them, when the search is quiet)
     for (const w of run.workers) {
       if (w.busy) continue;
-      if (room <= 0) break;
+      if (room <= 0 || (run.pairUntil && w.index !== 0)) break;
       // the first worker makes the hole plan and hands it to the others (setHoles): until then they would only make the same one,
       // so they only take the drawn layout (its other parts make a plan of their own)
       const wait = run.planPending && w.index !== 0;
@@ -1876,7 +1886,15 @@
       if (!best && performance.now() >= (run.startUntil || 0)) drawLayout(m.layout, run.job.lookup, true);
       return;
     }
-    if (m.type === 'pairBest') { offerBest(m.result); return; }
+    if (m.type === 'pairBest') {
+      offerBest(m.result);
+      if (run.pairUntil && !m.result.unplaced.length) {
+        const n = m.result.sheets.length;
+        if (n === 1 || n < run.firstPairSheets) { run.pairUntil = 0; pump(); }
+        else run.firstPairSheets = n;
+      }
+      return;
+    }
     if (m.type === 'improve' || m.type === 'compacted') {
       if (m.result) {
         if (run.compactLayout && run.compactLayout.by && !m.result.by) m.result.by = run.compactLayout.by; // a compacted sparrow layout is still its find
@@ -1993,7 +2011,7 @@
   // a worker is solving, or has work to start (a trivial search waits for that)
   const sparrowWaiting = () => !!run.sp && (run.alloc ? run.spW.length === 0 || run.sp.waiting(run.spW) : run.spW.length > 0 && run.sp.waiting(run.spW));
   function pumpSparrow() {
-    if (!run.sp || !run.spW.length) return;
+    if (run.pairUntil || !run.sp || !run.spW.length) return;
     if (!run.alloc) { run.sp.pump(run.spW); return; }
     // adaptive: the busy workers and as many free ones as sparrow may use now
     let room = (run.targets.sparrow | 0) - run.spW.filter((w) => w.busy).length;
@@ -2030,7 +2048,8 @@
   }
   const tick = () => {
     updateStats(); actSearch(); allocTick(); if (run && run.sp && run.spW.length) pumpSparrow();
-    if (run && run.sep && !run.waitPat) run.sep.pump(run.workers);
+    if (run && run.pairUntil && performance.now() >= run.pairUntil) pump();
+    if (run && !run.pairUntil && run.sep && !run.waitPat) run.sep.pump(run.workers);
     if (run && run.spIdle && best && !best.stale && best.job === run.job && performance.now() - run.spIdle.at > 5000 && layoutSig(best.layout) !== run.spIdle.sig) restartSparrow();
     if (run && run.sp && statusFn && statusFn === bestStatus) { const t = statusFn(); if ($('status').textContent !== t) $('status').title = $('status').textContent = t; }
   }; // (sparrow's idle time is watched here too)
