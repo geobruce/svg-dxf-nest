@@ -102,7 +102,36 @@
     const types = data.types.slice(); // [{rings:[[ [x,y] ]], area}] (+ set types, see "Sets")
     const sheets = data.sheets;   // [{rings, area}]
     const prepCache = new Map();
-    const nfpCache = new Map();
+    // Each worker owns its own geometry. Bound both ordinary and arbitrary
+    // rotations by vertex count, including a fixed allowance for small entries.
+    function geometryCache(limit) {
+      const entries = new Map();
+      let weight = 0;
+      const cost = paths => paths.reduce((sum, path) => sum + path.length + 4, 16);
+      return {
+        get(key) {
+          const value = entries.get(key);
+          if (value) { entries.delete(key); entries.set(key, value); }
+          return value;
+        },
+        set(key, paths) {
+          const size = cost(paths);
+          if (size > limit || entries.has(key)) return;
+          if (weight + size > limit) {
+            // Evict in batches to avoid repeatedly scanning Map tombstones.
+            for (const [old, value] of entries) {
+              entries.delete(old);
+              weight -= cost(value);
+              if (weight + size <= limit * 0.8) break;
+            }
+            stats.nfpEvict = (stats.nfpEvict || 0) + 1;
+          }
+          entries.set(key, paths);
+          weight += size;
+        }
+      };
+    }
+    const nfpCache = geometryCache(350000);
     const sheetPrepCache = new Map();
     const stats = { nfp: 0, nfpHits: 0 };
     const angles = [];
@@ -286,26 +315,15 @@
     }
     /* Shapes at angles outside the orientation lists (edge matching, rotation-relative NFPs) are
      * kept in a bounded cache: past PREP_CAP the least recently used half is dropped. Their NFPs
-     * live in a bounded LRU too (NFP_DYN_CAP entries). */
-    const PREP_CAP = 600, NFP_DYN_CAP = 6000;
+     * share the bounded geometry cache with ordinary rotations. */
+    const PREP_CAP = 600;
     let dynPreps = 0, useClock = 0;
-    const nfpDyn = new Map();
     function evictPreps() {
       const dyn = [];
       for (const [k, p] of prepCache) if (p.dyn) dyn.push([k, p]);
       dyn.sort((a, b) => a[1].use - b[1].use);
       for (let i = 0; i < dyn.length / 2; i++) { prepCache.delete(dyn[i][0]); dynPreps--; }
       stats.prepEvict = (stats.prepEvict || 0) + 1;
-    }
-    function nfpRemember(key, A, B, res) {
-      nfpCache.set(key, res);
-      if (A.r >= 0 && B.r >= 0) return;
-      nfpDyn.set(key, true);
-      if (nfpDyn.size > NFP_DYN_CAP) {
-        let k = 0;
-        for (const old of nfpDyn.keys()) { if (k++ >= NFP_DYN_CAP / 4) break; nfpDyn.delete(old); nfpCache.delete(old); }
-        stats.nfpEvict = (stats.nfpEvict || 0) + 1;
-      }
     }
     // any angle (the rotation-relative NFP cache needs differences of angles); angles that are
     // multiples of the type's step use exactly the value of the list so the rounding matches
@@ -540,7 +558,6 @@
       let res = nfpCache.get(key);
       if (res) {
         stats.nfpHits++;
-        if (nfpDyn.has(key)) { nfpDyn.delete(key); nfpDyn.set(key, true); }
         return res;
       }
       if (cfg.trueShape && A.angle !== 0) {
@@ -553,7 +570,7 @@
         res = base.map((p) => p.map((q) => ({ X: Math.round(q.X * c - q.Y * s), Y: Math.round(q.X * s + q.Y * c) })));
         res.bb = pathsBBox(res);
         stats.nfpRot = (stats.nfpRot || 0) + 1;
-        nfpRemember(key, A, B, res);
+        nfpCache.set(key, res);
         return res;
       }
       if (cfg.trueShape && A.flip) {
@@ -563,7 +580,7 @@
         res = base.map((p) => { const n = p.length, o = new Array(n); for (let i = 0; i < n; i++) { const q = p[n - 1 - i]; o[i] = { X: -q.X, Y: q.Y }; } return o; });
         res.bb = pathsBBox(res);
         stats.nfpMir = (stats.nfpMir || 0) + 1;
-        nfpRemember(key, A, B, res);
+        nfpCache.set(key, res);
         return res;
       }
       const slot = data.labCache && cfg.trueShape && A.t < nT0 && B.t < nT0 &&
@@ -572,7 +589,7 @@
         const hit = slot.read();
         if (hit) {
           hit.bb = pathsBBox(hit);
-          nfpRemember(key, A, B, hit);
+          nfpCache.set(key, hit);
           return hit;
         }
       }
@@ -592,7 +609,7 @@
       res = res.filter((p) => p.length > 2);
       if (slot) slot.write(res);
       res.bb = pathsBBox(res);
-      nfpRemember(key, A, B, res);
+      nfpCache.set(key, res);
       return res;
     }
 
@@ -1408,13 +1425,12 @@
     }
     // the part of nfp(A, B) that only needs the outlines (B's own holes and A's are ignored): where
     // the outer outline of B overlaps A's. Used for parts already in a hole.
-    const outerNfpCache = new Map();
+    const outerNfpCache = geometryCache(100000);
     function outerNfp(A, B) {
       if (A.rings.length === 1 && B.rings.length === 1) return nfp(A, B);
       const key = A.uid * 67108864 + B.uid;
       let res = outerNfpCache.get(key);
       if (!res) {
-        if (outerNfpCache.size > 40000) outerNfpCache.clear(); // (bounded: the overlap-and-separate step asks for many angle pairs)
         res = offsetPaths(outlineNfp(A.rings[0], B.rings[0]), -EPS).filter((p) => p.length > 2);
         outerNfpCache.set(key, res);
       }

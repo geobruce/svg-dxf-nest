@@ -173,16 +173,23 @@
     const partsOf = (u) => partsFor(u, u.B);
     // the pair NFP of (A, B) with its flat edge array and box, remembered for this search (a task): {E, x0, y0, x1, y1}
     const pairMemo = new Map();
+    let memoBytes = 0;
     function pairInfo(A, B) {
       const key = A.uid * 67108864 + B.uid;
       let r = pairMemo.get(key);
       if (!r) {
-        if (pairMemo.size > 100000) pairMemo.clear();
         const E = flat(pairNfp(A, B));
         let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
         for (let k = 0; k < E.length; k += 2) { const X = E[k], Y = E[k + 1]; if (X < x0) x0 = X; if (X > x1) x1 = X; if (Y < y0) y0 = Y; if (Y > y1) y1 = Y; }
         r = { E, x0, y0, x1, y1 };
-        pairMemo.set(key, r);
+        // Long, detailed contours can consume the task budget in very few pairs.
+        const cost = E.byteLength + 128;
+        const limit = 16 * 1024 * 1024;
+        if (cost <= limit) {
+          if (memoBytes + cost > limit) { pairMemo.clear(); memoBytes = 0; }
+          pairMemo.set(key, r);
+          memoBytes += cost;
+        }
       }
       return r;
     }

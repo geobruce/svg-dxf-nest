@@ -600,7 +600,6 @@
     const clip = explore && cfg.clipper2 && await clipper();
     const tiers = [];
     let best = Infinity;
-    let paired;
     if (explore && (clip || cfg.progressive) && cfg.trueShape && cfg.sets === false) {
       for (const scale of cfg.progressive ? [12,3] : [1]) {
         const input = structuredClone({ types:data.types, sheets:data.sheets, cfg, counts:data.counts });
@@ -615,11 +614,9 @@
       let candidate;
       if (pair && cfg.geometrySeed && cfg.trueShape && cfg.sets === false && cfg.preRotate && cfg.rotations === 4) {
         // Only this seed groups one-offs. Build it on demand, leaving all other workers free.
-        if (!paired) {
-          const input = structuredClone({ types:data.types, sheets:data.sheets, cfg, counts:data.counts });
-          Object.assign(input.cfg, { sets:true, setLevels:1, pairSingles:true, setBudget:240, placement:'box' });
-          paired = Core.create({ ...input, labCache:shared });
-        }
+        const input = structuredClone({ types:data.types, sheets:data.sheets, cfg, counts:data.counts });
+        Object.assign(input.cfg, { sets:true, setLevels:1, pairSingles:true, setBudget:240, placement:'box' });
+        const paired = Core.create({ ...input, labCache:shared });
         const deadline = Date.now()+(cfg.pairTimeMs ?? 19000);
         if (cfg.pairPortfolio!==false && cfg.placement==='gravity') {
           const pockets=data.types.some(t=>t.rings[0].length>4);

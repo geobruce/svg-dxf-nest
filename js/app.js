@@ -13,7 +13,7 @@
   // ---------- state ----------
   const DEFAULTS = {
     spacing: 2, margin: 2, rotations: 4, placement: 'auto', trueShape: true, partInPart: true, allRotations: false,
-    workers: Math.max(1, Math.min(cores - 1, 16)), population: 10, mutation: 10, tolerance: 0.3, svgUnits: '0.2645833333',
+    workers: Math.max(1, Math.min(cores - 1, 2)), population: 10, mutation: 10, tolerance: 0.3, svgUnits: '0.2645833333',
     merge: true, live: true, fillAngles: true, snug: false, sets: true, sepHoles: false, sepSmartSwap: false, sepFine: false, sepSets: false, sepGoal: false, geometrySeed: false, globalRepair: false, progressive: false, clipper2: false, shareNfp: false, persistentRepair: false, debugMode: false, fillHoles: true, preRotate: true, seedDrawn: false, patterns: true, sparrow: true, largestFirst: false, edgeAlign: true, edgeMatch: false, allowMirror: false,
     cutMode: 'off', cutGap: 2, skelGrid: 0, skelMax: 0, skelGap: 1, skelThin: false, thinTarget: 150, exportKeepouts: false, exportCuts: true, exportTexts: true,
     units: 'mm', exportInches: false,
@@ -1292,6 +1292,17 @@
     return { types, sheets, queue, instances, lookup, cfg, partItems, sheetDefs, seeds, counts };
   }
 
+  // Every search worker owns geometry caches. Detailed outlines can exhaust
+  // a renderer well before a high-core-count machine runs out of CPU.
+  function workerCount(job) {
+    const requested = Math.max(1, Math.min(64, settings.workers | 0));
+    const vertices = job.types.reduce((n,t) => n + t.rings.reduce((m,r) => m + r.length, 0), 0);
+    if (requested > 4 && vertices >= 10000) {
+      toast(T('toast.workerMemory'));
+      return 4;
+    }
+    return requested;
+  }
   function start(initial, checkedJob) {
     closeEditor();
     let job;
@@ -1299,7 +1310,7 @@
     abortRun();
     cancelDistribute();
     profStart();
-    const nWorkers = Math.max(1, Math.min(64, settings.workers | 0));
+    const nWorkers = workerCount(job);
     const makeGA = (patterns) => new GA(job.instances, { neighbors: GA.tryNeighbors(job), geometryJob: GA.geometryJob(job), rotations: job.cfg.rotations, population: settings.population, mutation: settings.mutation, largestFirst: job.cfg.largestFirst, splitGenes: job.cfg.sets !== false && job.cfg.trueShape !== false, seedGene: job.seeds.length > 0, patterns });
     const ga = makeGA(0);
     run = { job, ga, workers: [], spW: [], spSeq: 0, spBase: 100000 + Math.floor(Math.random() * 900000), spOff: false, threads: nWorkers, t0: performance.now(), elapsed: 0, evaluated: 0, jobSeq: 0, pending: new Map(), timer: null, act: window.Activity ? Activity.create({ cap: 200 }) : null, userView: false,
@@ -1537,7 +1548,7 @@
       stopWorkers(run);
       if (!rebaseSheets(run)) return;
       if (run.act) { run.act.clearLanes(); actNote('log.sheetsChanged'); }
-      spawnWorkers(run.threads || Math.max(1, Math.min(64, settings.workers | 0)));
+      spawnWorkers(run.threads || workerCount(run.job));
       if (run.waitPat) askPatterns(); // the terminated workers had not answered yet
       const n = run.job.queue.length;
       toast(T('toast.sheetsLive', { n: T('n.sheets', { n }) }));
@@ -1572,7 +1583,7 @@
     run.partsSig = partsSig(); // canResume(): the job's parts are the same as now
     run.t0 = performance.now() - run.elapsed;
     run.pending = new Map(); run.compacting = false; run.quietAt = run.bestAt = run.searchAt = performance.now(); run.promotedAt = 0;
-    const nWorkers = Math.max(1, Math.min(64, settings.workers | 0));
+    const nWorkers = workerCount(run.job);
     spawnWorkers(nWorkers);
     if (run.waitPat) askPatterns(); // paused before the pattern answer came: the new workers are asked again
     setRunUI(true);
