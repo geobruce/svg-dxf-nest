@@ -2985,6 +2985,68 @@
       chooseTail(states);
     }
 
+    // Exchange a group at the cutting edge of the last sheet for neighbours on
+    // another sheet. Work on copies so an incomplete exchange is never visible.
+    function exchangeSheets(states, until, axisY, publish) {
+      let tries = 0, wins = 0, scanned = 0;
+      const seen = new Set();
+      const end = p => axisY ? p.y + p.prep.bb.maxY : p.x + p.prep.bb.maxX;
+      const cx = p => p.x + (p.prep.bb.minX + p.prep.bb.maxX) / 2;
+      const cy = p => p.y + (p.prep.bb.minY + p.prep.bb.maxY) / 2;
+      const insert = (ss, p) => {
+        if (Date.now() >= until) return false;
+        const pl = placeOne(ss, p.t, p.r, true, true, false, p.prep);
+        if (!pl) return false;
+        addPlaced(ss, p.id, p.t, pl.B, pl.x, pl.y, p.members);
+        return true;
+      };
+      chooseTail(states);
+      while (states.length > 1 && Date.now() < until && tries < 128 && scanned++ < 256) {
+        const li = states.length - 1, tail = states[li];
+        if (!tail.placed.length) break;
+        const turn = scanned - 1, k = turn % li, earlier = states[k];
+        if (!earlier.placed.length) continue;
+        const round = Math.floor(turn / li);
+        const edge = tail.placed.slice().sort((a,b) => end(b) - end(a));
+        const count = Math.min(edge.length, 1 + Math.floor(round / 2) % 6);
+        const incoming = edge.splice(0, count).sort((a,b) => b.prep.area - a.prep.area);
+        const area = incoming.reduce((sum,p) => sum + p.prep.area, 0);
+        const ranked = earlier.placed.slice().sort((a,b) =>
+          Math.abs(a.prep.area - area) - Math.abs(b.prep.area - area));
+        // Start with the closest area match. Vary later groups on repeat runs.
+        const anchor = ranked[round < 2 ? round % ranked.length : Math.floor(Math.random() * ranked.length)];
+        const distance = p => (cx(p)-cx(anchor)) ** 2 + (cy(p)-cy(anchor)) ** 2;
+        ranked.sort((a,b) => distance(a) - distance(b));
+        const outgoing = ranked.splice(0, round < 2 ? 1 + round : 1 + Math.floor(Math.random() * 4));
+        const key = k + ':' + count + ':' + outgoing.map(p => p.id).sort().join(',');
+        if (seen.has(key)) continue;
+        seen.add(key);
+        tries++;
+        const target = rebuild(earlier.si, ranked);
+        if (target.free < area || !incoming.every(p => insert(target,p))) continue;
+        const source = rebuild(tail.si, edge);
+        outgoing.sort((a,b) => b.prep.area - a.prep.area);
+        // Keep displaced units on their original stock when possible.
+        if (!outgoing.every(p => insert(target,p) || insert(source,p))) continue;
+        if (source.placed.length) {
+          // Only the last extent and one earlier free share change in finish.
+          const freeShare = ss => Math.max(0, Math.min(1, ss.free / ss.S.area));
+          const gain = 0.5 * (extentCost(tail) - extentCost(source)) +
+            0.3 / li * (freeShare(earlier) - freeShare(target));
+          if (gain <= 1e-9) continue;
+        }
+        if (!clearSheet(target) || (source.placed.length && !clearSheet(source))) continue;
+        states[k] = target;
+        if (source.placed.length) states[li] = source;
+        else states.pop();
+        chooseTail(states);
+        wins++;
+        seen.clear();
+        publish();
+      }
+      return { tries, wins };
+    }
+
     /* Ruin-and-recreate compaction (local search on positions, after the GA found a good order).
      * 1. move parts off the last sheet into gaps on earlier sheets (and place leftovers anywhere)
      * 2. repeatedly cut the used length of the last sheet: remove the parts beyond a shorter limit
@@ -3071,6 +3133,10 @@
           if (onImprove) onImprove(finish(states, remaining, sheetQueue, broken0 + brokenUp));
         }
       }
+      // Reserve a bounded slice after direct moves, even on layouts with many tail parts.
+      const exchange = exchangeSheets(states, Math.min(t0 + budgetMs * 0.72, Date.now() + budgetMs * 0.22), axisY, () => {
+        if (onImprove) onImprove(finish(states, remaining, sheetQueue, broken0 + brokenUp));
+      });
       // 1c. make room: a few big units are left on the last sheet because no gap on an earlier sheet
       // is big enough, although that sheet has the area free (scattered). Ruin the units of a window
       // of an earlier sheet, put the last sheet's units in first, then the ruined ones around them.
@@ -3081,7 +3147,7 @@
         const bigSide = Math.max(...movers.map((p) => Math.max(p.prep.bb.maxX - p.prep.bb.minX, p.prep.bb.maxY - p.prep.bb.minY)));
         const cx = (p) => p.x + (p.prep.bb.minX + p.prep.bb.maxX) / 2, cy = (p) => p.y + (p.prep.bb.minY + p.prep.bb.maxY) / 2;
         const endOf = axisY ? cy : cx;
-        while (Date.now() - t0 < budgetMs * 0.6) {
+        while (Date.now() - t0 < budgetMs * 0.78) {
           const a0 = Date.now();
           roomTries++;
           // earlier sheet, weighted by free area
@@ -3181,6 +3247,7 @@
       res.compacted = true;
       res.brokenUp = brokenUp;
       res.madeRoom = madeRoom; res.roomTries = roomTries; res.roomMs = roomMs;
+      res.exchanges = exchange.wins; res.exchangeTries = exchange.tries;
       res.attempts = attempts;
       return res;
     }

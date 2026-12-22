@@ -37,4 +37,22 @@ for (const vertical of [false,true]) for (const reverse of [false,true]) {
   assert.ok(Math.abs(ps[1][axis] - (reverse ? 1 : 72)) < 0.1);
   assert.equal(plate[axis+'i'],15000);
 }
-console.log('OK four-way compaction');
+
+// Neither strip fits directly. Exchanging a 43 mm strip for a 35 mm
+// strip reduces the used width of the final sheet by 8 mm.
+{
+  const types = [53,35,20,43].map(w => shape(w,95));
+  const core = NestCore.create({ types, sheets:[shape(100,100)], cfg });
+  const layout = { sheets:[
+    { si:0, placements:[part(0,1,1),part(1,55.1,1)] },
+    { si:0, placements:[part(2,1,1),part(3,22.1,1)] }
+  ] };
+  const initial = JSON.stringify(layout);
+  const baseline = core.compact(layout,[0,0],0);
+  const result = core.compact(layout,[0,0],1000);
+  assert.ok(result.exchanges > 0);
+  assert.ok(result.fitness < baseline.fitness);
+  assert.equal(JSON.stringify(layout),initial);
+  assert.deepEqual(result.sheets.map(s => s.placements.map(p => p.id).sort()),[[0,3],[1,2]]);
+}
+console.log('OK four-way compaction and exchanges');
