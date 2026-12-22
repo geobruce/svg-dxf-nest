@@ -3040,8 +3040,8 @@
       chooseTail(states);
     }
 
-    // Exchange a group at the cutting edge of the last sheet for neighbours on
-    // another sheet. Work on copies so an incomplete exchange is never visible.
+    // Exchange units at the cutting edge. Every route is built on private
+    // sheets, and only a complete, checked improvement replaces the originals.
     function exchangeSheets(states, until, axisY, publish) {
       let tries = 0, wins = 0, scanned = 0;
       const seen = new Set();
@@ -3054,6 +3054,42 @@
         if (!pl) return false;
         addPlaced(ss, p.id, p.t, pl.B, pl.x, pl.y, p.members);
         return true;
+      };
+      const score = sheets => {
+        const n = sheets.length;
+        const free = sheets.reduce((sum, ss) => sum + Math.max(0, Math.min(1, ss.free / ss.S.area)), 0);
+        return (n > 1 ? 0.3 * free / (n - 1) : 0) + tailCost(sheets[n - 1], n);
+      };
+      const route = (draft, pending, destinations, source, accept) => {
+        let probes = 0;
+        function search(changes, next, canDisplace) {
+          if (Date.now() >= until) return false;
+          if (!next.length) return accept(changes);
+          if (probes >= 32) return false;
+          const [{ part, from }, ...rest] = next;
+          for (const k of destinations) {
+            if (k === from || (k === source && canDisplace)) continue;
+            const ss = changes.get(k) || states[k];
+            const tryInsert = (list, displaced) => {
+              if (Date.now() >= until || probes++ >= 32) return false;
+              const trial = rebuild(ss.si, list);
+              if (!insert(trial, part)) return false;
+              const update = new Map(changes).set(k, trial);
+              return displaced
+                ? search(update, [{ part: displaced, from: k }, ...rest], false)
+                : search(update, rest, canDisplace);
+            };
+            if (tryInsert(ss.placed)) return true;
+            if (!canDisplace || k === source || Date.now() >= until || probes >= 32) continue;
+            const blockers = ss.placed.slice().sort((a, b) =>
+              Math.abs(a.prep.area - part.prep.area) - Math.abs(b.prep.area - part.prep.area)).slice(0, 3);
+            for (const blocker of blockers) {
+              if (tryInsert(ss.placed.filter(p => p !== blocker), blocker)) return true;
+            }
+          }
+          return false;
+        }
+        return search(draft, pending, true);
       };
       chooseTail(states);
       while (states.length > 1 && Date.now() < until && tries < 128 && scanned++ < 256) {
@@ -3073,28 +3109,34 @@
         const distance = p => (cx(p)-cx(anchor)) ** 2 + (cy(p)-cy(anchor)) ** 2;
         ranked.sort((a,b) => distance(a) - distance(b));
         const outgoing = ranked.splice(0, round < 2 ? 1 + round : 1 + Math.floor(Math.random() * 4));
-        const key = k + ':' + count + ':' + outgoing.map(p => p.id).sort().join(',');
+        const key = k + ':' + incoming.map(p => p.id).sort().join(',') + ':' + outgoing.map(p => p.id).sort().join(',');
         if (seen.has(key)) continue;
         seen.add(key);
         tries++;
         const target = rebuild(earlier.si, ranked);
         if (target.free < area || !incoming.every(p => insert(target,p))) continue;
-        const source = rebuild(tail.si, edge);
         outgoing.sort((a,b) => b.prep.area - a.prep.area);
+        const accept = changes => {
+          const candidate = states.map((ss, i) => changes.get(i) || ss).filter(ss => ss.placed.length);
+          chooseTail(candidate);
+          if (candidate.length === states.length && score(candidate) >= score(states) - 1e-9) return false;
+          for (const ss of changes.values()) {
+            if (Date.now() >= until || (ss.placed.length && !clearSheet(ss))) return false;
+          }
+          if (Date.now() >= until) return false;
+          states.splice(0, states.length, ...candidate);
+          return true;
+        };
+        const source = rebuild(tail.si, edge);
+        const draft = new Map([[k, target], [li, source]]);
+        const destinations = states.map((ss, i) => ({ i, free: ss.free }))
+          .filter(({ i }) => i !== k && i !== li).sort((a,b) => b.free - a.free).slice(0, 4).map(({ i }) => i);
+        const routed = destinations.length && route(draft, outgoing.map(part => ({ part, from: k })),
+          destinations.concat(k, li), li, accept);
         // Keep displaced units on their original stock when possible.
-        if (!outgoing.every(p => insert(target,p) || insert(source,p))) continue;
-        if (source.placed.length) {
-          // Only the last extent and one earlier free share change in finish.
-          const freeShare = ss => Math.max(0, Math.min(1, ss.free / ss.S.area));
-          const gain = 0.5 * (extentCost(tail) - extentCost(source)) +
-            0.3 / li * (freeShare(earlier) - freeShare(target));
-          if (gain <= 1e-9) continue;
+        if (!routed) {
+          if (!outgoing.every(p => insert(target,p) || insert(source,p)) || !accept(draft)) continue;
         }
-        if (!clearSheet(target) || (source.placed.length && !clearSheet(source))) continue;
-        states[k] = target;
-        if (source.placed.length) states[li] = source;
-        else states.pop();
-        chooseTail(states);
         wins++;
         seen.clear();
         publish();
@@ -3452,8 +3494,6 @@
       return [cx / (3 * a), cy / (3 * a)];
     }
 
-    // A chain is speculative. Rebuild only its destinations, then check
-    // the complete transaction, including all sheets left untouched.
     // Refill all sheets from one pool, retaining the non-filler placements.
     // Cache the free regions of the fixed obstacles across permutations.
     function refillPlan(layout, ids, queue) {
@@ -3493,8 +3533,10 @@
       };
     }
 
-    function transferChain(layout, moves, queue) {
-      if (setsOn || layout.unplaced.length || !moves.length) return null;
+    // Remove every mover before placing any of them so a swap may use
+    // space freed by a later move. Validate the complete transaction.
+    function transferChain(layout, moves, queue, until = Infinity) {
+      if (setsOn || layout.unplaced.length || !moves.length || Date.now() >= until) return null;
       const moving = new Map(), ids = new Set(moves.map(m => m.id));
       if (ids.size !== moves.length) return null;
       const sheets = layout.sheets.map(s => {
@@ -3505,16 +3547,25 @@
         }
         return { si: s.si, placements: keep };
       });
+      const destinations = new Map();
       for (const { id, k } of moves) {
         const p = moving.get(id), s = sheets[k];
-        if (!p || !s) return null;
-        const ss = rebuild(s.si, s.placements.map(q => ({ ...q, prep: prepOf(q) })));
+        if (!p || !Number.isInteger(k) || !s || Date.now() >= until) return null;
+        if (!destinations.has(k)) {
+          destinations.set(k, rebuild(s.si, s.placements.map(q => ({ ...q, prep: prepOf(q) }))));
+        }
+        const ss = destinations.get(k);
         const pl = placeOne(ss, p.t, Math.max(0, p.r | 0), true, true, false, prepOf(p));
         if (!pl) return null;
-        s.placements.push({ id, t: p.t, angle: pl.B.angle, flip: pl.B.flip, x: pl.x, y: pl.y });
+        addPlaced(ss, id, p.t, pl.B, pl.x, pl.y);
       }
-      return adoptLayout(sheets.filter(s => s.placements.length), [], queue,
+      if (Date.now() >= until) return null;
+      for (const [k, ss] of destinations) {
+        sheets[k].placements = sheetResult(ss).placements.map(p => ({ ...p, x: p.xi, y: p.yi }));
+      }
+      const result = adoptLayout(sheets.filter(s => s.placements.length), [], queue,
         { maxFitness: layout.fitness, prev: layout });
+      return Date.now() < until ? result : null;
     }
 
     function sheetResult(ss) {

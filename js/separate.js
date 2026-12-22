@@ -626,7 +626,7 @@
     for (const moves of task.chains || []) {
       if (now() >= chainEnd) break;
       info.tried++;
-      const candidate = core.transferChain(layout, moves, sheetQueue);
+      const candidate = core.transferChain(layout, moves, sheetQueue, Date.now() + Math.max(0, Math.min(chainEnd,end)-now()));
       if (!candidate) continue;
       candidate.by = 'separate';
       info.ok = true; info.adopted++;

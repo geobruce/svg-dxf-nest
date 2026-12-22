@@ -1,14 +1,14 @@
 # Nesting handoff
 
 Updated 2026-12-22. Initial design complete. Local branch nesting/four-way-compaction. No push requested.
-Latest verified rollback point: 8b03acc15e1faf0fcdd0ec556bca1bb55fc63d56.
+Latest verified rollback point: 220f2a5 (gap maps). Original pre-phase fallback 8b03acc.
 Use git log -8 --oneline and git status -sb first. A documentation commit may follow the latest code checkpoint. To compare safely use git worktree add --detach ../nest-compare <verified-hash>. Keep any uncommitted changes. Private input files are ignored and stay local. Leave unrelated examples/test_obj3.svg, examples/testobj1.dxf and examples/testobj2.dxf alone.
 
 ## Work queue
 
 1. In progress in js/nest-core.js set planning and test/pocket-assembly.test.js. Preassemble U-shaped parts with protruding fillers before placement. Preserve the fast initial search.
 2. Completed and reviewed in js/separate.js gapMaps and test/gap-maps.test.js. Outline spans respect rotation, grain and allowed holes. Gap estimates rank candidates only. Tests passed: gap-maps, separate and separate-speed. Rank usable gaps by geometry and dimensions rather than gross area.
-3. Implemented, integration checks in progress in js/nest-core.js compact and test/multi-exchange.test.js. Exchange parts across multiple sheets with transactional validation.
+3. Completed. Core, multi-exchange, four-way and separate tests passed. Deadline passed through the production repack caller. Changes in js/nest-core.js compact and test/multi-exchange.test.js. Exchange parts across multiple sheets with transactional validation.
 4. Design started in Separate.createDriver. Adapt strategy selection to measured outcomes by geometry type.
 
 ## Continuation and checks
