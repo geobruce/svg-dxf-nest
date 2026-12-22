@@ -323,12 +323,12 @@ function runOne(job, o) { // o: {seed, timeMs, threads, sparrow, separate, log};
     let startEff = null;
     const effs = (l) => l.sheets.map((_, k) => SB.sheetEff(bj, l, k));
     const offer = (l) => { if (!best || l.fitness < best.fitness - 1e-9) { if (!best) startEff = effs(l); if (alloc) { if (best) alloc.credit(l.by === 'sparrow' ? 'sparrow' : l.by === 'separate' ? 'separate' : 'search', best.fitness - l.fitness, best.fitness, now()); else alloc.start(now()); }
-      best = l; quietAt = bestAt = now(); if (!l.by) searchAt = bestAt; return true; } return false; };
+      best = l; quietAt = bestAt = now(); if (o.onBest) o.onBest(l, bestAt); if (!l.by) searchAt = bestAt; return true; } return false; };
     const finishRun = () => {
       if (done) return; done = true;
       clearInterval(guard); clearInterval(ticker);
       for (const w of workers.concat(spW)) w.terminate();
-      resolve({ moves, profile: o.profile ? Prof.merge([Prof.snapshot()].concat([...profs.values()])) : null, startEff, endEff: effs(best), layout: best, bestAt: bestAt / 1000, gens: ga.generation, evals, sp, avg: alloc.average(now()), sep: sepD ? { tasks: sepD.memory.ok + sepD.memory.failed, ok: sepD.memory.ok } : null, split, mode: driver ? driver.mode : mode.mode, reason: mode.why, ms: now() });
+      resolve({ moves, profile: o.profile ? Prof.merge([Prof.snapshot()].concat([...profs.values()])) : null, startEff, endEff: best ? effs(best) : [], layout: best, bestAt: bestAt / 1000, gens: ga.generation, evals, sp, avg: alloc.average(now()), sep: sepD ? { tasks: sepD.memory.ok + sepD.memory.failed, ok: sepD.memory.ok } : null, split, mode: driver ? driver.mode : mode.mode, reason: mode.why, ms: now() });
     };
     const addNest = (i) => {
       const w = new Worker(__filename, { workerData: { kind: 'nest', data, seed: o.seed * 101 + i }, execArgv: ['--no-warnings'] });

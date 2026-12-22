@@ -679,6 +679,102 @@
     const SNUG = 2 * SCALE; // island at most 2 mm across
     const SNUG_BONUS = 100;
     const SNUG_TYPES = 16; // distinct shapes checked per step for a snug spot
+    // Large, varied jobs pay for many different no-fit polygons. Before
+    // building them, try to prove that no translation fits on this sheet.
+    // Small repetitive jobs already get cheap hits from the NFP cache.
+    const screenCrowded = cfg.gridScreen === undefined
+      ? cfg.trueShape && types.length >= 24 && types.some(t => t.rings[0].length >= 32)
+      : !!cfg.gridScreen;
+
+    // Each bit represents a full translation cell. Only discard a cell if
+    // a point in the moving part must hit material throughout that cell.
+    function scanSpans(ring, y) {
+      const xs = [];
+      for (let i = 0, k = ring.length - 1; i < ring.length; k = i++) {
+        const a = ring[k], b = ring[i];
+        if ((a.Y > y) !== (b.Y > y)) xs.push(a.X + (b.X - a.X) * ((y - a.Y) / (b.Y - a.Y)));
+      }
+      return xs.sort((a, b) => a - b);
+    }
+
+    function markInterior(grid, p) {
+      if (p.prep.rings.length !== 1) return;
+      const { x0, y0, step, nx, ny, stride, bits } = grid;
+      const ring = p.prep.rings[0], left = x0 - p.x, top = y0 - p.y;
+      const pad = 4 * EPS, edge = new Uint8Array(nx);
+      for (let row = 0; row < ny; row++) {
+        const y = top + row * step;
+        const xs = scanSpans(ring, y + step / 2);
+        if (!xs.length) continue;
+        // Exclude every cell crossed or touched by any boundary segment.
+        edge.fill(0);
+        for (let i = 0, k = ring.length - 1; i < ring.length; k = i++) {
+          let a = ring[k], b = ring[i];
+          if (a.Y > b.Y) { const swap = a; a = b; b = swap; }
+          if (a.Y > y + step + pad || b.Y < y - pad) continue;
+          const dx = (b.X - a.X) / (b.Y - a.Y || 1);
+          const u = a.Y >= y - pad ? a.X : a.X + dx * (y - pad - a.Y);
+          const v = b.Y <= y + step + pad ? b.X : b.X - dx * (b.Y - y - step - pad);
+          const lo = Math.max(0, Math.floor((Math.min(u, v) - left - pad) / step));
+          const hi = Math.floor((Math.max(u, v) - left + pad) / step);
+          if (hi >= lo) edge.fill(1, lo, hi + 1);
+        }
+        for (let i = 1; i < xs.length; i += 2) {
+          const lo = Math.max(0, Math.ceil((xs[i - 1] - left) / step));
+          const hi = Math.min(nx, Math.floor((xs[i] - left) / step));
+          for (let x = lo; x < hi; x++) if (!edge[x]) bits[row * stride + (x >>> 5)] |= 1 << (x & 31);
+        }
+      }
+    }
+
+    function gridBlocked(ss, B, inner) {
+      if (!ss.S.isRect || B.rings.length !== 1 || !ss.placed.length) return false;
+      const box = ss.S.bb, b = B.bb;
+      let grid = ss.grid;
+      if (!grid || grid.placed !== ss.placed) {
+        const step = Math.max(100, Math.ceil(Math.max(box.maxX - box.minX, box.maxY - box.minY) / 192));
+        const nx = Math.ceil((box.maxX - box.minX + 2 * EPS) / step) + 1;
+        const ny = Math.ceil((box.maxY - box.minY + 2 * EPS) / step) + 1;
+        const stride = Math.ceil(nx / 32) + 1;
+        grid = ss.grid = { placed: ss.placed, x0: box.minX - EPS, y0: box.minY - EPS, step, nx, ny, stride, bits: new Uint32Array(stride * ny), n: 0 };
+      }
+      while (grid.n < ss.placed.length) {
+        markInterior(grid, ss.placed[grid.n++]);
+      }
+      const { step, bits, stride } = grid;
+      const nx = Math.ceil((inner.bb.maxX - inner.bb.minX) / step);
+      const ny = Math.ceil((inner.bb.maxY - inner.bb.minY) / step);
+      // The rectangular inner-fit origin is (x0, y0) - B.bb.min.
+      // Thus an integer grid point of B moves through one entire grid
+      // cell as the translation varies over its step-sized interval.
+      if (nx <= 0 || ny <= 0 || inner.bb.minX !== grid.x0 - b.minX || inner.bb.minY !== grid.y0 - b.minY) return false;
+      let samples = B.gridSamples;
+      if (!samples || samples.step !== step) {
+        samples = B.gridSamples = { step, points: [] };
+        for (let y = 1; b.minY + y * step < b.maxY; y++) {
+          const xs = scanSpans(B.rings[0], b.minY + y * step);
+          for (let i = 1; i < xs.length; i += 2) {
+            const lo = Math.ceil((xs[i - 1] - b.minX) / step), hi = Math.floor((xs[i] - b.minX) / step);
+            if (lo <= hi) samples.points.push([lo, y], [hi, y], [(lo + hi) >> 1, y]);
+          }
+        }
+      }
+      if (!samples.points.length) return false;
+      // Each word tests 32 horizontal translations. Even one surviving
+      // bit sends the original geometry through the normal placement path.
+      for (let y = 0; y < ny; y++) for (let x = 0; x < nx; x += 32) {
+        let open = 0xffffffff >>> Math.max(0, x + 32 - nx);
+        for (const point of samples.points) {
+          const col = x + point[0], shift = col & 31, pos = (y + point[1]) * stride + (col >>> 5);
+          open &= ~(bits[pos] >>> shift);
+          if (shift) open &= ~(bits[pos + 1] << (32 - shift));
+          if (!open) break;
+        }
+        if (open) return false;
+      }
+      return true;
+    }
+
     /* translations of B inside the sheet and clear of every placed part, cached per shape: the free
      * region only shrinks as parts are added, so each new part's NFP is cut from the cached region
      * (instead of merging the NFPs of all placed parts and cutting that union from the sheet's
@@ -687,6 +783,11 @@
      * used for placing (compaction rebuilds a sheet state after taking parts off it). */
     function placedFree(ss, B, inner) {
       let cache = ss.unions.get(B.uid);
+      if (!cache && screenCrowded && gridBlocked(ss, B, inner)) {
+        stats.gridBlocked = (stats.gridBlocked || 0) + 1;
+        ss.unions.set(B.uid, { n: ss.placed.length, paths: [] });
+        return [];
+      }
       if (!cache) { cache = { n: 0, paths: inner, bb: inner.bb }; ss.unions.set(B.uid, cache); }
       if (cache.n < ss.placed.length) {
         if (cache.paths.length) {

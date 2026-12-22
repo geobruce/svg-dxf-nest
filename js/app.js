@@ -1417,7 +1417,7 @@
     run.sep = window.Separate && !Separate.usable(job) ? Separate.createDriver(job, sepHooks()) : null; // (overlap and separate: after the search has been quiet for a while)
   }
   function addSparrowWorkers(k) {
-    const job = run.job, sdata = { types: job.types, sheets: job.sheets, cfg: job.cfg, counts: job.counts };
+    const job = run.job, sdata = { types: job.types, sheets: job.sheets, cfg: job.cfg, counts: job.counts, debug: debugOn() };
     for (let i = 0; i < k; i++) {
       const w = new Worker('js/sparrow-worker.js');
       w.busy = false; w.ready = false; w.index = run.spW.length; w.runs = 0; w.noFit = 0; w.improved = false;
