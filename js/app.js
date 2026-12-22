@@ -4160,6 +4160,18 @@
   if (typeof location !== 'undefined' && location.search) {
     const pkg = new URLSearchParams(location.search).get('package');
     if (pkg) openDebugPackage(pkg);
-    else if (new URLSearchParams(location.search).get('example')==='staircase') loadEx('staircase')();
+    else {
+      // ?example=<name>: any key of EXAMPLES (staircase, meccano, chair, puzzle, ...)
+      const ex = new URLSearchParams(location.search).get('example');
+      if (ex && Object.prototype.hasOwnProperty.call(EXAMPLES, ex)) loadEx(ex)();
+    }
+  }
+  // The staircase drawings are private and not published: hide that choice where its file is missing (e.g. the public site).
+  if (typeof fetch !== 'undefined') {
+    fetch('examples/' + EXAMPLES.staircase.file, { method: 'HEAD' }).then((r) => {
+      if (r.ok) return;
+      const opt = document.querySelector('#exampleMore option[value="staircase"]');
+      if (opt) opt.remove();
+    }).catch(() => {});
   }
 })();
