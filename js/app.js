@@ -2052,7 +2052,9 @@
   // benchmark uses the same); what it finds goes through offerBest like everything else (already checked by NestCore adoptSheet).
   function sepHooks() {
     const r = run;
+    if (!r.strategyHistory) r.strategyHistory = new Map();
     return {
+      strategyHistory: r.strategyHistory,
       best: () => (run === r && sparrowCanStart() ? { layout: best.layout } : null),
       offer: (layout) => offerBest(layout),
       post: (w, m) => w.postMessage(m),

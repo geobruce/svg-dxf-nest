@@ -1303,6 +1303,52 @@
     return null;
   }
 
+  // Learn from accepted improvements only. Classify in the frame of the
+  // longest edge, so turning a rail in the drawing does not make it compact.
+  const shapeClasses = new WeakMap();
+  function shapeClass(type) {
+    if (shapeClasses.has(type)) return shapeClasses.get(type);
+    const ring = type.rings[0];
+    let longest = 0, c = 1, s = 0;
+    for (let i=0; i<ring.length; i++) {
+      const [x,y]=ring[i], [u,v]=ring[(i+1)%ring.length];
+      const length=Math.hypot(u-x,v-y);
+      if (length>longest) { longest=length; c=(u-x)/length; s=(v-y)/length; }
+    }
+    let left=Infinity, right=-Infinity, top=Infinity, bottom=-Infinity;
+    for (const [x,y] of ring) {
+      const u=c*x+s*y, v=c*y-s*x;
+      left=Math.min(left,u); right=Math.max(right,u);
+      top=Math.min(top,v); bottom=Math.max(bottom,v);
+    }
+    const w=right-left, h=bottom-top;
+    // Drill holes in a long rail should not turn it into a frame.
+    const holes=type.rings.slice(1).reduce((a,r)=>a+ringArea(r),0);
+    const kind = holes>0.1*ringArea(ring) ? 'frame' :
+      ring.length>=6 && type.area<0.82*w*h ? 'recessed' :
+      Math.max(w,h)>=3*Math.min(w,h) ? 'slender' : 'compact';
+    shapeClasses.set(type,kind);
+    return kind;
+  }
+  function strategyKey(job, task, quick) {
+    if (!task.extras?.length || task.variant==='empty') return null;
+    const kinds = new Set(task.extras.map(id=>shapeClass(job.types[job.instances[id].t])));
+    return (quick ? 'quick/' : 'full/') + (kinds.size===1 ? [...kinds][0] : 'mixed') + '/' + task.variant;
+  }
+  function learn(history, key, gain, ms) {
+    if (!key) return;
+    const prev = history.get(key) || { trials:0, wins:0, reward:0, seconds:0 };
+    // Decay so early successes cannot dominate after the layout changes.
+    history.set(key, { trials:prev.trials+1, wins:prev.wins+(gain>0?1:0),
+      reward:prev.reward*0.85+Math.min(1,gain*1000),
+      seconds:prev.seconds*0.85+Math.max(0.05,ms/1000) });
+  }
+  function preference(history, key) {
+    const row=history?.get(key);
+    // Small prior for untried methods, with bounded influence on ordering.
+    return row ? (0.25+row.reward)/(1+row.reward+row.seconds) : 0.25;
+  }
+
   // the next task for a free worker: not one that runs now, and a sheet that nobody works on if there is one
   function plan(layout, memory, job, opts) {
     const running = (opts && opts.running) || [];
@@ -1319,12 +1365,26 @@
       if (maps) {
         const tail = new Map(layout.sheets[n-1].placements.map(p => [p.id, p]));
         const cost = t => t.extras.reduce((a,id) => a + maps[t.k](tail.get(id)).cost, 0) / t.extras.length;
-        candidates.sort((a,b) => cost(a) - cost(b));
+        const scores = new Map(candidates.map(t=>[t, cost(t) -
+          0.08*preference(memory.history,strategyKey(job,t,true))]));
+        candidates.sort((a,b) => scores.get(a) - scores.get(b));
       }
       const fast = candidates[0];
       if (fast) return Object.assign({}, fast, { ms: 250, quick: true });
     }
-    return list.find((t) => !running.some((r) => r.k === t.k)) || list[0] || null;
+    const free = list.filter(t => !running.some(r => r.k === t.k));
+    const pool = free.length ? free : list;
+    const first = pool[0];
+    if (!first || !memory.history?.size || first.variant==='empty') return first || null;
+    // Keep unplaced-part priority and failure cooldowns. Only compare nearby
+    // alternatives, with the original ordering as the deterministic tie break.
+    let chosen=first, best=Infinity;
+    for (const t of pool) {
+      if (t.rank>first.rank+2) break;
+      const score=t.rank-3*preference(memory.history,strategyKey(job,t,false));
+      if (score<best) { best=score; chosen=t; }
+    }
+    return chosen;
   }
 
   // null when the step may be used on this job, else why not
@@ -1348,6 +1408,8 @@
    * sparrow gates are not used (the allocator decides) and the step works on every sheet. D.hasWork(ws) tells whether a task could start. */
   function createDriver(job, hooks) {
     const D = { memory: newMemory(), seq: 0, tasks: 0, ok: 0, idle: false };
+    D.memory.history = hooks.strategyHistory || new Map();
+    const clock = hooks.now || Date.now;
     const emit = (type, w, extra) => { if (typeof hooks.event === 'function') { try { hooks.event(Object.assign({ type, worker: w.index, kind: w.sep ? w.sep.kind : '', k: w.sep ? w.sep.k : -1, task: w.sep || null }, extra)); } catch (e) { /* a broken listener must not stop the search */ } } };
     const adaptive = typeof hooks.cap === 'function';
     const skipFor = () => (!adaptive && hooks.sparrowActive && hooks.sparrowActive() ? (k, si) => !!SB.sheetRect(job, si) : null);
@@ -1388,6 +1450,7 @@
         const task = next(b, ws);
         if (!task) break;
         w.busy = true; w.sep = task; w.improved = false;
+        w.sepLearning = { key:strategyKey(job,task,task.quick), start:clock(), gain:0 };
         w.sepBase = task.quick ? b.layout : null;
         D.tasks++;
         if (task.kind === 'global') {
@@ -1420,7 +1483,12 @@
     };
     D.onMessage = (ws, w, m) => {
       if (m.type === 'improve') {
-        if (m.result && hooks.offer(m.result)) { w.improved = true; D.ok++; }
+        const previous = hooks.best()?.layout?.fitness;
+        if (m.result && hooks.offer(m.result)) {
+          w.improved = true; D.ok++;
+          if (w.sepLearning && previous>0 && m.result.fitness<previous)
+            w.sepLearning.gain += (previous-m.result.fitness)/previous;
+        }
         else if (m.merge && w.sepBase !== hooks.best()?.layout) w.sepMerge = m.merge;
         return;
       }
@@ -1438,6 +1506,11 @@
         }
         const ok = !!(m.ok || w.improved);
         emit('end', w, { ok, improved: !!w.improved });
+        if (w.sepLearning) {
+          const { key, start, gain } = w.sepLearning;
+          learn(D.memory.history,key,gain,clock()-start);
+          w.sepLearning=null;
+        }
         report(D.memory, w.sep, ok, m.info);
         w.busy = false; w.sep = null;
         hooks.pump();
@@ -1455,7 +1528,7 @@
     gapOf = PF.fn('sep.gapOf', gapOf); plan = PF.fn('sep.plan', plan); tasks = PF.fn('sep.tasks', tasks);
     Separate.run = run; Separate.plan = plan; Separate.tasks = tasks; Separate._units = unitsOf; Separate._placements = placementsOf; Separate._hostList = hostList;
   }
-  const Separate = { _gapMaps: gapMaps, _units: unitsOf, _placements: placementsOf, _hostList: hostList, _profile, run, plan, tasks, newMemory, report, usable, createDriver, usableArea, search, flagsOf, GAP, CLEAR, QUIET_MS, MAX_FAILS, CAP, FINE_TURNS };
+  const Separate = { _strategyKey: strategyKey, _gapMaps: gapMaps, _units: unitsOf, _placements: placementsOf, _hostList: hostList, _profile, run, plan, tasks, newMemory, report, usable, createDriver, usableArea, search, flagsOf, GAP, CLEAR, QUIET_MS, MAX_FAILS, CAP, FINE_TURNS };
   root.Separate = Separate;
   if (typeof module !== 'undefined' && module.exports) module.exports = Separate;
 })(typeof self !== 'undefined' ? self : globalThis);

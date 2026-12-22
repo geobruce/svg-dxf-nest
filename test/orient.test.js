@@ -96,7 +96,16 @@ function runGA(core, types, instances, queue, gens, opts) {
     if (p.flip && !types[p.t].orient) fail('part without flip permission mirrored');
   }
   const n = verify('flip', types, sheets, best, cfg);
-  if (!flips) fail('no mirrored placement in the flip layout');
+  // A valid GA winner can be unmirrored. Exercise a requested mirror directly
+  // on the same full job, including the subsequent layout operations.
+  const direct = NestCore.create({types,sheets,cfg:{...cfg,sets:false,snug:false}});
+  const mirror = direct.oris[1].findIndex(o => o.flip);
+  const forced = direct.evaluate(instances.map(({id,t}) => ({ id,t,r:t===1 ? mirror : 0 })), [0,0,0]);
+  if (mirror<0 || forced.unplaced.length || !forced.sheets.some(s=>s.placements.some(p=>p.t===1 && p.flip)))
+    fail('requested mirror was not placed');
+  verify('requested mirror', types, sheets, forced, cfg);
+  verify('requested mirror compact', types, sheets, direct.compact(forced,[0,0,0],500), cfg);
+  verify('requested mirror distribute', types, sheets, direct.distribute(forced), cfg);
   const c = core.compact(best, [0, 0, 0], 1500);
   verify('flip compact', types, sheets, c, cfg);
   for (const sh of c.sheets) for (const p of sh.placements) if (p.t === 0 && (p.angle !== 0 || p.flip)) fail('compact rotated a rotations=1 part');
