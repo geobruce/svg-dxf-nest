@@ -275,3 +275,35 @@ into one reusable offcut remains a separate objective.
 * `all` combines these four. `aligned` enables smallest-box rotation alone.
   `pairs` adds the paired search to aligned, `combined` also enables all four
   options, and `edges` combines pairs, shared geometry and edge alignment.
+
+## Consolidating the last two sheets (December 22)
+
+The paired search now tries to combine the final two sheets if at most
+eight pieces are left on the last one. It tries enclosing rectangles for
+nearly rectangular pieces, then validates the original shapes, angles,
+inventory and spacing before reporting any change. Earlier sheets stay
+fixed. The paired search continues independently. When it catches up with
+a less crowded final sheet, it can compact that alternative too.
+
+Local test command (one worker, the four source drawings, no saved placements)
+
+```sh
+python tools/browser-pairs.py debug/nine-sheets-paired.zip 10
+```
+
+In the new baseline run, 8 of 10 fresh Chromium sessions reached nine
+sheets in 20 seconds. With consolidation enabled, 10 of 10 passed. Times
+to the first nine-sheet layout in seconds were 9.248, 9.732, 9.207, 9.477,
+9.530, 9.631, 9.369, 8.441, 6.507 and 6.639 (mean 8.778). Each result
+passed the original-outline check with zero added validation tolerance.
+Runs measure timing variation on the same deterministic input. The original
+314.673-second recording used different settings and is not a controlled
+speed comparison.
+
+A separate check of the final local `?example=staircase` preset reached
+nine sheets at 6.52 s in the app trace. After further refinement, the
+last sheet used 2728.623 mm of its 3050 mm length, compared to 3035.881 mm
+in the previous paired layout. That leaves a 321.377 mm strip before
+allowances for cutting it free. All 102 instances passed with a minimum
+gap of 2 mm. Eight global repair attempts on each of the two nine-sheet
+layouts did not produce eight sheets. Feasibility remains unknown.

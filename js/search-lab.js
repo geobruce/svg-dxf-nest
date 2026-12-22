@@ -234,6 +234,38 @@
     for(const g of selected)g.reserve=count-1;
     return rectangleSearch(exact,{...data,cfg:{...data.cfg,anneal:true}},order,queue,deadline,improve,groups);
   }
+  // Repack one or two trailing sheets into one. Small corner details can
+  // defeat the orthogonal packer, so use enclosing rectangles to propose
+  // poses, then check every original outline and instance in adoptLayout.
+  function packEnvelope(exact, data, layout, queue, count, deadline, improve) {
+    if (layout.unplaced?.length || layout.sheets.length < count || ![1, 2].includes(count) ||
+        data.cfg.sets !== false || data.cfg.placement !== 'gravity' || Date.now() >= deadline) return;
+    const tail = layout.sheets.slice(-count), si = tail[0].si;
+    if (tail.some(s => s.si !== si)) return;
+    const order = tail.flatMap(s => s.placements);
+    if (order.length < 2 || order.length > 80) return;
+    const types = data.types.slice(), stock = data.sheets[si];
+    let area = 0;
+    for (const {t} of order) {
+      const ring = data.types[t].rings[0];
+      if (ring.length > 512 || ring.some(([x,y]) => x < 0 || y < 0)) return;
+      const w = Math.max(...ring.map(p => p[0])), h = Math.max(...ring.map(p => p[1]));
+      if (w*h <= 0 || data.types[t].area < 0.9*w*h) return;
+      area += w*h;
+      types[t] = {rings:[[[0,0],[w,0],[w,h],[0,h]]]};
+    }
+    // Leave room for kerf and fragmentation. Keep difficult cases on the
+    // main search instead of spending the opening budget on dense guesses.
+    if (area > 0.95 * stock.area) return;
+    const fixed = layout.sheets.slice(0,-count).map(s => ({si:s.si,
+      placements:s.placements.map(p => ({...p,x:p.xi,y:p.yi}))}));
+    const adapter = {oris:exact.oris, adoptLayout(sheets) {
+      const v = exact.adoptLayout([...fixed,...sheets], [], queue, {maxFitness:layout.fitness});
+      if (v && (count === 2 || v.sheets.at(-1).bb.maxX < layout.sheets.at(-1).bb.maxX)) return v;
+    }};
+    return rectangleSearch(adapter, {...data,types}, order, [si], deadline, improve);
+  }
+
   function packEnd(exact,data,layout,queue,deadline,improve){
     const last=layout.sheets.at(-1);
     if(!last || last.placements.some(p=>data.types[p.t].rings[0].length!==4))return;
@@ -425,6 +457,13 @@
     let current = weights.sort((a,b)=>b.weight-a.weight).map(x=>x.p);
     const focus = Math.max(1,Math.round(current.length*0.44));
     let sheets = Infinity, area = Infinity, best, incumbent;
+    let packUntil = 0;
+    const offer = v => {
+      if (!best || v.fitness < best.fitness) {
+        best = v;
+        if (improve) improve(v);
+      }
+    };
     for (let i=0; i<256 && (!i || Date.now()-start<limit); i++) {
       const exchange = data.cfg.exchangeGroups && incumbent?.sheets.length>1 && i%4===0;
       const trial = exchange ? exchangeGroups(incumbent,current,random) : current.slice();
@@ -444,11 +483,22 @@
       if (l.sheets.length<sheets || tail<area) {
         const v = verify(exact,l,queue,data);
         if (!v) continue;
+        // A later order may reach the same sheet count with fewer parts
+        // on the final sheet, but with those parts spread over its width.
+        // Try compacting that alternative before discarding it.
+        const caughtUp = best && l.sheets.length < sheets && l.sheets.length === best.sheets.length;
         sheets = l.sheets.length;
         area = tail;
-        if (!best || v.fitness<best.fitness) {
-          best = v;
-          if (improve) improve(v);
+        offer(v);
+        if (caughtUp && data.cfg.pairPortfolio !== false && v !== best)
+          packEnvelope(exact,data,v,queue,1,Math.min(start+limit,Date.now()+900),offer);
+        // Keep the paired walk intact. A successful merge can already be
+        // displayed while the walk continues looking for a larger remnant.
+        if (data.cfg.pairPortfolio !== false && sheets > 1 && sheets <= best.sheets.length &&
+            v.sheets.at(-1).placements.length <= 8 && Date.now() >= packUntil) {
+          const now = Date.now();
+          packEnvelope(exact,data,v,queue,2,Math.min(start+limit,now+1100),offer);
+          if (Date.now()-now > 25) packUntil = Date.now()+2500;
         }
         if (sheets===1) break;
       }
@@ -588,6 +638,12 @@
         }
         let bestPair = refinePairs(paired,exact,data,order,queue,improve);
         if (cfg.pairPortfolio !== false && bestPair && Date.now()<deadline) {
+          packEnvelope(exact,data,bestPair,queue,1,Math.min(deadline,Date.now()+650),v=>{
+            if (v.fitness < bestPair.fitness) {
+              bestPair = v;
+              if (improve) improve(v);
+            }
+          });
           const polish = () => {
             bestPair = repackTail(exact,data,bestPair,queue,Math.min(deadline,Date.now()+600),improve);
           };
@@ -634,6 +690,6 @@
     }
     return { evaluate, shared };
   }
-  root.SearchLab = { allocate, cache, clipper, evaluator, extend, rectangleSearch, blockSearch, packingBlocks, reserveColumn, packEnd };
+  root.SearchLab = { allocate, cache, clipper, evaluator, extend, rectangleSearch, blockSearch, packingBlocks, reserveColumn, packEnd, packEnvelope };
   if (typeof module !== 'undefined') module.exports = root.SearchLab;
 })(globalThis);

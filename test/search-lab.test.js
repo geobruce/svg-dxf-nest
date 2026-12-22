@@ -134,6 +134,27 @@ async function main() {
   }
   const pl = (id,x) => ({id,t:0,angle:0,flip:false,r:0,xi:x*1000,yi:5000,x,y:5});
   const layout = {fitness:1e10,unplaced:[],sheets:[[pl(0,5),pl(1,45)],[pl(2,5)],[pl(3,5)]].map(placements=>({si:0,placements}))};
+  // Rebuild only the two trailing sheets. The validated result must
+  // preserve the first sheet and every instance, even with corner details.
+  {
+    const job = structuredClone(J);
+    job.cfg.placement = 'gravity';
+    job.types[0].rings = [[[0,0],[30,0],[30,39],[29,40],[0,40]]];
+    job.types[0].area = 1199.5;
+    const exact = Core.create(job);
+    const combined = Lab.packEnvelope(exact,job,layout,job.queue,2,Date.now()+150);
+    assert(combined);
+    assert.equal(combined.sheets.length,2);
+    assert.deepEqual(combined.sheets[0].placements.map(p=>[p.id,p.xi,p.yi]),[[0,5000,5000],[1,45000,5000]]);
+    assert(Bench.validate(job,combined,0).ok);
+    assert.deepEqual(combined.sheets.flatMap(s=>s.placements.map(p=>p.id)).sort(),[0,1,2,3]);
+    const invalid = structuredClone(layout);
+    invalid.sheets[2].placements[0].id = 2;
+    assert(!Lab.packEnvelope(exact,job,invalid,job.queue,2,Date.now()+50));
+    invalid.sheets[2].si = 1;
+    assert(!Lab.packEnvelope(exact,job,invalid,job.queue,2,Date.now()+50));
+    assert(!Lab.packEnvelope(exact,job,layout,job.queue,2,Date.now()-1));
+  }
   const task = {kind:'global',k:2}, core = Core.create(J);
   const msg = {task,layout,ms:200,seed:1,sheetQueue:J.queue};
   let time=0;
