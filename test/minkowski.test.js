@@ -47,6 +47,12 @@ function xor(a, b) { const c = new CL.Clipper(); c.AddPaths(a, 0, true); c.AddPa
 }
 
 let bad = 0, n = 0;
+const originalSeed = seed;
+for (let i = 0; i < 16; i++) {
+  const A = blob(42+i, 50000, i%2 === 0), B = blob(48+i, 40000, i%3 === 0);
+  require('assert').deepStrictEqual(M.sumConv(A,B,true), M.sumConv(A,B,false));
+}
+seed = originalSeed;
 const cases = [];
 for (let k = 0; k < 25; k++) cases.push([blob(8 + (k % 7) * 4, 5000, k % 3 === 0), blob(6 + (k % 5) * 5, 3000, k % 4 === 0)]);
 cases.push([rect(4000, 3000), rect(1000, 2000)], [rect(4000, 3000), blob(20, 2000, true)]);

@@ -174,5 +174,5 @@
   let seen = false;
   try { seen = localStorage.getItem(SEEN) === '1'; } catch (e) { /* no storage: show it */ }
   const pkg = typeof location !== 'undefined' && location.search && new URLSearchParams(location.search).get('package');
-  if (!seen && !pkg) open();
+  if (!seen && !pkg && new URLSearchParams(location.search).get('example')!=='staircase') open();
 })();

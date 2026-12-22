@@ -77,9 +77,87 @@
     // a human-style lattice is hard to reach by order mutations, so it must be in the first generation
     for (let k = 0; k < Math.min(3, this.patterns); k++) { const p = this.clone(base); p.pat = k; this.population.push(p); }
     if (this.seedGene) { const s = this.clone(base); s.seed = true; this.population.push(s); }
+    if (opts.neighbors && this.population.length < this.size && !this.trivial) {
+      const c = this.clone(base);
+      c.neighbors = true;
+      this.population.push(c);
+    }
+    if (opts.geometryJob && !this.largestFirst && !this.trivial && this.population.length < this.size) {
+      this.population.push(GA.geometrySeed(opts.geometryJob, this.clone(base)));
+      const {cfg,types} = opts.geometryJob;
+      if (cfg.preRotate && cfg.rotations === 4 && cfg.sets === false && this.population.length < this.size) {
+        const c = this.clone(base);
+        for (const {id} of instances) c.rot[id] = this.nOri[id] > 1 ? 1 : 0;
+        c.pair = true;
+        this.population.push(c);
+      }
+    }
     while (this.population.length < this.size && this.seeds.length) this.population.push(this.seeds.shift());
     while (this.population.length < this.size) this.population.push(this.mutate(base, Math.max(this.mut, 0.3)));
   }
+  GA.geometryJob = job => {
+    const {cfg,queue,types}=job;
+    if (!cfg.geometrySeed || !cfg.trueShape || !queue.length) return null;
+    if (queue.length>=2 && types.length>=12 && types.every(t=>t.rings[0].length>=10)) return job;
+    if (types.length<24) return null;
+    if (queue.length>=5) return job;
+    return types.every(t=>{
+      const r=t.rings[0];
+      return t.rings.length===1 && r.length<=12 &&
+        r.every(([x,y],i)=>x===r[(i+1)%r.length][0] || y===r[(i+1)%r.length][1]);
+    }) ? job : null;
+  };
+  GA.tryNeighbors = ({ cfg, queue, types }) => queue.length >= 5 && types.length >= 24 &&
+    cfg.trueShape && !cfg.edgeMatch && !cfg.allRotations && cfg.placement === 'gravity';
+  // One alternative order. Slender irregular pieces and wedges go first,
+  // rectangular rows later, narrow fillers last. Only score listed angles.
+  GA.geometrySeed = function (job, child) {
+    const { cfg, types, sheets, queue, instances } = job, sheet = sheets[queue[0]];
+    const profiles = new Map(), previous = new Map();
+    function profile(t) {
+      if (profiles.has(t)) return profiles.get(t);
+      const ty = types[t], hull = GA.hull(ty.rings[0]);
+      const edges = GA.hullEdges(ty.rings[0], { all: true }).sort((a,b) => b.len-a.len);
+      const list = GA.orientationList(ty.rings, ty.orient || {}, cfg.rotations, !!cfg.edgeAlign, GA.symmetryOpts(cfg));
+      const poses = [];
+      list.forEach(({angle, flip}, r) => {
+        const a = angle * Math.PI / 180, c = Math.cos(a), s = Math.sin(a);
+        let l = Infinity, b = Infinity, h = -Infinity, u = -Infinity;
+        for (const [px,y] of hull) {
+          const x = flip ? -px : px, X = x*c-y*s, Y = x*s+y*c;
+          l = Math.min(l,X); h = Math.max(h,X); b = Math.min(b,Y); u = Math.max(u,Y);
+        }
+        const w = h-l, height = u-b;
+        if (w > sheet.bbW || height > sheet.bbH) return;
+        const dominant = edges[0]?.dir || 0;
+        const dir = (flip ? 180-dominant : dominant) + angle;
+        poses.push({ r, w, height, box: w*height, dir });
+      });
+      poses.sort((a,b) => a.box-b.box);
+      const p = poses[0], fill = p ? ty.area/p.box : 0;
+      const thin = p && Math.max(p.w,p.height) > 3*Math.min(p.w,p.height);
+      const family = fill > 0.9 ? (thin ? 'strip' : 'row') : thin ? 'rail' : 'wedge';
+      const weight = { rail: 1.4, wedge: 1.15, row: 1, strip: 0.7 }[family];
+      const result = { family, poses, priority: ty.area*weight };
+      profiles.set(t, result);
+      return result;
+    }
+    const of = id => profile(instances[id].t);
+    child.order.sort((a,b) => of(b).priority-of(a).priority);
+    for (const id of child.order) {
+      const { family, poses } = of(id);
+      if (!poses.length) continue;
+      const prev = previous.get(family);
+      let best = Infinity;
+      for (const p of poses) {
+        const edge = prev ? Math.cos((p.dir-prev.dir)*Math.PI/180) : 0;
+        const score = p.box/poses[0].box + (family === 'row' || family === 'strip'
+          ? 0.3*p.height/sheet.bbH : 0.2*edge + 0.1*Math.abs(Math.sin(p.dir*Math.PI/90)));
+        if (score < best) { best = score; child.rot[id] = p.r; previous.set(family,p); }
+      }
+    }
+    return child;
+  };
   GA.EXTRA_RATE = 0.2; // share of single-gene changes that may pick an extra orientation
   GA.UNIFORM_MIN = 4; // copies of a type before its copies are also turned together
   GA.SEEDS_MAX = 120;
@@ -88,7 +166,7 @@
     const x = this.area[a], y = this.area[b];
     return Math.abs(x - y) <= 1e-9 * Math.max(Math.abs(x), Math.abs(y), 1);
   };
-  GA.prototype.clone = function (ind) { const c = { order: ind.order.slice(), rot: Object.assign({}, ind.rot), sp: Object.assign({}, ind.sp) }; if (ind.seed) c.seed = true; if (ind.pat !== undefined) c.pat = ind.pat; return c; };
+  GA.prototype.clone = function (ind) { const c = { order: ind.order.slice(), rot: Object.assign({}, ind.rot), sp: Object.assign({}, ind.sp) }; if (ind.neighbors) c.neighbors = true; if (ind.seed) c.seed = true; if (ind.pat !== undefined) c.pat = ind.pat; return c; };
   /* Stagnation help: the best individual again, with the parts in ids (instance ids, e.g. the ones
    * stranded on the last sheet) moved to the front of the order, so they are placed first, before the
    * gaps of the earlier sheets are used up. It is queued like the other seeds and enters the next
@@ -149,6 +227,7 @@
       const rot = {}, sp = {};
       for (const id of order) { const s = seen.has(id) ? p : q; rot[id] = s.rot[id]; if (s.sp && s.sp[id]) sp[id] = true; }
       const kid = { order, rot, sp };
+      if (p.neighbors) kid.neighbors = true;
       if (p.seed) kid.seed = true;
       if (p.pat !== undefined && Math.random() < 0.8) kid.pat = p.pat; // the pattern follows the parent of the head (as seed)
       return kid;

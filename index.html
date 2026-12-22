@@ -47,7 +47,7 @@
       <div class="sm-row"><button id="btnUndo" class="ghost hist-btn" disabled title="Nothing to undo (Ctrl+Z)" aria-label="Undo" data-i18n-aria="hist.undo.aria"><span aria-hidden="true">↶</span> <span data-i18n="hist.undo.aria">Undo</span></button><button id="btnRedo" class="ghost hist-btn" disabled title="Nothing to redo (Ctrl+Y)" aria-label="Redo" data-i18n-aria="hist.redo.aria"><span aria-hidden="true">↷</span> <span data-i18n="hist.redo.aria">Redo</span></button></div></div>
       <div class="sm-group"><div class="sm-h" data-i18n="menu.help">Help</div>
       <button id="btnTour" class="ghost tour-help" type="button" title="Quick start tour" aria-label="Quick start tour" data-i18n-title="tour.help" data-i18n-aria="tour.help"><b aria-hidden="true">?</b> <span data-i18n="tour.help">Quick start tour</span></button></div>
-      <div class="sm-group sm-debug"><div class="sm-h" data-i18n="menu.debug">Bug report</div>
+      <div class="sm-group"><div class="sm-h" data-i18n="menu.debug">Bug report</div>
       <button id="btnDebugPkg" class="ghost" type="button" title="Download one .zip with the parts, settings, sheets, current nesting, a screenshot and the progress graph, to send with a bug report" data-i18n="btn.debugPkg" data-i18n-title="btn.debugPkg.title">📦 Debug package</button></div>
     </div>
   </div>
@@ -80,6 +80,7 @@
         <button id="btnExamplePuzzle" class="link" data-i18n="steps.parts.puzzle">Puzzle</button>
         <select id="exampleMore" class="example-more" title="Example part sets that each show what one nesting option does" data-i18n-title="ex.more.title">
           <option value="" data-i18n="ex.more">More examples…</option>
+          <option value="staircase" data-i18n="ex.opt.staircase">Staircase (102 parts, 1 worker)</option>
           <option value="meccano" data-i18n="ex.opt.meccano">Meccano plates (DXF)</option>
           <option value="meccano50" data-i18n="ex.opt.meccano50">Meccano challenge: 50 plates on one sheet</option>
           <option value="crosses" data-i18n="ex.opt.crosses">Meccano crosses (70 copies)</option>
@@ -301,6 +302,16 @@
             <label class="check" title="A part with 12 or more copies that may turn freely: also try fine angles (5 degree steps), with every copy at the same angle. Many copies of one part often pack best at an angle that is not a rotation step." data-i18n-title="steps.opt.fillAngles.title"><input id="fillAngles" type="checkbox"> <span data-i18n="steps.opt.fillAngles">Fine angles for parts with many copies</span></label>
             <label class="check"><input id="live" type="checkbox"> <span data-i18n="steps.opt.live">Show placement live</span></label>
           </div>
+          <h4 class="sub-h" data-i18n="steps.trial.h">Experimental multi-sheet search</h4>
+          <div class="grid">
+            <label class="check"><input id="progressive" type="checkbox"> <span data-i18n="steps.trial.progressive">Progressive detail</span></label>
+            <label class="check"><input id="clipper2" type="checkbox"> <span data-i18n="steps.trial.clipper2">Clipper2 (WebAssembly)</span></label>
+            <label class="check"><input id="shareNfp" type="checkbox"> <span data-i18n="steps.trial.shareNfp">Share geometry between workers</span></label>
+            <label class="check"><input id="persistentRepair" type="checkbox"> <span data-i18n="steps.trial.persistentRepair">Keep repairing across rounds</span></label>
+            <label class="check"><input id="globalRepair" type="checkbox"> <span data-i18n="steps.trial.global">Combine saved sheets and repair overlaps</span></label>
+            <label class="check"><input id="geometrySeed" type="checkbox"> <span data-i18n="steps.trial.geometry">Group shapes and align long edges</span></label>
+          </div>
+          <p class="muted" data-i18n="steps.trial.note">Use five or more identical sheets. Turn off compact sets and largest parts first. Only validated repairs can replace the current layout.</p>
           <h4 class="sub-h" data-i18n="steps.push.h">Push step (overlap and separate)</h4>
           <div class="grid">
             <label class="check" title="" data-i18n-title="steps.push.holes.title"><input id="sepHoles" type="checkbox"> <span data-i18n="steps.push.holes">Holes are free room</span></label>
@@ -404,6 +415,7 @@
 <script src="js/geom-check.js"></script>
 <script src="js/import-panel.js"></script>
 <script src="js/import-options.js"></script>
+<script src="js/search-lab.js"></script>
 <script src="js/ga.js"></script>
 <script src="js/sparrow-bridge.js"></script>
 <script src="js/separate.js"></script>

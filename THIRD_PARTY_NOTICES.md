@@ -1,10 +1,11 @@
 # Third-party code
 
 SVG/DXF Nest itself is licensed under the GNU Affero General Public License v3.0 or later (see `LICENSE`).
-It ships two third-party libraries and one third-party solver unchanged, in `lib/`. They keep their own licences, which are compatible with the AGPL.
+It ships third-party libraries and a solver in `lib/`. They keep their own licences.
 
 | File | Library | Version | Authors | Licence |
 |---|---|---|---|---|
+| `lib/clipper2/clipper2z.js`, `clipper2z.wasm` | [Clipper2-WASM](https://github.com/ErikSom/Clipper2-WASM), npm UMD build | 0.4.0 | Erik Sombroek, Angus Johnson (Clipper2) | [Boost Software License 1.0](lib/clipper2/LICENSE.txt) |
 | `lib/clipper.js` | Javascript Clipper (polygon clipping and offsetting) | 6.4.2.2 | Angus Johnson (C# / Delphi / C++ original), Timo (JavaScript port) | Boost Software License 1.0 |
 | `lib/planck.min.js` | planck.js (2D physics, a JavaScript port of Box2D; used only by Tumble sort, loaded on demand) | 1.5.1 | Erin Catto, Ali Shakiba | MIT |
 | `lib/sparrow/sparrow_web.js`, `lib/sparrow/sparrow_web_bg.wasm` | sparrow strip packing solver, browser build (WebAssembly) with its loader; the second search engine | see below | Jeroen Gardeyn (KU Leuven), sparrow studio; jagua-rs: Jeroen Gardeyn | MIT; jagua-rs MPL-2.0 |

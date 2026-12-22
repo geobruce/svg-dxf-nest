@@ -58,7 +58,10 @@ if (!isMainThread && workerData && workerData.kind) {
     const Separate = require(path.join(ROOT, 'js/separate.js'));
     if (Prof.enabled()) { Separate._profile(Prof); require(path.join(ROOT, 'js/sparrow-bridge.js'))._profile(Prof); }
     let sepJob = null;
-    parentPort.on('message', (m) => {
+    const ready = require('../js/search-lab').evaluator(NestCore, workerData.data, core);
+    let lab;
+    parentPort.on('message', async (m) => {
+      lab = await ready;
       try { handleNest(m); } finally { profTick(); }
     });
     const handleNest = (m) => {
@@ -70,7 +73,7 @@ if (!isMainThread && workerData && workerData.kind) {
         }
         const info = Separate.run(core, sepJob, m, (x) => parentPort.postMessage(x));
         parentPort.postMessage({ type: 'separated', job: m.job, ok: !!info.ok, info });
-      } else if (m.type === 'eval') parentPort.postMessage({ type: 'result', job: m.job, result: core.evaluate(m.order, m.sheetQueue, null, false, m.pat) });
+      } else if (m.type === 'eval') parentPort.postMessage({ type: 'result', job: m.job, result: lab.evaluate(m.order, m.sheetQueue, null, false, m.pat, m.neighbors, m.pair, result => parentPort.postMessage({type:'pairBest',result})), cache:lab.shared?.counters });
       else if (m.type === 'compact') {
         const onImprove = (r) => parentPort.postMessage({ type: 'improve', job: m.job, result: r });
         parentPort.postMessage({ type: 'compacted', job: m.job, result: core.compact(m.layout, m.sheetQueue, m.budget, onImprove) });
@@ -208,7 +211,14 @@ function utilisation(layout, job) {
 }
 
 // ---------- independent check: true outlines, plain geometry (no Clipper, none of the engine's checks) ----------
-const mmPose = (p) => { const r = (p.angle || 0) * Math.PI / 180, c = Math.cos(r), s = Math.sin(r); return (q) => { const x = p.flip ? -q[0] : q[0]; return [c * x - s * q[1] + p.x, s * x + c * q[1] + p.y]; }; };
+const mmPose = (p) => {
+  const angle = p.angle || 0, r = angle * Math.PI / 180;
+  // Quarter turns are exact. A nonzero cos(90°) can turn a 2 mm gap
+  // into 1.9999999999999 mm during strict validation.
+  const c = angle%90===0 ? Math.round(Math.cos(r)) : Math.cos(r);
+  const s = angle%90===0 ? Math.round(Math.sin(r)) : Math.sin(r);
+  return ([u,y]) => { const x = p.flip ? -u : u; return [c*x-s*y+p.x,s*x+c*y+p.y]; };
+};
 function inRing(pt, ring) {
   let c = false;
   for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
@@ -310,8 +320,9 @@ function runOne(job, o) { // o: {seed, timeMs, threads, sparrow, separate, log};
   const nPat = cfg.patterns === false || typeof core0.patterns !== 'function' ? 0 : Math.min(3, core0.patterns().length);
   return new Promise((resolve) => {
     Math.random = seeded(o.seed);
-    const ga = new GA(job.instances, { rotations: cfg.rotations, population: 10, mutation: 10, largestFirst: cfg.largestFirst, splitGenes: cfg.sets !== false && cfg.trueShape !== false, seedGene: false, patterns: nPat });
+    const ga = new GA(job.instances, { neighbors: GA.tryNeighbors(bj), geometryJob: GA.geometryJob(bj), rotations: cfg.rotations, population: 10, mutation: 10, largestFirst: cfg.largestFirst, splitGenes: cfg.sets !== false && cfg.trueShape !== false, seedGene: false, patterns: nPat });
     const data = { types: job.types, sheets: job.sheets, cfg, seeds: [], counts: job.counts };
+    if (cfg.shareNfp) data.sharedNfp = require('../js/search-lab').allocate();
     if (o.profile) data.debug = true;
     if (nPat) data.patterns = { si: 0, list: core0.patterns() };
     const workers = [], spW = [];
@@ -322,18 +333,25 @@ function runOne(job, o) { // o: {seed, timeMs, threads, sparrow, separate, log};
     const sp = { runs: 0, adopted: 0, fits: 0, failed: '', tasks: 0, okTasks: 0, merged: 0, mode: mode.mode, kinds: {} };
     let startEff = null;
     const effs = (l) => l.sheets.map((_, k) => SB.sheetEff(bj, l, k));
-    const offer = (l) => { if (!best || l.fitness < best.fitness - 1e-9) { if (!best) startEff = effs(l); if (alloc) { if (best) alloc.credit(l.by === 'sparrow' ? 'sparrow' : l.by === 'separate' ? 'separate' : 'search', best.fitness - l.fitness, best.fitness, now()); else alloc.start(now()); }
+    const offer = (l) => { if (!best || l.fitness < best.fitness - 1e-9) { if (!best) startEff = effs(l); if (alloc) { if (best) alloc.credit(l.by === 'sparrow' ? 'sparrow' : l.by === 'separate' ? 'separate' : 'search', best.fitness - l.fitness, best.fitness, now()); else alloc.start(now(), l); }
       best = l; quietAt = bestAt = now(); if (o.onBest) o.onBest(l, bestAt); if (!l.by) searchAt = bestAt; return true; } return false; };
-    const finishRun = () => {
+    const stopping = [];
+    const finishRun = async () => {
       if (done) return; done = true;
       clearInterval(guard); clearInterval(ticker);
-      for (const w of workers.concat(spW)) w.terminate();
-      resolve({ moves, profile: o.profile ? Prof.merge([Prof.snapshot()].concat([...profs.values()])) : null, startEff, endEff: best ? effs(best) : [], layout: best, bestAt: bestAt / 1000, gens: ga.generation, evals, sp, avg: alloc.average(now()), sep: sepD ? { tasks: sepD.memory.ok + sepD.memory.failed, ok: sepD.memory.ok } : null, split, mode: driver ? driver.mode : mode.mode, reason: mode.why, ms: now() });
+      clearTimeout(deadline);
+      const elapsed = now();
+      for (const w of workers.concat(spW)) stopping.push(w.terminate());
+      await Promise.all(stopping);
+      resolve({ moves, profile: o.profile ? Prof.merge([Prof.snapshot()].concat([...profs.values()])) : null, startEff, endEff: best ? effs(best) : [], layout: best, bestAt: bestAt / 1000, gens: ga.generation, evals, sp, avg: alloc.average(elapsed), sep: sepD ? { tasks: sepD.memory.ok + sepD.memory.failed, ok: sepD.memory.ok } : null, split, mode: driver ? driver.mode : mode.mode, reason: mode.why, ms: elapsed });
     };
     const addNest = (i) => {
-      const w = new Worker(__filename, { workerData: { kind: 'nest', data, seed: o.seed * 101 + i }, execArgv: ['--no-warnings'] });
+      const w = new Worker(__filename, { workerData: { kind: 'nest', data: { ...data, workerIndex:i, workerCount:split.nest }, seed: o.seed * 101 + i }, execArgv: ['--no-warnings'] });
       w.busy = false;
       w.on('message', (m) => {
+        if (done) return;
+        if (m.type === 'pairBest') { offer(m.result); return; }
+        if (m.cache && o.onCache) o.onCache(i,m.cache);
         if (m.type === 'profile') { profs.set('n' + i, m.data); return; }
         if (m.type === 'separated' && m.info && m.info.moves) { const mv = m.info.moves; for (const [k, v] of Object.entries(mv.swaps)) { const a = moves.swaps[k] || (moves.swaps[k] = [0, 0]); a[0] += v[0]; a[1] += v[1]; } moves.extracted += mv.extracted; moves.broken += mv.broken; }
         if (w.sep && (m.type === 'improve' || m.type === 'separated')) { sepD.onMessage(workers, w, m); return; } // (a task of overlap and separate)
@@ -343,19 +361,20 @@ function runOne(job, o) { // o: {seed, timeMs, threads, sparrow, separate, log};
         else {
           const ind = pending.get(m.job); pending.delete(m.job);
           if (ind) { ind.running = false; ind.fitness = m.result.fitness; evals++; }
+          if (sepD) sepD.observe(m.result);
           offer(m.result);
           if (m.result.fitness < gaBest - 1e-9) { gaBest = m.result.fitness; compactQueue = m.result; }
         }
         pump();
       });
-      w.on('error', (e) => { console.error(e); finishRun(); });
+      w.on('error', (e) => { if (!done) { sp.failed = String(e); console.error(e); finishRun(); } });
       workers.push(w);
     };
     const stopSparrow = (why) => {
-      if (spOff || !spW.length) return;
+      if (done || spOff || !spW.length) return;
       spOff = true; sp.failed = why;
       const k = spW.length;
-      for (const w of spW.splice(0)) w.terminate();
+      for (const w of spW.splice(0)) stopping.push(w.terminate());
       if (!adapt) for (let i = 0; i < k; i++) addNest(workers.length);
       else { targets.sparrow = 0; if (alloc) alloc.setTechs(techs()); }
       pump();
@@ -425,12 +444,13 @@ function runOne(job, o) { // o: {seed, timeMs, threads, sparrow, separate, log};
       for (const w of workers) {
         if (w.busy) continue;
         if (room <= 0) break;
-        const ind = ga.population.find((p) => p.fitness === undefined && !p.running);
+        const ind = ga.population.find(p=>p.pair && p.fitness === undefined && !p.running)
+          || ga.population.find((p) => p.fitness === undefined && !p.running);
         if (!ind) break;
         ind.running = true; w.busy = true; room--;
         const id = ++seq;
         pending.set(id, ind);
-        w.postMessage({ type: 'eval', job: id, order: ind.order.map((i) => (ind.sp && ind.sp[i] ? { id: i, t: job.instances[i].t, r: ind.rot[i] || 0, s: 1 } : { id: i, t: job.instances[i].t, r: ind.rot[i] || 0 })), sheetQueue: job.queue, pat: ind.pat });
+        w.postMessage({ type: 'eval', job: id, order: ind.order.map((i) => (ind.sp && ind.sp[i] ? { id: i, t: job.instances[i].t, r: ind.rot[i] || 0, s: 1 } : { id: i, t: job.instances[i].t, r: ind.rot[i] || 0 })), sheetQueue: job.queue, pat: ind.pat, pair:ind.pair, neighbors: ind.neighbors });
       }
       if (ga.population.every((p) => p.fitness !== undefined)) {
         if (ga.trivial) { if (!compactQueue && !compacting && !workers.some((w) => w.busy) && !(driver && (adapt && !spW.length ? true : driver.waiting(spW))) && !(sepD && (adapt ? sepD.hasWork(workers) : sepD.waiting(workers)))) finishRun(); return; }
@@ -442,6 +462,7 @@ function runOne(job, o) { // o: {seed, timeMs, threads, sparrow, separate, log};
       const w = new Worker(__filename, { workerData: { kind: 'sparrow', data: { types: job.types, sheets: job.sheets, cfg, counts: job.counts, debug: o.profile ? true : undefined }, seed: o.seed * 211 + i }, execArgv: ['--no-warnings'] });
       w.busy = false; w.ready = false; w.index = i; w.runs = 0; w.noFit = 0; w.improved = false;
       w.on('message', (m) => {
+        if (done) return;
         if (m.type === 'profile') { profs.set('s' + i, m.data); return; }
         if (spOff) return;
         if (m.type === 'solved') {
@@ -457,6 +478,7 @@ function runOne(job, o) { // o: {seed, timeMs, threads, sparrow, separate, log};
       spW.push(w);
     };
     if (!adapt) for (let i = 0; i < split.sparrow; i++) addSparrow(i);
+    const deadline = o.strictTime ? setTimeout(finishRun, Math.max(0,o.timeMs-now())) : null;
     const guard = setInterval(() => { if (!done && best && now() >= o.timeMs + 15000) finishRun(); }, 1000); // a compaction that overruns
     pump();
   });

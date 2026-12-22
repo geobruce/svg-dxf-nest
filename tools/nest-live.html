@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Nesting · Live trials</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#0b141a;color:#ecf4f6;font:15px/1.5 system-ui;font-variant-numeric:tabular-nums}
+main{width:min(1480px,94%);margin:34px auto}header,.row,nav,.legend{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+h1,h2,p{margin:0}h1{font-size:clamp(26px,4vw,40px);letter-spacing:-.04em}h2{font-size:17px;font-weight:600}small,p,summary,#time{color:#a7bac5;font-size:13px}
+#status,.win,b{color:#67e7bc}#status{font-weight:600}#score{font-size:28px;letter-spacing:-.03em}
+nav{margin:24px 0 16px}.legend{gap:20px;font-size:13px}.legend span:before{content:'';display:inline-block;width:25px;border-top:3px solid;margin:0 7px 4px 0}
+.legend span:first-child:before{border-top-style:dashed}.ref{color:#ffc06d}.run{color:#89b9ff}.best{color:#67e7bc}
+section{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(410px,100%),1fr));gap:16px}
+article{background:#121f28;border:1px solid #293943;border-radius:14px;padding:18px;min-width:0}article.active{border-color:#67e7bc;box-shadow:0 0 0 1px #67e7bc}
+article.active h2:before{content:'● ';color:#67e7bc}.gap{font-size:14px;font-weight:600}
+svg{display:block;width:100%;margin:12px 0 5px}svg text{font:12px system-ui;fill:#9eb3c0}
+select{font:inherit;background:#182b37;color:inherit;padding:7px 12px;border:1px solid #385366;border-radius:8px}
+summary{cursor:pointer;margin-top:12px}.scroll{max-height:230px;overflow:auto}table{font-size:12px;width:100%;text-align:right}td:first-child,th:first-child{text-align:left}th{color:#a7bac5}#error{color:#ffac91}
+footer{margin:18px 0;color:#a7bac5;font-size:13px}
+</style>
+<main><header><div><div id="status">Connecting…</div><h1>Nesting trials</h1>
+<p>Final sheet width in mm · Lower is better at equal sheet count</p>
+<p>Every five trials include three on the largest gaps, one on another challenge and one winner recheck.</p></div>
+<div><div id="score"></div><div id="time"></div></div></header>
+<nav><div class="legend"><span class="ref">CutNest</span><span class="run">Each run</span><span class="best">Protected so far</span></div>
+<select id="filter" aria-label="Show jobs"><option value="worst">Largest gaps first</option><option value="all">By job number</option><option value="behind">Still behind or tied</option><option value="won">Ahead</option><option value="active">Running now</option></select></nav>
+<p id="error"></p><section></section>
+<footer>Runs go from left to right. Open the history for exact values, sheet counts and settings. Saved checkpoints come from earlier experiments and may omit intermediate runs. Gaps in the blue line indicate a different sheet count. Results use different time budgets. The goal is 9 wins across 17 jobs, including repeated inputs.</footer></main>
+<script>
+const $=s=>document.querySelector(s),fmt=n=>n.toFixed(1),escape=s=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;');
+let state,revision,offline=false;
+function card(j){
+ const pts=j.points,t=j.target,b=j.best,d=b.mm-t.mm,same=b.sheets===t.sheets,win=same?d<-.001:b.sheets<t.sheets;
+ const filter=$('#filter').value;
+ if(filter==='won'&&!win||filter==='behind'&&win||filter==='active'&&j.id!==state.active)return '';
+ const values=pts.filter(p=>p.sheets===t.sheets).map(p=>p.mm).concat(t.mm);
+ const lo=Math.min(...values),hi=Math.max(...values),pad=Math.max(2,(hi-lo)*.12);
+ const x=i=>53+358*i/Math.max(1,pts.length-1),y=v=>12+131*(hi+pad-v)/(hi-lo+2*pad);
+ let svg='',blue='',green='',dots='',min=Infinity,down=false;
+ for(let i=0;i<4;i++){
+   let v=lo-pad+(hi-lo+2*pad)*i/3;
+   svg+='<path d="M53 '+y(v)+'H411" stroke="#293c48"/><text x="46" y="'+(y(v)+4)+'" text-anchor="end">'+Math.round(v)+'</text>';
+ }
+ pts.forEach((p,i)=>{
+   if(p.sheets===t.sheets){
+     min=Math.min(min,p.mm);
+     blue+=(down?'L':'M')+x(i)+' '+y(p.mm);
+     dots+='<circle cx="'+x(i)+'" cy="'+y(p.mm)+'" r="3.6" stroke="#121f28" fill="#89b9ff"><title>Run '+(i+1)+' · '+escape(p.mode)+' · '+p.mm.toFixed(3)+' mm</title></circle>';
+     down=true;
+   }else down=false;
+   if(isFinite(min))green+=(green?'H'+x(i)+'V':'M'+x(i)+' ')+y(min);
+ });
+ svg+='<path d="M53 '+y(t.mm)+'H411" stroke="#ffc06d" stroke-width="2" stroke-dasharray="6 4"/><g fill="none" stroke-linejoin="round"><path d="'+blue+'" stroke="#89b9ff" stroke-width="2"/><path d="'+green+'" stroke="#67e7bc" stroke-width="3"/></g>'+dots;
+ svg+='<text x="53" y="163">Run 1</text><text x="411" y="163" text-anchor="end">Run '+pts.length+'</text>';
+ const recent=pts.filter(p=>!p.saved).slice(-10);
+ const hits=recent.filter(p=>p.sheets<t.sheets||p.sheets===t.sheets&&p.mm<t.mm-.001).length;
+ const newest=pts.at(-1),diff=newest.mm-b.mm;
+ const drift=newest.sheets>b.sheets?'+'+(newest.sheets-b.sheets)+' sheets':diff>.001?'+'+fmt(diff)+' mm':'Matched best';
+ const note='<p style="margin-top:8px;color:'+(drift==='Matched best'?'#67e7bc':'#ffc06d')+'">Last vs best ? '+drift+'</p>'+
+   (recent.length?'<p>Beat CutNest in '+hits+' of the last '+recent.length+' live runs</p>':'');
+ const rows=pts.map((p,i)=>'<tr><td>'+(i+1)+' · '+escape(p.mode)+(p.seed!=null?' #'+p.seed:'')+'</td><td>'+p.sheets+'</td><td>'+p.mm.toFixed(2)+'</td><td>'+(p.saved?'Saved':new Date(p.at).toLocaleTimeString())+'</td></tr>').reverse().join('');
+ const last=pts.at(-1),delta=same?(Math.abs(d)<.001?'Tied':fmt(Math.abs(d))+' mm '+(win?'ahead':'behind')):b.sheets+' sheets';
+ return '<article id="j'+j.id+'" class="'+(j.id===state.active?'active':'')+'"><div class="row"><h2>'+j.id+' · '+escape(j.label)+'</h2><span class="gap '+(win?'win':'')+'">'+delta+'</span></div><svg viewBox="0 0 424 172" role="img" aria-label="Width by run for test '+j.id+'">'+svg+'</svg><div class="row"><span class="ref">CutNest '+fmt(t.mm)+'</span><span class="run">Last '+(last.sheets===t.sheets?fmt(last.mm):last.sheets+' sheets')+'</span><span class="best">Protected '+fmt(b.mm)+'</span></div>'+note+'<details><summary>'+pts.length+' results · '+t.sheets+' CutNest sheet'+(t.sheets===1?'':'s')+'</summary><div class="scroll"><table><tr><th>Run</th><th>Sheets</th><th>mm</th><th>Time</th></tr>'+rows+'</table></div></details></article>';
+}
+function render(){
+ const open=[...document.querySelectorAll('details[open]')].map(e=>[e.parentNode.id,e.lastChild.scrollTop]);
+ const jobs=state.jobs.slice();
+ if($('#filter').value==='worst')jobs.sort((a,b)=>
+   (b.best.sheets-b.target.sheets)-(a.best.sheets-a.target.sheets) ||
+   (b.best.mm-b.target.mm)-(a.best.mm-a.target.mm));
+ $('section').innerHTML=jobs.map(card).join('');
+ for(const [id,y] of open){const d=$('#'+id+' details');if(d){d.open=true;d.lastChild.scrollTop=y}}
+ $('#status').textContent=state.status;
+ $('#score').innerHTML='<b>'+state.wins+'</b> / 9 wins';
+ $('#error').textContent=state.error?'Last skipped trial · '+state.error:'';
+}
+async function refresh(){
+ try{
+  const r=await fetch('/results',{cache:'no-store'});if(!r.ok)throw Error();
+  state=await r.json();let key=state.started+'-'+state.revision;
+  if(offline||key!==revision){render();revision=key}
+  offline=false;$('#time').textContent='Checked '+new Date().toLocaleTimeString()+' · every 2 s';
+ }catch{offline=true;$('#status').textContent='Disconnected · retrying'}
+ setTimeout(refresh,2000);
+}
+$('#filter').onchange=()=>state&&render();refresh();
+</script></html>

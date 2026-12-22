@@ -18,7 +18,9 @@
  * Placements carry angle and flip as the truth; r is the index into the type's orientation list,
  * or -1 for an angle found by edge matching (cfg.edgeMatch) that is not in the list. */
 importScripts('profiler.js', '../lib/clipper.js', 'geometry.js', 'minkowski.js', 'ga.js', 'polyomino.js', 'ring-pattern.js', 'nest-core.js', 'sparrow-bridge.js', 'separate.js');
-let core = null, initData = null, sepJob = null;
+try { importScripts('nearest.js'); } catch (_) { /* JS distance fallback */ }
+importScripts('search-lab.js');
+let core = null, initData = null, sepJob = null, lab = null;
 // phases of the work (data.onPhase / compact's onPhase), for the activity panel only: {type: 'phase', ...}. Plan phases come from the worker
 // that was asked to tell (init's tellHoles); compaction phases from the worker that compacts, a few a second at most
 let phaseAt = 0, phaseKey = '';
@@ -35,16 +37,27 @@ const profTick = () => {
   const now = Date.now();
   if (now - profAt > 2000) { profAt = now; self.postMessage({ type: 'profile', data: Profiler.snapshot() }); }
 };
-self.onmessage = (e) => { try { handle(e); } finally { profTick(); } };
-function handle(e) {
+let pending = Promise.resolve();
+self.onmessage = e => {
+  pending = pending.then(() => handle(e)).catch(err => {
+    self.postMessage({ type:'error', job:e.data.job, message:String(err) });
+  }).finally(profTick);
+};
+async function handle(e) {
   const m = e.data;
   if (m.type === 'init') {
     if (m.data.debug) { Profiler.enable(); Profiler.reset(); Separate._profile(Profiler); SparrowBridge._profile(Profiler); }
     if (m.data.tellHoles) m.data.onHoleProgress = (p) => self.postMessage({ type: 'holes', done: p.done, total: p.total, parts: p.parts });
     initData = m.data;
     core = NestCore.create(m.data);
+    if (m.data.lab) {
+      try { lab = await SearchLab.evaluator(NestCore, m.data, core, (msg, transfer) => self.postMessage(msg, transfer)); }
+      catch (err) { console.warn('Experimental evaluator unavailable', err); lab = null; }
+    }
     sepJob = null;
     self.postMessage({ type: 'ready', nOri: core.nOri });
+  } else if (m.type === 'geometry') {
+    lab?.shared?.receive(m);
   } else if (m.type === 'check') {
     try {
       self.postMessage({ type: 'checked', result: core.check(), nOri: core.nOri });
@@ -55,7 +68,7 @@ function handle(e) {
     const t0 = performance.now();
     try {
       const onPartial = m.live ? (layout) => self.postMessage({ type: 'partial', job: m.job, layout }) : null;
-      const result = core.evaluate(m.order, m.sheetQueue, onPartial, !!m.seed, m.pat);
+      const result = (lab || core).evaluate(m.order, m.sheetQueue, onPartial, !!m.seed, m.pat, m.neighbors, m.pair, result => self.postMessage({type:'pairBest',result}));
       result.ms = performance.now() - t0;
       self.postMessage({ type: 'result', job: m.job, result });
     } catch (err) {

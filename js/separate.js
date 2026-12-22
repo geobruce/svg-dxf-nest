@@ -35,6 +35,26 @@
   'use strict';
   const SB = root.SparrowBridge || (typeof require !== 'undefined' ? require('./sparrow-bridge.js') : null);
   const GAh = root.GA || (typeof require !== 'undefined' ? require('./ga.js') : null);
+  let kernel;
+  function nearestKernel() {
+    if (kernel !== undefined) return kernel;
+    try {
+      if (typeof require === 'function') require('./nearest.js');
+      const bytes = Uint8Array.from(atob(globalThis.NestNearest), c => c.charCodeAt(0));
+      const { memory, nearest } = new WebAssembly.Instance(new WebAssembly.Module(bytes)).exports;
+      const data = new Float64Array(memory.buffer);
+      let next = 2, generation = 1;
+      return kernel = { data, run(E, I, x, y, limit) {
+        if (I.generation !== generation) {
+          if (next + 2 * E.length > data.length) { generation++; next = 2; }
+          I.generation = generation; I.offset = next;
+          data.set(E, next); data.set(I.box, next + E.length);
+          next += 2 * E.length;
+        }
+        return nearest(I.offset * 8, (I.offset + E.length) * 8, x, y, limit);
+      } };
+    } catch (_) { return kernel = null; }
+  }
 
   // ---------- numbers ----------
   const GAP = 20;        // microns of clearance asked on top of the no-fit polygons (they have the spacing, and are shrunk by 4)
@@ -107,6 +127,7 @@
     let lim2 = Infinity;                                 // sepGoal, box: the other axis may not get longer than this
     const R = (n) => Math.floor(rnd() * n);
     const LEGACY = !!(core.cfg && core.cfg._sepLegacy); // hidden: the cost as it was before the speed-ups (only for the test that compares both)
+    const wasm = !LEGACY && core.cfg.wasmNearest !== false && nearestKernel();
     const pairNfp = F.holes ? (A, B) => core.nfp(A, B) : (A, B) => core.outerNfp(A, B); // (holes free, or closed as before)
     const angsCache = new Map(), freeMap = new Map();
     // may the part turn freely (no grain, no rotation list of its own): the fine angles and small turns are for these only
@@ -203,6 +224,12 @@
         }
       }
       let m = (mode === 0 ? !inside : inside) ? GAP * GAP : Infinity, found = false;
+      if (wasm && E.length * 2 + 2 <= wasm.data.length) {
+        const d = wasm.run(E, I, x, y, m);
+        if (d >= m) return mode === 0 ? -Infinity : GAP;
+        NX = wasm.data[0]; NY = wasm.data[1];
+        return inside ? Math.sqrt(d) : -Math.sqrt(d);
+      }
       for (let e = 0, k = 0; e < I.ne; e++, k += 4) {
         const ex = x < box[k] ? box[k] - x : x > box[k + 2] ? x - box[k + 2] : 0, ey = y < box[k + 1] ? box[k + 1] - y : y > box[k + 3] ? y - box[k + 3] : 0;
         if (ex * ex + ey * ey >= m) continue;
@@ -583,6 +610,71 @@
     return best && best.d > 1 ? best : null;
   }
 
+  // Rebuild two or three underfilled sheets together with the last one.
+  // The original layout stays intact until the whole replacement passes
+  // the engine's ownership, orientation, clearance and fitness checks.
+  function repack(core, job, msg, post, now, end, info) {
+    const { layout, task, sheetQueue } = msg, rnd = rng(msg.seed);
+    const chainEnd = now() + task.ms / 3;
+    for (const moves of task.chains || []) {
+      if (now() >= chainEnd) break;
+      info.tried++;
+      const candidate = core.transferChain(layout, moves, sheetQueue);
+      if (!candidate) continue;
+      candidate.by = 'separate';
+      info.ok = true; info.adopted++;
+      post({ type: 'improve', job: msg.job, result: candidate });
+      return;
+    }
+    const selected = new Set(task.indices);
+    const sheets = task.indices.map(k => layout.sheets[k]);
+    const queue = sheets.slice(0, -1).map(s => s.si);
+    const tail = sheets[sheets.length - 1];
+    const area = p => job.types[p.t].area;
+    const total = ps => ps.reduce((a, p) => a + area(p), 0);
+    const pool = sheets.flatMap(s => s.placements);
+    const fixed = layout.sheets.filter((_, k) => !selected.has(k));
+    const raw = s => ({ si: s.si, placements: s.placements.map(p => ({
+      id: p.id, t: p.t, angle: p.angle, flip: p.flip, x: p.xi, y: p.yi
+    })) });
+    let order = pool.slice().sort((a, b) => area(b) - area(a));
+    let best = layout.fitness, residual = total(tail.placements), leaders = order;
+    for (let i = 0; i < 32 && now() < end; i++) {
+      if (i === 1) order = pool.slice();
+      if (i >= 2) {
+        order = leaders.slice();
+        const from = Math.floor(rnd() * order.length);
+        const [p] = order.splice(from, 1);
+        order.splice(Math.floor(rnd() * (from + 1)), 0, { ...p, r: Math.floor(rnd() * core.nOri[p.t]) });
+      }
+      const genes = order.map(p => ({ id: p.id, t: p.t, r: p.r >= 0 ? p.r : 0 }));
+      const result = core.evaluate(genes, queue, null, false, undefined, i % 4 === 3);
+      info.tried++;
+      const missed = new Set(result.unplaced);
+      const left = order.filter(p => missed.has(p.id)), waste = total(left);
+      if (waste <= residual) {
+        leaders = order.filter(p => !missed.has(p.id));
+        // Move the stranded group ahead of a random suffix next time.
+        leaders.splice(Math.floor(rnd() * (leaders.length + 1)), 0, ...left);
+      }
+      if (missed.size && (waste >= residual || missed.size >= tail.placements.length)) continue;
+      const rebuilt = result.sheets.slice();
+      if (missed.size) {
+        const rest = core.evaluate(genes.filter(p => missed.has(p.id)), [tail.si]);
+        if (rest.unplaced.length) continue;
+        rebuilt.push(...rest.sheets);
+      }
+      const candidate = core.adoptLayout(fixed.concat(rebuilt).map(raw), [], sheetQueue,
+        { maxFitness: best, prev: layout });
+      if (!candidate) continue;
+      candidate.by = 'separate';
+      info.ok = true; info.adopted++;
+      best = candidate.fitness; residual = waste;
+      post({ type: 'improve', job: msg.job, result: candidate });
+      if (candidate.sheets.length < layout.sheets.length) break;
+    }
+  }
+
   /* One task (see the header). Returns {kind, ok, tried, done, adopted, rejected, ms, error}: ok = a better layout was posted. */
   function run(core, job, msg, post, clock) { // msg.resume: an attempt (info.attempt of an earlier try of the same task) to go on from
     const now = clock || Date.now, t0 = now(), end = t0 + Math.max(200, msg.ms || 6000), task = msg.task, F = flagsOf(core.cfg);
@@ -593,6 +685,27 @@
     const reject = (why) => { why = String(why).replace(/[0-9.]+/g, '#'); info.rejected[why] = (info.rejected[why] || 0) + 1; };
     try {
       const layout = msg.layout, k = task.k;
+      if (task.kind === 'global') {
+        globalRepair(core, job, msg, post, now, end, info);
+        info.ms = now() - t0;
+        return info;
+      }
+      if (task.kind === 'repack') {
+        repack(core, job, msg, post, now, end, info);
+        info.ms = now() - t0;
+        return info;
+      }
+      if (msg.merge) {
+        // The destination still has to contain the same parts. Recheck
+        // clearance, ownership and fitness against the current layout.
+        const result = SB.mergeSheet(core, { cur: layout, merge: msg.merge, sheetQueue: msg.sheetQueue });
+        if (result) {
+          result.by = 'separate';
+          info.ok = true; info.adopted++;
+          post({ type: 'improve', job: msg.job, result });
+        }
+        return info;
+      }
       if (!layout || !layout.sheets[k]) { info.error = 'no such sheet'; return info; }
       const T = unitsOf(core, job, layout, k, task, F);
       if (T.error) { info.error = T.error; return info; }
@@ -614,7 +727,9 @@
         if (!res) { reject(core.adoptWhy()); return null; }
         if (res.fitness < best - 1e-9) {
           best = res.fitness; res.by = 'separate'; info.adopted++; info.ok = true;
-          post({ type: 'improve', job: msg.job, result: res });
+          const update = { type: 'improve', job: msg.job, result: res };
+          if (task.quick) update.merge = { k, si, ids: layout.sheets[k].placements.map(p => p.id), placements: placementsOf(V) };
+          post(update);
         }
         return res;
       };
@@ -763,7 +878,12 @@
             let pick = null;
             for (let c = 0; c < 30; c++) {
               const B = list[Math.floor(rnd() * list.length)], bb = B.bb;
-              const x = Math.round(SS.minX - bb.minX + rnd() * Math.max(0, SS.maxX - SS.minX - (bb.maxX - bb.minX))), y = Math.round(SS.minY - bb.minY + rnd() * Math.max(0, SS.maxY - SS.minY - (bb.maxY - bb.minY)));
+              let rx = rnd(), ry = rnd();
+              if (task.quick && c < 16) {
+                if (c & 1) rx = (c >> 1) & 1;
+                else ry = (c >> 1) & 1;
+              }
+              const x = Math.round(SS.minX - bb.minX + rx * Math.max(0, SS.maxX - SS.minX - (bb.maxX - bb.minX))), y = Math.round(SS.minY - bb.minY + ry * Math.max(0, SS.maxY - SS.minY - (bb.maxY - bb.minY)));
               const q = sep.cost(sub, i, B, x, y, Infinity, W1, Infinity);
               if (!pick || q < pick[0]) pick = [q, x, y, B];
             }
@@ -832,6 +952,10 @@
         const fit = cand.filter((u) => u.area <= free);
         if (fit.length) {
           add('big', 1, [fit[0]]);
+          if (opts.quick) {
+            for (const u of fit.slice(1, 4)) add('probe', 4, [u]);
+            if (fit.length >= 2 && fit[0].area + fit[1].area < free / 3) add('pair', 0, fit.slice(0, 2));
+          }
           add('medium', 2, [fit.slice().sort((a, b) => Math.abs(a.area - free / 2) - Math.abs(b.area - free / 2) || a.id - b.id)[0]]);
           const small = []; let a = 0;
           for (const u of fit.slice().reverse()) { if (a + u.area > free || small.length >= SMALL) break; small.push(u); a += u.area; }
@@ -865,10 +989,282 @@
     out.sort((a, b) => a.rank - b.rank || b.free - a.free || b.area - a.area || a.k - b.k);
     return out;
   }
+  // Sample occupied material once per incumbent. The summed-area table
+  // makes testing a rectangular footprint constant time at each origin.
+  const gapCache = new WeakMap();
+  function gapMaps(job, layout) {
+    if (gapCache.has(layout)) return gapCache.get(layout);
+    // Keep the scheduling thread responsive on very large batches.
+    if (layout.sheets.length > 32 || job.instances.length > 512) return null;
+    const si = layout.sheets[0].si, box = SB.plainRect(job, si);
+    if (!box || !layout.sheets.every(s => s.si === si)) return null;
+    const margin = job.cfg.margin || 0, width = box.x1 - box.x0 - 2 * margin, height = box.y1 - box.y0 - 2 * margin;
+    const step = Math.max(width, height) / 48, nx = Math.ceil(width / step), ny = Math.ceil(height / step);
+    const dx = width / nx, dy = height / ny, stride = nx + 1;
+    const maps = layout.sheets.map(s => {
+      const owner = new Int32Array(nx * ny).fill(-1), sum = new Int32Array(stride * (ny + 1));
+      for (const p of s.placements) {
+        const [a,b,c,d,x,y] = SB.poseOf(p.angle || 0, p.flip, p.xi / 1000, p.yi / 1000);
+        const ring = job.types[p.t].rings[0].map(([u,v]) => ({
+          X: (a*u + c*v + x - box.x0 - margin) / dx, Y: (b*u + d*v + y - box.y0 - margin) / dy
+        }));
+        for (let j = 0; j < ny; j++) {
+          const xs = [], h = j + 0.5;
+          for (let i = 0, k = ring.length - 1; i < ring.length; k = i++) {
+            const u = ring[i], v = ring[k];
+            if ((u.Y > h) !== (v.Y > h)) xs.push(u.X + (v.X-u.X) * (h-u.Y) / (v.Y-u.Y));
+          }
+          xs.sort((a,b) => a-b);
+          for (let i = 1; i < xs.length; i += 2)
+            for (let col = Math.max(0, Math.ceil(xs[i-1] - 0.5)); col < nx && col + 0.5 < xs[i]; col++)
+              owner[j * nx + col] = p.id;
+        }
+      }
+      for (let y = 0; y < ny; y++) for (let x = 0; x < nx; x++) {
+        const i = y * stride + x;
+        sum[i+stride+1] = sum[i+1] + sum[i+stride] - sum[i] + (owner[y*nx+x] >= 0);
+      }
+      const cache = new Map();
+      return p => {
+        if (cache.has(p.id)) return cache.get(p.id);
+        const type = job.types[p.t], [a,b,c,d] = SB.poseOf(p.angle || 0, p.flip, 0, 0);
+        let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+        for (const [u,v] of type.rings[0]) {
+          const x = a*u + c*v, y = b*u + d*v;
+          x0 = Math.min(x0,x); x1 = Math.max(x1,x); y0 = Math.min(y0,y); y1 = Math.max(y1,y);
+        }
+        let best = { cost: 1, blockers: [] };
+        const test = (w,h) => {
+          const W = Math.max(1, Math.round(w/dx)), H = Math.max(1, Math.round(h/dy));
+          for (let y = 0; y <= ny-H; y++) for (let x = 0; x <= nx-W; x++) {
+            const i = y*stride+x, j = i+H*stride;
+            const cost = (sum[j+W]-sum[j]-sum[i+W]+sum[i]) / (W*H);
+            if (cost < best.cost) best = { cost, x, y, W, H, blockers: [] };
+            if (!cost) return;
+          }
+        };
+        test(x1-x0,y1-y0);
+        if (best.cost && (type.orient?.rotations || job.cfg.rotations) % 4 === 0) test(y1-y0,x1-x0);
+        if (best.cost && best.W) {
+          const hits = new Map();
+          for (let y = best.y; y < best.y+best.H; y++) for (let x = best.x; x < best.x+best.W; x++) {
+            const id = owner[y*nx+x];
+            if (id >= 0) hits.set(id, (hits.get(id) || 0) + 1);
+          }
+          best.blockers = [...hits.keys()].sort((a,b) => hits.get(b)-hits.get(a));
+        }
+        cache.set(p.id, best);
+        return best;
+      };
+    });
+    gapCache.set(layout, maps);
+    return maps;
+  }
+
+  // A bounded set-partition search. Branch on the rarest uncovered ID,
+  // retaining the actual poses on each sheet, even from losing layouts.
+  function sheetLibrary(job) {
+    const n = job.instances.length, columns = new Map(), full = (1n << BigInt(n)) - 1n;
+    let version = 0, tried = -1;
+    function observe(layout) {
+      for (const s of layout.sheets) {
+        if (!s.placements.length) continue;
+        let mask = 0n, area = 0;
+        for (const p of s.placements) {
+          mask |= 1n << BigInt(p.id);
+          area += job.types[p.t].area;
+        }
+        if (columns.has(mask)) continue;
+        columns.set(mask, { mask, area, sheet: s });
+        if (columns.size > 400) columns.delete(columns.keys().next().value);
+        version++;
+      }
+    }
+    function select(limit) {
+      if (tried === version) return null;
+      tried = version;
+      const byId = Array.from({ length: n }, () => []);
+      const sorted = [...columns.values()].sort((a,b) => b.area - a.area);
+      for (const c of sorted) for (const p of c.sheet.placements) byId[p.id].push(c);
+      const ids = byId.map((_, i) => i).sort((a,b) => byId[a].length - byId[b].length);
+      let budget = 1200;
+      const chosen = [];
+      function visit(mask) {
+        if (mask === full) return true;
+        if (chosen.length >= limit || --budget <= 0) return false;
+        const id = ids.find(i => !(mask & (1n << BigInt(i))));
+        for (const c of byId[id]) {
+          if (budget <= 0) break;
+          if (mask & c.mask) continue;
+          chosen.push(c.sheet);
+          if (visit(mask | c.mask)) return true;
+          chosen.pop();
+        }
+        return false;
+      }
+      return visit(0n) ? chosen : null;
+    }
+    return { observe, select };
+  }
+
+  // Remove one sheet, assign all its pieces to the survivors and allow
+  // temporary overlap. Only the complete, revalidated solution can escape.
+  function globalRepair(core, job, msg, post, now, end, info) {
+    const { layout, sheetQueue, task } = msg, si = layout.sheets[0].si;
+    let best = layout.fitness;
+    const submit = (sheets, partial = false) => {
+      const result = core.adoptLayout(sheets, [], sheetQueue, { maxFitness: best, prev: layout });
+      if (!result || (!partial && result.sheets.length >= layout.sheets.length)) return false;
+      best = result.fitness;
+      info.ok = true; info.adopted++; result.by = 'separate';
+      post({ type: 'improve', job: msg.job, result });
+      return true;
+    };
+    if (task.cover && submit(task.cover.map(s => ({ si, placements: s.placements.map(p =>
+      ({ id:p.id, t:p.t, angle:p.angle, flip:p.flip, x:p.xi, y:p.yi })) })))) return;
+    const random = rng(msg.seed), sep = search(core, si, 0, random, now, flagsOf(job.cfg), job);
+    const saved = task.state;
+    const bins = (saved ? saved.bins.concat([saved.pending]) : layout.sheets.map(s => s.placements)).map(list => list.map(p => ({
+      id:p.id, t:p.t, B:core.prepOf(p), x:p.xi, y:p.yi, kids:[], ids:[p.id]
+    })));
+    const area = u => job.types[u.t].area;
+    const pending = bins.pop().sort((a,b) => area(b)-area(a));
+    const loads = bins.map(bin => bin.reduce((s,u) => s+area(u),0));
+    const dirty = new Set(saved?.dirty), S = sep.S, cap = usableArea(job, si);
+    function checkpoint() {
+      if (!job.cfg.persistentRepair) return;
+      const pack = U => U.map(u => ({ id:u.id, t:u.t, angle:u.B.angle, flip:u.B.flip, xi:u.x, yi:u.y }));
+      info.state = { bins:bins.map(pack), pending:pack(pending), dirty:[...dirty] };
+    }
+    // Keep an independent feasible fallback. A solved bin can be installed
+    // while other bins are still overlapping, by removing its IDs from
+    // their original positions. Never publish the speculative bins.
+    const safe = layout.sheets.map(s => ({ si, placements: s.placements.map(p =>
+      ({ id:p.id, t:p.t, angle:p.angle, flip:p.flip, x:p.xi, y:p.yi })) }));
+    function saveBin(k) {
+      const moved = new Set(bins[k].map(u => u.id));
+      if (!safe[k].placements.every(p => moved.has(p.id))) return;
+      safe[k].placements = placementsOf(bins[k]);
+      for (let j = 0; j < safe.length; j++) if (k !== j)
+        safe[j].placements = safe[j].placements.filter(p => !moved.has(p.id));
+      submit(safe.filter(s => s.placements.length), true);
+    }
+    function assign(u, avoid) {
+      let best = null;
+      const list = sep.anglesOf(u.t);
+      if (!list.length) return false;
+      const choices = bins.map((_,k) => k).filter(k => k !== avoid && loads[k]+area(u) <= cap)
+        .sort((a,b) => loads[a]-loads[b]).slice(0, 3);
+      for (const k of choices) {
+        const U = bins[k].concat(u), i = U.length-1, W = new Float64Array(U.length ** 2).fill(1);
+        for (let j = 0; j < 12 && now() < end; j++) {
+          const B = list[j % list.length], b = B.bb;
+          const rx = j%3 === 0 ? (j%2) : random(), ry = j%3 === 1 ? (j%2) : random();
+          const x = Math.round(S.minX-b.minX + rx*(S.maxX-S.minX-b.maxX+b.minX));
+          const y = Math.round(S.minY-b.minY + ry*(S.maxY-S.minY-b.maxY+b.minY));
+          const cost = sep.cost(U,i,B,x,y,Infinity,W,Infinity);
+          if (!best || cost < best.cost) best = { k, B, x, y, cost };
+          if (!cost) break;
+        }
+        if (best && !best.cost) break;
+      }
+      if (!best) return false;
+      const { k, B, x, y } = best;
+      bins[k].push({ ...u, B, x, y });
+      loads[k] += area(u); dirty.add(k);
+      return true;
+    }
+    while (pending.length) {
+      if (!assign(pending[0], -1)) {
+        if (now() >= end) checkpoint();
+        return;
+      }
+      pending.shift();
+    }
+    for (let round = 0; round < 8 && dirty.size && now() < end; round++) {
+      for (const k of [...dirty]) {
+        if (now() >= end) { checkpoint(); return; }
+        const U = bins[k];
+        info.tried++;
+        if (sep.separate(U, Infinity, Math.min(end, now()+90), 8)) {
+          dirty.delete(k);
+          if (dirty.size) saveBin(k);
+          continue;
+        }
+        // Move the worst conflict to another sheet and revisit both.
+        const W = new Float64Array(U.length ** 2).fill(1);
+        let worst = 0, index = -1;
+        U.forEach((u,i) => {
+          const c = sep.cost(U,i,u.B,u.x,u.y,Infinity,W,Infinity);
+          if (c > worst) { worst = c; index = i; }
+        });
+        if (index >= 0 && U.length > 1 && assign(U[index], k)) loads[k] -= area(U.splice(index,1)[0]);
+      }
+    }
+    if (!dirty.size) submit(bins.map(U => ({ si, placements: placementsOf(U) })));
+    else checkpoint();
+  }
+  function repackTask(job, layout, memory) {
+    const last = layout.sheets.length - 1;
+    if (last < 2 || layout.unplaced.length || job.cfg.sets !== false || job.cfg.largestFirst) return null;
+    const tail = layout.sheets[last], si = tail.si;
+    if (!tail.placements.length || !layout.sheets.every(s => s.si === si)) return null;
+    const capacity = usableArea(job, si);
+    const loads = layout.sheets.map((s, k) => ({ k, area: s.placements.reduce((a, p) => a + job.types[p.t].area, 0) }));
+    const extra = loads.pop();
+    // Let the inexpensive transfers run first if the tail is still large.
+    if (extra.area > 0.4 * capacity) return null;
+    const maps = gapMaps(job, layout);
+    const movers = tail.placements.slice().sort((a,b) => job.types[b.t].area - job.types[a.t].area).slice(0, 6);
+    for (const g of loads) {
+      const cost = maps ? movers.reduce((v, p) => v + maps[g.k](p).cost, 0) / movers.length : 0;
+      g.rank = g.area / capacity + 0.6 * cost;
+    }
+    loads.sort((a, b) => a.rank - b.rank);
+    for (const count of [2, 3]) {
+      if (loads.length < count) continue;
+      const group = loads.slice(0, count);
+      if (extra.area + sumArea(group) > capacity * count * 0.9) continue;
+      const indices = group.map(g => g.k).concat(last);
+      const ids = indices.flatMap(k => layout.sheets[k].placements.map(p => p.id));
+      if (ids.length > 64) continue;
+      const key = 'repack:' + ids.sort((a, b) => a - b).join(',');
+      if (memory.fails.has(key)) continue;
+      const chains = [];
+      if (maps) for (const p of movers) for (const { k } of group) {
+        const id = maps[k](p).blockers[0];
+        if (id === undefined) continue;
+        const blocker = layout.sheets[k].placements.find(q => q.id === id);
+        const dest = loads.filter(g => g.k !== k)
+          .sort((a, b) => maps[a.k](blocker).cost - maps[b.k](blocker).cost)[0];
+        chains.push([{ id: p.id, k }, { id, k: dest.k }]);
+      }
+      return { kind: 'repack', k: indices[0], indices, chains, key, extras: [], ms: 750 };
+    }
+    return null;
+  }
+
   // the next task for a free worker: not one that runs now, and a sheet that nobody works on if there is one
   function plan(layout, memory, job, opts) {
     const running = (opts && opts.running) || [];
-    const list = tasks(job, layout, memory, opts).filter((t) => !running.some((r) => r.key === t.key));
+    const n = layout.sheets.length;
+    const quick = n >= 5 && layout.sheets[n - 1].placements.length >= 4 && !layout.unplaced.length;
+    const list = tasks(job, layout, memory, quick ? Object.assign({}, opts, { quick }) : opts)
+      .filter((t) => !running.some((r) => r.key === t.key));
+    if (quick) {
+      // Distribute the tail across several sheets before spending a long
+      // solve on any one of them. Keep failed attempts for later refinement.
+      const candidates = list.filter(t => (t.variant === 'big' || t.variant === 'probe' || t.variant === 'pair') && !memory.fails.has(t.key) &&
+        !running.some(r => r.k === t.k || t.extras.some(id => r.extras.includes(id))));
+      const maps = job.cfg.sets === false && candidates.length ? gapMaps(job, layout) : null;
+      if (maps) {
+        const tail = new Map(layout.sheets[n-1].placements.map(p => [p.id, p]));
+        const cost = t => t.extras.reduce((a,id) => a + maps[t.k](tail.get(id)).cost, 0) / t.extras.length;
+        candidates.sort((a,b) => cost(a) - cost(b));
+      }
+      const fast = candidates[0];
+      if (fast) return Object.assign({}, fast, { ms: 250, quick: true });
+    }
     return list.find((t) => !running.some((r) => r.k === t.k)) || list[0] || null;
   }
 
@@ -899,7 +1295,27 @@
     const capNow = (ws) => (adaptive ? hooks.cap() : hooks.sparrowActive && hooks.sparrowActive() ? 1 : ws.length >= 2 ? Math.max(1, Math.floor(ws.length / 2)) : 0);
     const unitsOk = (layout) => { const U = SB.layoutUnits(job, layout); return U.sheets.reduce((s, l) => s + l.length, 0) + U.unplaced.length >= 2; };
     const running = (ws) => ws.filter((w) => w.sep).map((w) => w.sep);
-    const next = (b, ws) => plan(b.layout, D.memory, job, { running: running(ws), skip: skipFor() });
+    let nextRepack = 0;
+    const library = (job.cfg.globalRepair || job.cfg.persistentRepair) && adaptive && job.cfg.sets === false && !job.cfg.largestFirst &&
+      job.queue.length >= 5 && job.queue.every(si => si === job.queue[0]) &&
+      job.instances.length <= 512 && SB.plainRect(job, job.queue[0]) ? sheetLibrary(job) : null;
+    D.observe = layout => { if (library) library.observe(layout); };
+    let nextGlobal = 0, repairState = null;
+    const next = (b, ws) => {
+      const active = running(ws);
+      if (library && D.tasks >= nextGlobal && !active.some(t => t.kind === 'global') &&
+          b.layout.sheets.length >= 3 && !b.layout.unplaced.length) {
+        const k = b.layout.sheets.length - 1;
+        return { kind: 'global', k, key: 'global:' + D.tasks, ms: 1600, extras: [] };
+      }
+      // Reserve at most one worker for reconstruction. Other workers keep
+      // attempting direct transfers against the same complete fallback.
+      if (adaptive && D.tasks >= nextRepack && !active.some(t => t.kind === 'repack')) {
+        const task = repackTask(job, b.layout, D.memory);
+        if (task) return task;
+      }
+      return plan(b.layout, D.memory, job, { running: active, skip: skipFor() });
+    };
     D.active = (ws) => ws.filter((w) => w.sep).length;
     D.pump = (ws) => {
       if (usable(job)) return;
@@ -913,7 +1329,15 @@
         const task = next(b, ws);
         if (!task) break;
         w.busy = true; w.sep = task; w.improved = false;
+        w.sepBase = task.quick ? b.layout : null;
         D.tasks++;
+        if (task.kind === 'global') {
+          nextGlobal = D.tasks + (job.cfg.persistentRepair ? 0 : 22);
+          if (repairState?.bins.length === task.k) task.state = repairState;
+          library.observe(b.layout);
+          task.cover = library.select(task.k);
+        }
+        if (task.kind === 'repack') nextRepack = D.tasks + 9;
         emit('start', w);
         const seed = hooks.seed(), att = D.memory.attempts.get(task.key);
         // about every second try of the same task goes on from its unfinished attempt (the others start fresh)
@@ -936,9 +1360,23 @@
       return D.active(ws) > 0 || !!(b && unitsOk(b.layout) && next(b, ws));
     };
     D.onMessage = (ws, w, m) => {
-      if (m.type === 'improve') { if (m.result && hooks.offer(m.result)) { w.improved = true; D.ok++; } return; }
+      if (m.type === 'improve') {
+        if (m.result && hooks.offer(m.result)) { w.improved = true; D.ok++; }
+        else if (m.merge && w.sepBase !== hooks.best()?.layout) w.sepMerge = m.merge;
+        return;
+      }
       if (m.type === 'separated') {
         if (!w.sep) return;
+        if (w.sep.kind === 'global') repairState = m.info?.state || null;
+        const merge = w.sepMerge;
+        w.sepMerge = w.sepBase = null;
+        if (merge && !w.improved) {
+          const cur = hooks.best()?.layout;
+          if (cur) {
+            hooks.post(w, { type: 'separate', job: ++D.seq, task: w.sep, layout: cur, merge, sheetQueue: job.queue });
+            return;
+          }
+        }
         const ok = !!(m.ok || w.improved);
         emit('end', w, { ok, improved: !!w.improved });
         report(D.memory, w.sep, ok, m.info);

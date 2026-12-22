@@ -455,7 +455,7 @@
         const pad = 1000;
         const box = [{ X: rb.minX - pad, Y: rb.minY - pad }, { X: rb.maxX + pad, Y: rb.minY - pad }, { X: rb.maxX + pad, Y: rb.maxY + pad }, { X: rb.minX - pad, Y: rb.maxY + pad }];
         const outside = [box, Rc.slice().reverse()];
-        blocked = Mink.sumConv(outside, neg(B));
+        blocked = Mink.sumConv(outside, neg(B), cfg.wasmNearest !== false);
         if (!blocked) { const nb = negPiecesOf(B); blocked = nb ? Mink.sum(outside, null, nb) : null; }
       }
       if (blocked) {
@@ -495,7 +495,7 @@
 
     function fastNfp(Ao, Bo) {
       const A0 = Mink.clean(Ao);
-      const conv = A0 && Mink.sumConv(A0, neg(Bo)); // full convolution: fastest
+      const conv = A0 && Mink.sumConv(A0, neg(Bo), cfg.wasmNearest !== false, data.labClip); // full convolution: fastest
       if (conv) {
         // A folded triangular hole is a rounding sliver. Drop only that
         // pocket, leaving the other puzzle pockets and outer boundary intact.
@@ -566,6 +566,16 @@
         nfpRemember(key, A, B, res);
         return res;
       }
+      const slot = data.labCache && cfg.trueShape && A.t < nT0 && B.t < nT0 &&
+        data.labCache.entry(A, B, data.labLevel || 0);
+      if (slot) {
+        const hit = slot.read();
+        if (hit) {
+          hit.bb = pathsBBox(hit);
+          nfpRemember(key, A, B, hit);
+          return hit;
+        }
+      }
       stats.nfp++;
       const Ao = A.rings[0], Bo = B.rings[0];
       res = outlineNfp(Ao, Bo);
@@ -580,6 +590,7 @@
       // shrink a hair so exact (touching) fits are not lost to rounding
       res = offsetPaths(res, -EPS);
       res = res.filter((p) => p.length > 2);
+      if (slot) slot.write(res);
       res.bb = pathsBBox(res);
       nfpRemember(key, A, B, res);
       return res;
@@ -632,11 +643,11 @@
         if (!c) continue;
         if (CL.Clipper.Orientation(r)) outside.push(c.slice().reverse()); else islands.push(c);
       }
-      let blocked = Mink.sumConv(outside, nB);
+      let blocked = Mink.sumConv(outside, nB, cfg.wasmNearest !== false);
       if (!blocked) return null;
       blocked = blocked.slice();
       for (const h of islands) {
-        let hb = Mink.sumConv(h, nB);
+        let hb = Mink.sumConv(h, nB, cfg.wasmNearest !== false);
         if (!hb) return null;
         if (B.rings.length > 1) { // island inside a hole of B: free
           const free = [];
@@ -758,6 +769,16 @@
             if (lo <= hi) samples.points.push([lo, y], [hi, y], [(lo + hi) >> 1, y]);
           }
         }
+        // Alternate rows from opposite ends so both extremes can block
+        // translations before scanning the middle of a tall part.
+        const points = samples.points;
+        for (let i = 3, j = points.length - 3; i < j; i += 6, j -= 6) {
+          for (let k = 0; k < 3; k++) {
+            const tmp = points[i + k];
+            points[i + k] = points[j + k];
+            points[j + k] = tmp;
+          }
+        }
       }
       if (!samples.points.length) return false;
       // Each word tests 32 horizontal translations. Even one surviving
@@ -799,7 +820,7 @@
             if (!bbOverlap(nb, cache.bb)) continue;
             for (const p of n) add.push(translatePath(p, P.x, P.y));
           }
-          if (add.length) { cache.paths = clip(cache.paths, add, CL.ClipType.ctDifference); cache.bb = pathsBBox(cache.paths); }
+          if (add.length) { cache.paths = (data.labClip || clip)(cache.paths, add, CL.ClipType.ctDifference); cache.bb = pathsBBox(cache.paths); }
         }
         cache.n = ss.placed.length;
       }
@@ -816,6 +837,23 @@
       return clip(feasible, [box], CL.ClipType.ctIntersection);
     }
     // best vertex of a feasible region (snug islands get SNUG_BONUS, flush edges EM_BONUS)
+    // Favor a compact pair without committing to a rigid set. Weight by
+    // relative area so a tiny piece beside a large rectangle scores less.
+    function neighborFit(ss, B, x, y) {
+      const b = B.bb;
+      let best = 0;
+      for (const p of ss.placed) {
+        const a = p.prep.bb, area = p.prep.area;
+        const w = Math.max(p.x + a.maxX, x + b.maxX) - Math.min(p.x + a.minX, x + b.minX);
+        const h = Math.max(p.y + a.maxY, y + b.maxY) - Math.min(p.y + a.minY, y + b.minY);
+        if (w > 0 && h > 0 && area > 0 && B.area > 0) {
+          const balance = Math.sqrt(Math.min(area, B.area) / Math.max(area, B.area));
+          best = Math.max(best, balance * (B.area + area) / (w * h));
+        }
+      }
+      return best;
+    }
+
     function bestIn(ss, B, feasible, snugOn, snugOnly, flush) {
       let cand = null;
       for (const p of feasible) {
@@ -832,7 +870,8 @@
         if (snug) { const b = pathsBBox([p]); bonus = SNUG_BONUS * (2 - Math.max(b.maxX - b.minX, b.maxY - b.minY) / SNUG); }
         for (const q of p) {
           const fb = flush ? flushBonus(ss, flush, q) : 0;
-          const s = score(ss.S, ss.bb, B, q.X, q.Y) - bonus - fb;
+          const pair = ss.neighbors ? 10 * neighborFit(ss, B, q.X, q.Y) : 0;
+          const s = score(ss.S, ss.bb, B, q.X, q.Y) - bonus - fb - pair;
           if (!cand || s < cand.s) cand = { s, x: q.X, y: q.Y, B, snug, flush: fb > 0 };
         }
       }
@@ -1221,7 +1260,9 @@
       const ty = { rings: rings.map((r) => r.map((q) => [q.X / SCALE, q.Y / SCALE])), area: members.reduce((s, m) => s + (types[m.t].area || 0), 0), orient: { flip }, members, blocks, _base: rings, level: level || 0, sig };
       types.push(ty);
       setBySig.set(sig, t);
-      const list = GAh.orientationList(ty.rings, ty.orient, nRot, false, GAh.symmetryOpts(cfg)).map((x) => ({ angle: x.angle, flip: x.flip, edge: false }));
+      const options = GAh.symmetryOpts(cfg);
+      if (cfg.pairSingles) options.preRotate = false; // keep the members' selected base angles
+      const list = GAh.orientationList(ty.rings, ty.orient, nRot, false, options).map((x) => ({ angle: x.angle, flip: x.flip, edge: false }));
       typeRot.push(nRot); canonSteps.push(nRot); oris.push(list); nOri.push(list.length); prepByIdx.push([]);
       return t;
     }
@@ -1231,6 +1272,11 @@
       let best = null;
       for (const o of plainOris(b)) {
         if (budget.n <= 0) break;
+        if (cfg.pairSingles) {
+          const box = prep(b,o).bb, ref = A.bb;
+          const w = box.maxX-box.minX, h = box.maxY-box.minY;
+          if ((w > h) !== (ref.maxX-ref.minX > ref.maxY-ref.minY) || baseBoxArea(b) * 1.01 < w*h) continue;
+        }
         budget.n--;
         const B = prep(b, o);
         const N = nfp(A, B);
@@ -1254,6 +1300,17 @@
         // gap between them, when both pairs need the same box; the hull sees the trapped gap
         const hb = {};
         for (const v of verts) {
+          if (cfg.pairSingles) {
+            const w = Math.max(ab.maxX,bb.maxX+v.X)-Math.min(ab.minX,bb.minX+v.X);
+            const h = Math.max(ab.maxY,bb.maxY+v.Y)-Math.min(ab.minY,bb.minY+v.Y);
+            const fill = area / Math.max(1,w*h);
+            const span = Math.max(ab.maxX-ab.minX,ab.maxY-ab.minY,bb.maxX-bb.minX,bb.maxY-bb.minY);
+            const depth = Math.min(ab.maxX-ab.minX,ab.maxY-ab.minY)+Math.min(bb.maxX-bb.minX,bb.maxY-bb.minY);
+            const saved = depth-Math.min(w,h)-Math.max(0,Math.max(w,h)-span)*0.15;
+            const sc = budget.interlock ? saved/depth+fill*0.1 : fill;
+            if (!best || sc > best.sc) best = { fill, sc, saved, o, x:v.X, y:v.Y };
+            continue;
+          }
           const f = area / Math.max(1, minBox(pa.concat(ptsOf(B, v.X, v.Y)), hb));
           const sc = (f + area / Math.max(1, hb.hull)) / 2;
           if (!best || sc > best.sc + 1e-9) best = { fill: f, sc, o, x: v.X, y: v.Y };
@@ -1793,6 +1850,80 @@
       if (Array.isArray(trees) && !planCache.has(key)) holeTreeCache.set(key, trees);
     }
     /* The plan for a multiset of parts: [{t: set type, slots: [part types in member order], k}] */
+    function baseBoxArea(t) {
+      const b = prep(t,0).bb;
+      return (b.maxX-b.minX)*(b.maxY-b.minY);
+    }
+    // Two edges from tip to tip give the tooth pitch. Count repeated
+    // parallel steps, ignoring orientation and the direction of traversal.
+    function toothPitch(t) {
+      const ring = types[t].rings[0], steps = new Map();
+      let pitch = 0, count = 5;
+      for (let i=0; i<ring.length; i++) {
+        const [x,y] = ring[i], [u,v] = ring[(i+1)%ring.length], [a,b] = ring[(i+2)%ring.length];
+        const dx = a-x, dy = b-y, length = Math.hypot(dx,dy);
+        if (!length || Math.abs(dx*(v-y)-dy*(u-x)) < 0.1*length*length) continue;
+        const key = Math.round(dx*10)+'/'+Math.round(dy*10);
+        const n = (steps.get(key)||0)+1;
+        steps.set(key,n);
+        if (n>count) { count=n; pitch=length; }
+      }
+      return pitch;
+    }
+    // Narrow the one-off search to long, similarly sized outlines with space to interlock.
+    function complementaryPairs(live, budget) {
+      const profiles = live.map(t => {
+        const { B, fill } = infoOf(t), b = B.bb;
+        const w = b.maxX-b.minX, h = b.maxY-b.minY;
+        return { t, fill, pitch:cfg.pitchPairs ? toothPitch(t) : 0, long:Math.max(w,h), short:Math.min(w,h) };
+      }).filter(p => p.fill < 0.81 && p.long > 1.6*p.short);
+      const trials = [], pairs = [];
+      for (const [i,p] of profiles.entries()) for (const q of profiles.slice(i+1)) {
+        if (cfg.interlock && (types[p.t].rings[0].length<10 || types[q.t].rings[0].length<10)) continue;
+        const ratio = Math.min(p.long,q.long)/Math.max(p.long,q.long);
+        const depth = Math.min(p.short,q.short)/Math.max(p.short,q.short);
+        const stagger = p.pitch && q.pitch && Math.abs(p.pitch-q.pitch)<0.001*p.pitch &&
+          Math.abs(p.long-q.long)>0.5*p.pitch*SCALE;
+        if (ratio > 0.78 && depth > 0.6)
+          trials.push({ a:p.t, b:q.t, stagger, score:ratio*ratio*depth*Math.sqrt(p.long*q.long) });
+      }
+      trials.sort((a,b) => Number(!!b.stagger)-Number(!!a.stagger) || b.score-a.score);
+      for (const {a,b,stagger} of trials) {
+        if (budget.n <= 0) break;
+        budget.interlock = cfg.interlock && types[a].rings[0].length>=10 && types[b].rings[0].length>=10;
+        const best = bestPair(a,b,budget);
+        if (best && best.fill > 0.69)
+          pairs.push({ a,b,best,gain:best.fill-Math.max(infoOf(a).fill,infoOf(b).fill)+(stagger ? 1 : 0) });
+      }
+      if (cfg.interlock) prioritizeLocks(pairs);
+      return pairs;
+    }
+    // Choose disjoint contacts by total depth saved. A strong individual
+    // contact can otherwise strand the only useful partner for another rail.
+    function prioritizeLocks(pairs) {
+      const links=pairs.filter(p=>p.best.saved>0 && [p.a,p.b].every(t=>types[t].rings[0].length>=10));
+      const ids=[...new Set(links.flatMap(p=>[p.a,p.b]))];
+      if (ids.length>16) {
+        for (const p of links) p.gain=p.best.saved;
+        return;
+      }
+      const adj=ids.map(t=>links.filter(p=>p.a===t||p.b===t).map(p=>({
+        other:1<<ids.indexOf(t===p.a?p.b:p.a),p
+      })));
+      const memo=new Map([[0,{score:0,list:[]}]]);
+      function solve(mask) {
+        if (memo.has(mask)) return memo.get(mask);
+        const i=31-Math.clz32(mask), rest=mask^(1<<i);
+        let best=solve(rest);
+        for(const {other,p} of adj[i]) if(rest&other) {
+          const sub=solve(rest^other), score=sub.score+p.best.saved;
+          if(score>best.score) best={score,list:[p,...sub.list]};
+        }
+        memo.set(mask,best);
+        return best;
+      }
+      for (const p of solve((1<<ids.length)-1).list) p.gain+=10;
+    }
     function setPlan(counts) {
       const key = counts.join(',');
       if (planCache.has(key)) return planCache.get(key);
@@ -1848,8 +1979,8 @@
         for (let t = 0; t < cnt.length; t++) if (cnt[t] > 0 && setEligible(t)) live.push(t);
         // the biggest share of the material first; cross pairs among the first few only
         live.sort((x, y) => cnt[y] * infoOf(y).B.area - cnt[x] * infoOf(x).B.area);
-        const pairs = [];
-        for (let i = 0; i < live.length && budget.n > 0; i++) {
+        const pairs = cfg.pairSingles ? complementaryPairs(live,budget) : [];
+        for (let i = 0; !cfg.pairSingles && i < live.length && budget.n > 0; i++) {
           for (let j = i; j < live.length && budget.n > 0; j++) {
             const a = live[i], b = live[j];
             // pairs of different parts only when both come in numbers: one-offs that happen to fit
@@ -2554,7 +2685,12 @@
       return done;
     }
 
-    function evaluate(order, sheetQueue, onPartial, seed, pat) {
+    // Paired order refinements repeatedly query the same stock and placed prefix.
+    // A failed attempt leaves the prefix unchanged. Only the successful path
+    // contributes geometry, so moving a rejected part can reuse later queries.
+    const prefixes = new Map();
+    let prefixEntries = 0;
+    function evaluate(order, sheetQueue, onPartial, seed, pat, neighbors) {
       // with pat (an index into patterns()): that pattern goes on the first sheet before anything else
       // (the parts it takes leave the order, the rest is nested as usual); pat wins over seed
       let patSheet = null;
@@ -2581,6 +2717,7 @@
         const si = sheetQueue[qi], lastSheet = qi === sheetQueue.length - 1;
         if (!remaining.length && !(pendingSeed && pendingSeed.size) && !(qi === 0 && patSheet)) break;
         const ss = qi === 0 && patSheet ? patSheet : newSheet(si);
+        ss.neighbors = neighbors && !cfg.edgeMatch && cfg.trueShape && !cfg.allRotations && cfg.placement === 'gravity';
         if (pendingSeed && pendingSeed.size) {
           const done = seedPlace(ss, pendingSeed);
           const rest = [...pendingSeed.values()].filter((it) => !done.has(it.id)).map((it) => ({ id: it.id, t: it.t, r: it.r }));
@@ -2589,9 +2726,27 @@
         }
         const left = [];
         const queue = remaining.slice();
+        let prefix;
+        if (cfg.pairSingles && cfg.snug === false && !seed && !patSheet && !neighbors) {
+          if (prefixEntries > 60000) { prefixes.clear(); prefixEntries = 0; }
+          if (!prefixes.has(si)) prefixes.set(si,new Map());
+          prefix = prefixes.get(si);
+        }
         while (queue.length) {
           let pick = 0;
-          let pl = placeOne(ss, queue[0].t, queue[0].r, true);
+          let pl;
+          if (prefix) {
+            const {t,r} = queue[0], key = t+'/'+r;
+            let entry = prefix.get(key);
+            if (!entry) {
+              pl = placeOne(ss,t,r,true);
+              entry = { pl, next:pl && new Map() };
+              prefix.set(key,entry);
+              prefixEntries++;
+            }
+            pl = entry.pl;
+            if (pl) prefix = entry.next;
+          } else pl = placeOne(ss, queue[0].t, queue[0].r, true);
           // lookahead: if the next part can't lock in anywhere, the first part further down the
           // order that can goes first, so a pocket gets its own part. Copies of a shape fit the
           // same way, so each distinct shape is tested once. The first in order wins (not the
@@ -3035,6 +3190,71 @@
       return [cx / (3 * a), cy / (3 * a)];
     }
 
+    // A chain is speculative. Rebuild only its destinations, then check
+    // the complete transaction, including all sheets left untouched.
+    // Refill all sheets from one pool, retaining the non-filler placements.
+    // Cache the free regions of the fixed obstacles across permutations.
+    function refillPlan(layout, ids, queue) {
+      const anchors=layout.sheets.map(s=>rebuild(s.si,s.placements.filter(p=>!ids.has(p.id))
+        .map(p=>({id:p.id,t:p.t,prep:prepOf(p),x:p.xi,y:p.yi}))));
+      return (order,best)=>{
+        const states=[];
+        let pending=order;
+        for(const base of anchors) {
+          if(!pending.length && !base.placed.length) continue;
+          const ss={...base,placed:base.placed.slice(),bb:{...base.bb},unions:new Map()};
+          const left=[];
+          for(const p of pending) {
+            for(const r of allowedOn(p.t,ss.si)) {
+              const B=prep(p.t,r);
+              if (ss.unions.has(B.uid) || !base.placed.length) continue;
+              if (!base.unions.has(B.uid)) {
+                const inner=ifp(ss.si,B);
+                if (inner.length) placedFree(base,B,inner);
+              }
+              const entry=base.unions.get(B.uid);
+              if (entry) ss.unions.set(B.uid,{...entry});
+            }
+            const pl=placeOne(ss,p.t,p.r,true);
+            if(pl) addPlaced(ss,p.id,p.t,pl.B,pl.x,pl.y);
+            else left.push(p);
+          }
+          if(ss.placed.length) states.push(ss);
+          pending=left;
+        }
+        if(pending.length) return null;
+        const trial=finish(states,[],queue,0);
+        if(trial.fitness>=best.fitness) return null;
+        return adoptLayout(trial.sheets.map(s=>({si:s.si,placements:s.placements.map(p=>({
+          id:p.id,t:p.t,angle:p.angle,flip:p.flip,x:p.xi,y:p.yi
+        }))})),[],queue,{maxFitness:best.fitness});
+      };
+    }
+
+    function transferChain(layout, moves, queue) {
+      if (setsOn || layout.unplaced.length || !moves.length) return null;
+      const moving = new Map(), ids = new Set(moves.map(m => m.id));
+      if (ids.size !== moves.length) return null;
+      const sheets = layout.sheets.map(s => {
+        const keep = [];
+        for (const p of s.placements) {
+          if (ids.has(p.id)) moving.set(p.id, p);
+          else keep.push({ id: p.id, t: p.t, angle: p.angle, flip: p.flip, x: p.xi, y: p.yi });
+        }
+        return { si: s.si, placements: keep };
+      });
+      for (const { id, k } of moves) {
+        const p = moving.get(id), s = sheets[k];
+        if (!p || !s) return null;
+        const ss = rebuild(s.si, s.placements.map(q => ({ ...q, prep: prepOf(q) })));
+        const pl = placeOne(ss, p.t, Math.max(0, p.r | 0), true, true, false, prepOf(p));
+        if (!pl) return null;
+        s.placements.push({ id, t: p.t, angle: pl.B.angle, flip: pl.B.flip, x: pl.x, y: pl.y });
+      }
+      return adoptLayout(sheets.filter(s => s.placements.length), [], queue,
+        { maxFitness: layout.fitness, prev: layout });
+    }
+
     function sheetResult(ss) {
       return {
         si: ss.si,
@@ -3446,7 +3666,7 @@
         try { return compact0(layout, sheetQueue, budgetMs, onImprove, (p) => { flush(); cur = p.phase; ts = Date.now(); if (onPhase) onPhase(p); }); } finally { flush(); }
       });
     }
-    return { holeTrees, setHoleTrees, evaluate, compact, distribute, check, adopt, adoptSheet, fillGaps, adoptLayout, fitSheet, adoptWhy, patterns, setPatterns, prep, prepAt, prepOf, nfp, outerNfp, ifp, prepSheet, allowedOn, pickOri, freeEdges, stats, angles, oris, nOri, cfg, setTypes, setPlan, nT0 };
+    return { holeTrees, setHoleTrees, evaluate, compact, distribute, check, adopt, adoptSheet, fillGaps, adoptLayout, refillPlan, transferChain, fitSheet, adoptWhy, patterns, setPatterns, prep, prepAt, prepOf, nfp, outerNfp, ifp, prepSheet, allowedOn, pickOri, freeEdges, stats, angles, oris, nOri, cfg, setTypes, setPlan, nT0 };
   }
 
   const NestCore = { create, SCALE };

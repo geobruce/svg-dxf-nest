@@ -176,8 +176,23 @@
     return false;
   }
 
+  let sweep;
+  function loadEdges(edges) {
+    if (sweep === undefined) {
+      try {
+        if (typeof require === 'function') require('./nearest.js');
+        const bytes = Uint8Array.from(atob(globalThis.NestSweep), c => c.charCodeAt(0));
+        sweep = new WebAssembly.Instance(new WebAssembly.Module(bytes)).exports;
+      } catch (_) { sweep = null; }
+    }
+    const n = edges.length;
+    if (!sweep || 20*n > sweep.memory.buffer.byteLength) return null;
+    const data = new Float64Array(sweep.memory.buffer, 0, 2*n);
+    for (let i=0; i<n; i++) { data[2*i] = edges[i].X; data[2*i+1] = edges[i].Y; }
+    return new Int32Array(sweep.memory.buffer, 16*n, n);
+  }
   // cycles of the convolution of ring A (any orientation, simple) with simple CCW ring B, or null
-  function convolutionCycles(A, B) {
+  function convolutionCycles(A, B, wasm) {
     const n = A.length, m = B.length;
     const ea = [], eb = [], ta = [], tb = [];
     for (let i = 0; i < n; i++) { const p = A[i], q = A[(i + 1) % n]; ea.push({ X: q.X - p.X, Y: q.Y - p.Y }); }
@@ -194,21 +209,27 @@
       count++;
     };
     // A edge i with B vertex j
+    const hitsA = wasm && n >= 32 && loadEdges(ea);
     for (let j = 0; j < m; j++) {
       const t = tb[j]; if (!t) continue;
       const u = eb[(j + m - 1) % m], w = eb[j];
-      for (let i = 0; i < n; i++) {
-        if (!(t > 0 ? inSweep(u, w, ea[i], true) : inSweep(w, u, ea[i], true))) continue;
+      const end = hitsA ? (t > 0 ? sweep.sweep(n,u.X,u.Y,w.X,w.Y,1) : sweep.sweep(n,w.X,w.Y,u.X,u.Y,1)) : n;
+      for (let k = 0; k < end; k++) {
+        const i = hitsA ? hitsA[k] : k;
+        if (!hitsA && !(t > 0 ? inSweep(u, w, ea[i], true) : inSweep(w, u, ea[i], true))) continue;
         const a = i * m + j, b = ((i + 1) % n) * m + j;
         if (t > 0) add(a, b); else add(b, a);
       }
     }
     // B edge j with A vertex i
+    const hitsB = wasm && m >= 32 && loadEdges(eb);
     for (let i = 0; i < n; i++) {
       const t = ta[i]; if (!t) continue;
       const u = ea[(i + n - 1) % n], w = ea[i];
-      for (let j = 0; j < m; j++) {
-        if (!(t > 0 ? inSweep(u, w, eb[j], false) : inSweep(w, u, eb[j], false))) continue;
+      const end = hitsB ? (t > 0 ? sweep.sweep(m,u.X,u.Y,w.X,w.Y,0) : sweep.sweep(m,w.X,w.Y,u.X,u.Y,0)) : m;
+      for (let k = 0; k < end; k++) {
+        const j = hitsB ? hitsB[k] : k;
+        if (!hitsB && !(t > 0 ? inSweep(u, w, eb[j], false) : inSweep(w, u, eb[j], false))) continue;
         const a = i * m + j, b = i * m + (j + 1) % m;
         if (t > 0) add(a, b); else add(b, a);
       }
@@ -235,17 +256,17 @@
 
   /* A (+) B by full convolution; A a ring or list of rings (outer CCW, holes CW), B a simple ring.
    * Returns Paths, or null if the convolution degenerates (caller falls back). */
-  function sumConv(A, B) {
+  function sumConv(A, B, wasm = true, clip) {
     const rings = Array.isArray(A[0]) ? A : [A];
     const Bc = clean(B);
     if (!Bc) return null;
     const all = [];
     for (const r of rings) {
-      const cyc = convolutionCycles(r, Bc);
+      const cyc = convolutionCycles(r, Bc, wasm);
       if (!cyc) return null;
       for (const c of cyc) if (c.length > 2) all.push(c);
     }
-    return positive(all);
+    return clip ? clip(all, [], CL.ClipType.ctUnion, CL.PolyFillType.pftPositive) : positive(all);
   }
 
   const Mink = { sum, sumConv, convexParts, convolveConvex, clean, reflexCount };

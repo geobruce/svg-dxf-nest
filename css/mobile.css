@@ -134,7 +134,6 @@ header.topbar .settings-menu button.ghost:hover:not(:disabled) { background: var
 body.sm-open::after { content: ""; position: fixed; inset: 0; z-index: 34; background: transparent; }
 @media (max-width: 760px) { body.sm-open::after { background: rgba(17,24,39,.4); z-index: 49; } }
 .adv-search { width: 100%; margin: 0 0 10px; }
-.sm-debug[hidden] { display: none; }
 
 /* flex children keep their height: a button or select that shrinks lets its text spill over the next block (Firefox) */
 .files-pane > *, .detail-pane > *, .rail > *, .table-pane > :not(.ptable-wrap), .run-box > *, .psec, .side .panel > *, .center > * { flex-shrink: 0; }

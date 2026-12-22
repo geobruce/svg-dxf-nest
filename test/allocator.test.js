@@ -4,6 +4,16 @@ const Allocator = require('../js/allocator.js');
 let bad = 0;
 const check = (ok, ...a) => { if (!ok) { bad++; console.log('FAIL', ...a); } return ok; };
 const sum = (t) => Object.values(t).reduce((a, b) => a + b, 0);
+{
+  const A = Allocator.create({ techs: ['search', 'separate', 'sparrow'], total: 8, now: 0 });
+  check(A.update(0).search === 8, 'search builds the first layout');
+  A.start(100, { sheets: Array(5).fill({ placements: Array(4) }), unplaced: [] });
+  const T = A.update(100);
+  check(T.separate === 4 && T.sparrow === 2 && sum(T) === 8, 'parallel fills start with a complete layout');
+  check(A.update(1100, { separate: false }).separate === 0, 'skip unavailable fill tasks');
+  const end = simulate(A, 2100, 20, (_, t) => t === 'search' ? 1000 : 0);
+  check(end.search > end.separate && sum(end) === 8, 'adaptive allocation resumes');
+}
 // runs the allocator for `secs` seconds; gain(t, tech) -> fitness gain of that second (0: nothing found)
 function simulate(A, from, secs, gain, work) {
   let T = null, tg = A.targets();

@@ -40,7 +40,119 @@ const pl = (id, t, x, y, angle = 0, flip = false) => ({ id, t, angle, flip, r: -
 const zeroBB = { minX: 0, minY: 0, maxX: 0, maxY: 0 };
 const sheetOf = (si, placements) => ({ si, bb: Object.assign({}, zeroBB), bbMM: Object.assign({}, zeroBB), placements });
 const layoutOf = (sheets, unplaced) => ({ sheets, unplaced: (unplaced || []).map((u) => u.id), unplacedItems: (unplaced || []).map((u) => ({ id: u.id, t: u.t, r: 0 })), fitness: 1e12 });
+{
+  const J = mkJob([type([rect(34, 34)])], [4], [{ w: 100, h: 100 }], [0,0,0,0,0], { sets: false, globalRepair: true });
+  const job = bridgeJob(J), pair = (a,b) => sheetOf(0,[pl(a,0,6,6),pl(b,0,50,6)]);
+  const single = id => sheetOf(0,[pl(id,0,6,6)]);
+  const layout = layoutOf([pair(0,1), single(2), single(3)]);
+  const before = JSON.stringify(layout), messages = [];
+  const driver = Sep.createDriver(job, { best: () => ({ layout }), cap: () => 1,
+    post: (_,m) => messages.push(m), seed: () => 99 });
+  driver.observe(layoutOf([pair(2,3), single(0), single(1)]));
+  driver.pump([{ busy:false }]);
+  const msg = messages[0];
+  assert.strictEqual(msg.task.kind,'global');
+  assert.strictEqual(msg.task.cover.length,2);
+  for (const useCover of [true,false]) {
+    const results = [];
+    const info = Sep.run(J.core, job, { ...msg, task:{ ...msg.task, cover: useCover ? msg.task.cover : null } },
+      m => results.push(m.result));
+    assert(info.ok, info.error);
+    assert.strictEqual(results[0].sheets.length,2);
+    assert.deepStrictEqual(results[0].sheets.flatMap(s=>s.placements.map(p=>p.id)).sort(),[0,1,2,3]);
+    assert.strictEqual(info.tried === 0, useCover);
+  }
+  const rejected = Sep.run({ ...J.core, adoptLayout: () => null },job,msg,()=>assert.fail('unvalidated result'));
+  assert(!rejected.ok && !rejected.error);
+  assert.strictEqual(JSON.stringify(layout),before);
+}
 const flatten = (layout) => [].concat(...layout.sheets.map((s) => s.placements));
+{
+  // The wide piece needs a whole sheet. Move the blocker beside the
+  // narrower piece, leaving two occupied sheets and no missing IDs.
+  const J = mkJob([50, 30, 80].map(w => type([rect(w, 80)])), [1, 1, 1],
+    [{ w: 100, h: 100 }], [0, 0, 0], { sets: false, rotations: 1 });
+  const layout = layoutOf([0, 1, 2].map(id => sheetOf(0, [pl(id, id, 6, 6)])));
+  const before = JSON.stringify(layout);
+  const result = J.core.transferChain(layout, [{ id: 2, k: 0 }, { id: 0, k: 1 }], J.queue);
+  assert(result && result.sheets.length === 2);
+  assert.deepStrictEqual(flatten(result).map(p => p.id).sort(), [0, 1, 2]);
+  assert.strictEqual(J.core.transferChain(layout, [{ id: 2, k: 0 }, { id: 0, k: 0 }], J.queue), null);
+  assert.strictEqual(JSON.stringify(layout), before);
+}
+{
+  // The second blocker cannot share its sheet with the first. Moving it
+  // to a third destination lets the complete chain eliminate sheet four.
+  const J = mkJob([60, 45, 30, 80].map(w => type([rect(w, 80)])), [1, 1, 1, 1],
+    [{ w: 100, h: 100 }], [0, 0, 0, 0], { sets: false, rotations: 1 });
+  const layout = layoutOf([0, 1, 2, 3].map(id => sheetOf(0, [pl(id, id, 6, 6)])));
+  const moves = [{ id: 3, k: 0 }, { id: 0, k: 1 }, { id: 1, k: 2 }];
+  assert.strictEqual(J.core.transferChain(layout, moves.slice(0, 2), J.queue), null);
+  const result = J.core.transferChain(layout, moves, J.queue);
+  assert(result && result.sheets.length === 3);
+  assert.deepStrictEqual(flatten(result).map(p => p.id).sort(), [0, 1, 2, 3]);
+}
+{
+  // A central strip fragments sheet zero. Sheet one has less free area,
+  // but a continuous 45 mm gap beside its 40 mm strip.
+  const J = mkJob([20, 40, 42].map(w => type([rect(w, 80)])).concat(type([rect(42, 34)])), [1, 1, 2, 4],
+    [{ w: 100, h: 100 }], [0, 0, 0, 0, 0], { sets: false, rotations: 1 });
+  const sheets = [sheetOf(0, [pl(0, 0, 40, 6)]), sheetOf(0, [pl(1, 1, 6, 6)])];
+  sheets.push(sheetOf(0, [pl(2, 2, 28, 6)]), sheetOf(0, [pl(3, 2, 28, 6)]));
+  const job = bridgeJob(J);
+  sheets.push(sheetOf(0, [4, 5, 6, 7].map((id, i) => pl(id, 3, 6 + 45*(i%2), 6 + 40*(i>>1)))));
+  assert.strictEqual(Sep.plan(layoutOf(sheets), Sep.newMemory(), job).k, 1);
+}
+{
+  // Two 30 mm strips per sheet. Rebuilding the three sheets together
+  // fits all six strips on two sheets without changing the source layout.
+  const J = mkJob([type([rect(30, 55)])], [6], [{ w: 110, h: 100 }], [0, 0, 0], { sets: false });
+  const job = bridgeJob(J);
+  const layout = layoutOf([0, 2, 4].map(id => sheetOf(0, [pl(id, 0, 6, 6), pl(id + 1, 0, 40, 6)])));
+  const before = JSON.stringify(layout), messages = [], results = [];
+  const driver = Sep.createDriver(job, { best: () => ({ layout }), cap: () => 1,
+    post: (_, m) => messages.push(m), seed: () => 123 });
+  driver.pump([{ busy: false }]);
+  assert.strictEqual(messages[0].task.kind, 'repack');
+  const info = Sep.run(J.core, job, messages[0], m => results.push(m.result));
+  assert(info.ok, info.error);
+  assert.strictEqual(results[0].sheets.length, 2);
+  assert.deepStrictEqual(flatten(results[0]).map(p => p.id).sort(), [0, 1, 2, 3, 4, 5]);
+  assert.strictEqual(JSON.stringify(layout), before);
+  const reject = Sep.run({ ...J.core, adoptLayout: () => null }, job, messages[0], () => assert.fail('unchecked layout'));
+  assert(!reject.ok && !reject.error);
+}
+{
+  const J = mkJob([type([rect(100, 100)]), type([rect(40, 40)])], [4, 4], [{ w: 300, h: 200 }], [0, 0, 0, 0, 0]);
+  const sheets = [0, 1, 2, 3].map(id => sheetOf(0, [pl(id, 0, 5, 5)]));
+  sheets.push(sheetOf(0, [4, 5, 6, 7].map(id => pl(id, 1, 5 + (id - 4) * 50, 5))));
+  const lay = layoutOf(sheets), mem = Sep.newMemory(), job = bridgeJob(J);
+  const first = Sep.plan(lay, mem, job);
+  const second = Sep.plan(lay, mem, job, { running: [first] });
+  assert(first.quick && second.quick && first.ms <= 500);
+  assert.notStrictEqual(first.k, second.k);
+  assert.strictEqual(first.extras.length, 2);
+  assert(!first.extras.some(id => second.extras.includes(id)));
+  // Two workers finish on the same base. Retain the second destination
+  // only if its original part IDs are still intact.
+  const posts = [];
+  function mergeInto(layout, task) {
+    const sh = lay.sheets[task.k], ids = sh.placements.map(p => p.id);
+    const placements = [{ id: ids[0], t: 0, angle: 0, x: 6000, y: 6000 },
+      ...task.extras.map((id, i) => ({ id, t: 1, angle: 0, x: 120000 + i * 50000, y: 6000 }))];
+    return Sep.run(J.core, job, { layout, task, sheetQueue: J.queue,
+      merge: { k: task.k, si: 0, ids, placements } }, m => posts.push(m));
+  }
+  assert(mergeInto(lay, first).ok);
+  assert(mergeInto(posts[0].result, second).ok);
+  assert.strictEqual(posts[1].result.by, 'separate');
+  assert.strictEqual(posts[1].result.sheets[4].placements.length, 1);
+  assert(!mergeInto(posts[1].result, first).ok);
+  Sep.report(mem, first, false);
+  assert.notStrictEqual(Sep.plan(lay, mem, job).key, first.key);
+  const partial = layoutOf(sheets.slice(0, 4).concat(sheetOf(0, sheets[4].placements.slice(1))), [{ id: 4, t: 1 }]);
+  assert(Sep.plan(partial, mem, job).extras.includes(4));
+}
 const ids = (layout) => flatten(layout).map((p) => p.id).concat(layout.unplaced).sort((a, b) => a - b);
 
 // one task on a layout: {result (the last better layout or null), posts, info}; the best layout starts as the one given (fitness 1e12, so anything counts)

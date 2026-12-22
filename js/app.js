@@ -14,7 +14,7 @@
   const DEFAULTS = {
     spacing: 2, margin: 2, rotations: 4, placement: 'auto', trueShape: true, partInPart: true, allRotations: false,
     workers: Math.max(1, Math.min(cores - 1, 16)), population: 10, mutation: 10, tolerance: 0.3, svgUnits: '0.2645833333',
-    merge: true, live: true, fillAngles: true, snug: false, sets: true, sepHoles: false, sepSmartSwap: false, sepFine: false, sepSets: false, sepGoal: false, debugMode: false, fillHoles: true, preRotate: true, seedDrawn: false, patterns: true, sparrow: true, largestFirst: false, edgeAlign: true, edgeMatch: false, allowMirror: false,
+    merge: true, live: true, fillAngles: true, snug: false, sets: true, sepHoles: false, sepSmartSwap: false, sepFine: false, sepSets: false, sepGoal: false, geometrySeed: false, globalRepair: false, progressive: false, clipper2: false, shareNfp: false, persistentRepair: false, debugMode: false, fillHoles: true, preRotate: true, seedDrawn: false, patterns: true, sparrow: true, largestFirst: false, edgeAlign: true, edgeMatch: false, allowMirror: false,
     cutMode: 'off', cutGap: 2, skelGrid: 0, skelMax: 0, skelGap: 1, skelThin: false, thinTarget: 150, exportKeepouts: false, exportCuts: true, exportTexts: true,
     units: 'mm', exportInches: false,
     keepoutGap: null, // clearance between parts and no-cut zones; null = auto: max(part spacing, edge margin)
@@ -53,8 +53,8 @@
   const LEN_FIELDS = { spacing: 0.1, margin: 0.1, keepoutGap: 0.1, tolerance: 0.05, cutGap: 0.5, skelGrid: 5, skelMax: 5, skelGap: 0.5, thinTarget: 5 };
   const OPTIONAL_LEN = ['keepoutGap']; // blank = automatic
   const autoKeepoutGap = () => Math.max(+settings.spacing || 0, +settings.margin || 0);
-  const fields = ['units', 'spacing', 'margin', 'keepoutGap','rotations', 'allowMirror', 'placement', 'trueShape', 'partInPart', 'snug', 'sets', 'fillHoles', 'preRotate', 'seedDrawn', 'patterns', 'sparrow', 'allRotations', 'largestFirst', 'edgeAlign', 'edgeMatch', 'workers', 'population', 'mutation', 'tolerance', 'svgUnits', 'merge', 'live', 'fillAngles', 'sepHoles', 'sepSmartSwap', 'sepFine', 'sepSets', 'sepGoal', 'debugMode'].concat(CUT_FIELDS, OUTPUT_FIELDS);
-  const NO_CHECK = ['live', 'fillHoles', 'svgUnits', 'merge', 'sparrow', 'sepHoles', 'sepSmartSwap', 'sepFine', 'sepSets', 'sepGoal', 'debugMode', 'workers', 'population', 'mutation', 'largestFirst', 'edgeMatch'].concat(CUT_FIELDS, OUTPUT_FIELDS);
+  const fields = ['units', 'spacing', 'margin', 'keepoutGap','rotations', 'allowMirror', 'placement', 'trueShape', 'partInPart', 'snug', 'sets', 'fillHoles', 'preRotate', 'seedDrawn', 'patterns', 'sparrow', 'allRotations', 'largestFirst', 'edgeAlign', 'edgeMatch', 'workers', 'population', 'mutation', 'tolerance', 'svgUnits', 'merge', 'live', 'fillAngles', 'sepHoles', 'sepSmartSwap', 'sepFine', 'sepSets', 'sepGoal', 'geometrySeed', 'globalRepair', 'progressive', 'clipper2', 'shareNfp', 'persistentRepair', 'debugMode'].concat(CUT_FIELDS, OUTPUT_FIELDS);
+  const NO_CHECK = ['live', 'fillHoles', 'svgUnits', 'merge', 'sparrow', 'sepHoles', 'sepSmartSwap', 'sepFine', 'sepSets', 'sepGoal', 'geometrySeed', 'globalRepair', 'progressive', 'clipper2', 'shareNfp', 'persistentRepair', 'debugMode', 'workers', 'population', 'mutation', 'largestFirst', 'edgeMatch'].concat(CUT_FIELDS, OUTPUT_FIELDS);
   // show a stored setting in its input (lengths in the display unit)
   function showField(f) {
     const el = $(f);
@@ -1222,7 +1222,7 @@
     trueShape: settings.trueShape, partInPart: settings.partInPart, tolerance: Math.max(0, +settings.tolerance || 0),
     placement: settings.placement, allRotations: settings.allRotations, snug: settings.snug, sets: settings.sets !== false, fillHoles: settings.fillHoles !== false, preRotate: settings.preRotate !== false, largestFirst: !!settings.largestFirst,
     edgeAlign: !!settings.edgeAlign, edgeMatch: !!settings.edgeMatch, seedDrawn: settings.seedDrawn !== false, patterns: settings.patterns !== false, sparrow: settings.sparrow !== false, separate: settings.separate !== false, adaptive: settings.adaptive !== false,
-    sepHoles: settings.sepHoles === true, sepSmartSwap: settings.sepSmartSwap === true, sepFine: settings.sepFine === true, sepSets: settings.sepSets === true, sepGoal: settings.sepGoal === true,
+    sepHoles: settings.sepHoles === true, sepSmartSwap: settings.sepSmartSwap === true, sepFine: settings.sepFine === true, sepSets: settings.sepSets === true, sepGoal: settings.sepGoal === true, geometrySeed: !!settings.geometrySeed, globalRepair: !!settings.globalRepair, progressive: !!settings.progressive, clipper2: !!settings.clipper2, shareNfp: !!settings.shareNfp, persistentRepair: !!settings.persistentRepair,
     keepoutGap: settings.keepoutGap != null && settings.keepoutGap >= 0 ? +settings.keepoutGap : autoKeepoutGap(),
   });
   // Everything that decides what the search computes: parts (shape, quantity, orientation), sheets (size, quantity,
@@ -1300,7 +1300,7 @@
     cancelDistribute();
     profStart();
     const nWorkers = Math.max(1, Math.min(64, settings.workers | 0));
-    const makeGA = (patterns) => new GA(job.instances, { rotations: job.cfg.rotations, population: settings.population, mutation: settings.mutation, largestFirst: job.cfg.largestFirst, splitGenes: job.cfg.sets !== false && job.cfg.trueShape !== false, seedGene: job.seeds.length > 0, patterns });
+    const makeGA = (patterns) => new GA(job.instances, { neighbors: GA.tryNeighbors(job), geometryJob: GA.geometryJob(job), rotations: job.cfg.rotations, population: settings.population, mutation: settings.mutation, largestFirst: job.cfg.largestFirst, splitGenes: job.cfg.sets !== false && job.cfg.trueShape !== false, seedGene: job.seeds.length > 0, patterns });
     const ga = makeGA(0);
     run = { job, ga, workers: [], spW: [], spSeq: 0, spBase: 100000 + Math.floor(Math.random() * 900000), spOff: false, threads: nWorkers, t0: performance.now(), elapsed: 0, evaluated: 0, jobSeq: 0, pending: new Map(), timer: null, act: window.Activity ? Activity.create({ cap: 200 }) : null, userView: false,
       gaBest: Infinity, quietAt: performance.now(), bestAt: performance.now(), promotedAt: 0, searchAt: performance.now(), compactQueue: null, compacting: false, compactLayout: null, compactions: 0, sig: jobSig(), partsSig: partsSig(),
@@ -1384,6 +1384,10 @@
     return data;
   }
   function addNestWorker(data) {
+    if (data.cfg.shareNfp || data.cfg.clipper2 || data.cfg.progressive || data.cfg.geometrySeed) {
+      if (data.cfg.shareNfp && run.sharedNfp === undefined) run.sharedNfp = SearchLab.allocate();
+      data = { ...data, lab:true, sharedNfp:run.sharedNfp, workerIndex:run.workers.length, workerCount:run.threads };
+    }
     const w = new Worker('js/nest-worker.js');
     w.busy = false;
     w.index = run.workers.length;
@@ -1799,14 +1803,15 @@
       // the first worker makes the hole plan and hands it to the others (setHoles): until then they would only make the same one,
       // so they only take the drawn layout (its other parts make a plan of their own)
       const wait = run.planPending && w.index !== 0;
-      const ind = pop.find((p) => p.fitness === undefined && !p.running && (!wait || p.seed));
+      const ind = (!wait && pop.find(p=>p.pair && p.fitness === undefined && !p.running))
+        || pop.find((p) => p.fitness === undefined && !p.running && (!wait || p.seed));
       if (!ind) { if (wait) continue; break; }
       ind.running = true;
       w.busy = true; room--;
       const jobId = ++run.jobSeq;
       run.pending.set(jobId, ind);
       const order = ind.order.map((id) => (ind.sp && ind.sp[id] ? { id, t: run.job.instances[id].t, r: ind.rot[id] || 0, s: 1 } : { id, t: run.job.instances[id].t, r: ind.rot[id] || 0 }));
-      w.postMessage({ type: 'eval', job: jobId, order, sheetQueue: run.job.queue, seed: !!ind.seed, pat: ind.pat, live: settings.live && !best && w.index === 0 });
+      w.postMessage({ type: 'eval', job: jobId, order, sheetQueue: run.job.queue, seed: !!ind.seed, pat: ind.pat, pair:ind.pair, neighbors: ind.neighbors, live: settings.live && !best && w.index === 0 });
     }
     const done = pop.filter((p) => p.fitness !== undefined).length;
     if (run.act && !run.act.has('search')) actSearch();
@@ -1828,6 +1833,12 @@
 
   function onWorkerMessage(w, m) {
     if (!run || !run.workers.includes(w)) return; // a worker of an earlier job (sheets changed) may still have posted
+    if (m.type === 'geometry') {
+      // Without cross-origin isolation, pass each buffer to one peer.
+      const peer = run.workers[(run.workers.indexOf(w) + 1) % run.workers.length];
+      if (peer && peer !== w) peer.postMessage(m, [m.bytes]);
+      return;
+    }
     if (m.type === 'profile') { profWorkers.set('n' + w.index, m.data); return; }
     if (m.type === 'phase') { onPhase(m); return; }
     if (w.sep && (m.type === 'improve' || m.type === 'separated')) { run.sep.onMessage(run.workers, w, m); return; } // (a task of overlap and separate)
@@ -1865,6 +1876,7 @@
       if (!best && performance.now() >= (run.startUntil || 0)) drawLayout(m.layout, run.job.lookup, true);
       return;
     }
+    if (m.type === 'pairBest') { offerBest(m.result); return; }
     if (m.type === 'improve' || m.type === 'compacted') {
       if (m.result) {
         if (run.compactLayout && run.compactLayout.by && !m.result.by) m.result.by = run.compactLayout.by; // a compacted sparrow layout is still its find
@@ -2045,12 +2057,13 @@
   }
 
   function offerBest(layout) {
+    if (run && run.sep) run.sep.observe(layout);
     if (best && !best.stale && layout.fitness >= best.layout.fitness - 1e-9) return false;
     actBest(layout, best && !best.stale && best.job === run.job ? best.layout : null);
     if (run.alloc) { // adaptive threads: the gain goes to whoever found it (a compaction counts for the one whose layout it compacted)
       const now = performance.now();
       if (best && !best.stale && best.job === run.job) run.alloc.credit(layout.by === 'sparrow' ? 'sparrow' : layout.by === 'separate' ? 'separate' : 'search', best.layout.fitness - layout.fitness, best.layout.fitness, now);
-      else run.alloc.start(now);
+      else run.alloc.start(now, layout);
     }
     best = { layout, lookup: run.job.lookup, job: run.job };
     run.quietAt = run.bestAt = performance.now();
@@ -3040,7 +3053,7 @@
   // the usual globals (settings, best, paused, chartRun, exportedOnce); switching runs swaps them. One run searches
   // at a time (switching pauses it, it can be resumed later), so every run gets all the threads.
   const RUN_FIELDS = ['spacing', 'margin', 'keepoutGap', 'rotations', 'allowMirror', 'placement', 'trueShape', 'partInPart', 'snug', 'sets', 'fillHoles', 'preRotate', 'seedDrawn', 'patterns', 'sparrow',
-    'allRotations', 'largestFirst', 'edgeAlign', 'edgeMatch', 'fillAngles', 'tolerance', 'population', 'mutation', 'sepHoles', 'sepSmartSwap', 'sepFine', 'sepSets', 'sepGoal'].concat(CUT_FIELDS);
+    'allRotations', 'largestFirst', 'edgeAlign', 'edgeMatch', 'fillAngles', 'tolerance', 'population', 'mutation', 'sepHoles', 'sepSmartSwap', 'sepFine', 'sepSets', 'sepGoal', 'geometrySeed', 'globalRepair', 'progressive', 'clipper2', 'shareNfp', 'persistentRepair'].concat(CUT_FIELDS);
   const GOALS = [
     { k: 'fewest', set: { placement: 'auto', cutMode: 'off', allRotations: false, edgeMatch: false, largestFirst: false } },
     { k: 'long', set: { placement: 'auto', cutMode: 'straight', allRotations: false, edgeMatch: false, largestFirst: false } },
@@ -3381,7 +3394,7 @@
     }
     for (const th of $('profTable').tHead.rows[0].cells) th.className = th.dataset.k === profSort.key ? (profSort.dir < 0 ? 'desc' : 'asc') : '';
   }
-  function applyDebug() { $('profPanel').hidden = !debugOn(); document.querySelector('.sm-debug').hidden = !debugOn(); if (debugOn()) renderProf(); }
+  function applyDebug() { $('profPanel').hidden = !debugOn(); if (debugOn()) renderProf(); }
   for (const th of $('profTable').tHead.rows[0].cells) th.addEventListener('click', () => { profSort = { key: th.dataset.k, dir: profSort.key === th.dataset.k ? -profSort.dir : (th.dataset.k === 'name' ? 1 : -1) }; renderProf(); });
   $('btnProfCopy').addEventListener('click', async () => { try { await navigator.clipboard.writeText(profText()); toast(T('prof.copied')); } catch (e) { toast(T('toast.debugFail')); } });
   setInterval(() => { if (debugOn() && !$('profPanel').hidden) renderProf(); }, 1500);
@@ -3689,7 +3702,14 @@
     try {
       const r = await fetch('examples/' + file);
       if (!r.ok) throw new Error(`HTTP ${r.status}`);
-      const text = await r.text();
+      let drawings;
+      if (preset && preset.archive) {
+        const entries = await Zip.read(new Uint8Array(await r.arrayBuffer()));
+        const read = name => new TextDecoder().decode(entries.find(e=>e.name===name).data);
+        drawings = JSON.parse(read('files.json')).map(({name,options})=>({
+          name,text:read('sources/'+name),opts:options
+        }));
+      } else drawings = [{name:file,text:await r.text()}];
       let note = '';
       if (preset && preset.replace && items.length) $('btnClear').click();
       if (preset) {
@@ -3701,7 +3721,14 @@
         note = ' ' + (preset.note ? preset.note() : T('ex.applied'));
       }
       let parts = 0;
-      for (let i = 0; i < ((preset && preset.copies) || 1); i++) parts += importText(file, text).parts;
+      for (let i = 0; i < ((preset && preset.copies) || 1); i++) {
+        for (const d of drawings) parts += importText(d.name,d.text,d.opts ? {opts:d.opts} : undefined).parts;
+      }
+      if (preset && preset.archive) {
+        applyDebug();
+        setMode('advanced');
+        parts = items.reduce((n,it)=>n+it.qty,0);
+      }
       if (preset && preset.qty) for (const it of items) if (!it.isSheet) { it.qty = preset.qty; it.baseQty = preset.qty; } // one part, many copies
       // extra copies of named parts (the first part with that name): {'meccano #13': 1}
       if (preset && preset.extra) for (const [name, n] of Object.entries(preset.extra)) {
@@ -3719,11 +3746,17 @@
   const TESTED = {
     spacing: 2, margin: 5, rotations: 4, placement: 'auto', trueShape: true, partInPart: true,
     snug: true, sets: true, fillHoles: true, preRotate: true, seedDrawn: true, patterns: true, sparrow: true, allRotations: false, largestFirst: false, edgeAlign: false, edgeMatch: false, allowMirror: false, population: 10, mutation: 10, tolerance: 0.3,
-    sepHoles: false, sepSmartSwap: false, sepFine: false, sepSets: false, sepGoal: false,
+    sepHoles: false, sepSmartSwap: false, sepFine: false, sepSets: false, sepGoal: false, geometrySeed: false, globalRepair: false, progressive: false, clipper2: false, shareNfp: false, persistentRepair: false,
   };
   const withTested = (o) => Object.assign({}, TESTED, o);
   const UD = { get digits() { return Units.isInch() ? 1 : 0; } };
   const EXAMPLES = {
+    staircase: { file:'staircase.zip', archive:true, replace:true,
+      sheets:[{w:3050,h:1525,qty:10}],
+      settings:withTested({workers:1,merge:true,spacing:2,margin:2,keepoutGap:2,placement:'gravity',
+        trueShape:true,partInPart:false,allowMirror:true,preRotate:true,geometrySeed:true,
+        snug:false,sets:false,fillHoles:false,fillAngles:false,seedDrawn:false,patterns:false,
+        separate:true,adaptive:true,debugMode:false}) },
     // (all numbers below are mm; notes are shown in the display unit)
     // the job of benchmark/ with its fastest settings: the file twice on 200 x 400 sheets. It replaces
     // the parts list, so the job is exactly that one (Undo brings the old list back)
@@ -4004,5 +4037,6 @@
   if (typeof location !== 'undefined' && location.search) {
     const pkg = new URLSearchParams(location.search).get('package');
     if (pkg) openDebugPackage(pkg);
+    else if (new URLSearchParams(location.search).get('example')==='staircase') loadEx('staircase')();
   }
 })();

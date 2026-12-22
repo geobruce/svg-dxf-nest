@@ -6,7 +6,7 @@
  * give it more threads; when it stalls, give more to the others.
  *
  *   const A = Allocator.create({techs: ['search', 'separate', 'sparrow'], total: 8, now: ms})
- *   A.start(now)                     the first layout exists: measuring begins (the huge first gains of the search are not counted)
+ *   A.start(now, layout)             begin measuring when the first layout exists (layout optional on resume)
  *   A.credit(tech, gain, ref, now)   the best fitness got better by `gain` (a positive number, ref: the best fitness before) and tech
  *                                    found it (layout.by; a compaction counts for the one whose layout it compacted)
  *   A.sample(now, busy)              thread time spent: busy = {tech: threads working right now}; call it every second or so
@@ -26,8 +26,9 @@
  *    stalled: its share goes down by a quarter of the threads per step (a step is a second), to the others. A technique that has not been
  *    stalled gets at least a tenth of the leader's score as its weight, so it is not starved by one good minute of another. When every
  *    technique has stalled (or none has found anything yet) the shares are equal and the odd thread goes round, so each one gets turns.
- *  - The search keeps all threads for the first 2 s after the first layout.
- *  - Targets move by at most a quarter of the threads per step. Running work is never stopped for a change: the host only starts new work
+ *  - The search normally keeps all threads for the first 2 s. With at least five sheets and four parts on the last one,
+ *    a complete layout can start all three techniques together for the first 12 s on four or more threads.
+ *  - After startup, targets move by at most a quarter of the threads per step. Running work is never stopped for a change: the host only starts new work
  *    where the technique is below its target. */
 (function (root) {
   'use strict';
@@ -52,7 +53,17 @@
       for (const s of S.values()) { s.gain *= f; s.ts *= f; }
       last = now;
     };
-    A.start = (now) => { if (startAt === null) { startAt = now; last = now; for (const s of S.values()) s.since = now; } };
+    let spread = false;
+    A.start = (now, layout) => {
+      if (startAt !== null) return;
+      startAt = last = now;
+      for (const s of S.values()) s.since = now;
+      // On a complete multi-sheet job with a substantial tail, try moving
+      // several parts concurrently while the first generation finishes.
+      spread = layout && !layout.unplaced.length && layout.sheets.length >= 5 &&
+        layout.sheets[layout.sheets.length - 1].placements.length >= 4;
+      if (spread) lastUpdate = -Infinity;
+    };
     A.credit = (tech, gain, ref, now) => {
       if (startAt === null || !(gain > 0)) return;
       decay(now);
@@ -79,6 +90,14 @@
       const active = techs.filter((t) => !work || work[t] !== false || t === 'search');
       const out = {};
       for (const t of techs) out[t] = 0;
+      if (spread && total >= 4 && now < startAt + STALL &&
+          active.includes('search') && active.includes('separate') && active.includes('sparrow')) {
+        out.separate = Math.floor(total / 2);
+        out.sparrow = Math.floor(total / 4);
+        out.search = total - out.separate - out.sparrow;
+        for (const t of techs) { const s = state(t, now); s.target = out[t]; s.on = out[t] > 0; }
+        return (targets = out);
+      }
       // the search has the threads alone while there is no layout and for the first moments after it
       if (startAt === null || now < startAt + WARM || active.length < 2) {
         out[active.includes('search') ? 'search' : active[0]] = total;

@@ -3,6 +3,7 @@ node_modules/
 
 # local work: debug packages, progress page, benchmark output
 debug/
+examples/staircase.zip
 progress/
 benchmark/*
 !benchmark/benchmark.js

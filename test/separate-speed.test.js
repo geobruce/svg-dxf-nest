@@ -21,6 +21,23 @@ function build(legacy) {
   return { core, search, U, now: () => tick };
 }
 const A = build(true), N = build(false), n = A.U.length, W = new Float64Array(n * n).fill(1);
+// Exercise the compiled path explicitly. The small test rectangles often
+// have too few edges to cross the indexing threshold.
+{
+  const ring = Array.from({length:128}, (_,i) => ({
+    X:Math.round(90000*Math.cos(i*Math.PI/64)), Y:Math.round(70000*Math.sin(i*Math.PI/64))
+  }));
+  const E = N.search.flat([ring]);
+  N.core.cfg.wasmNearest = false;
+  const js = Sep.search(N.core,0,0,Math.random,Date.now,Sep.flagsOf(cfg),null);
+  for (let i=0; i<2000; i++) {
+    const x = (i*1777)%240000-120000, y = (i*9239)%200000-100000;
+    const v = N.search.depthG(E,x,y,i%2);
+    check(v === js.depthG(E,x,y,i%2), 'WASM distance', i);
+    if (v !== -Infinity && v !== Sep.GAP) check(N.search.nearest().every((q,k) => q === js.nearest()[k]), 'WASM closest point', i);
+  }
+  check(E._ix.offset > 0, 'WASM never ran');
+}
 let worst = 0;
 for (let i = 0; i < n; i++) {
   const a = A.search.cost(A.U, i, A.U[i].B, A.U[i].x, A.U[i].y, Infinity, W, Infinity), b = N.search.cost(N.U, i, N.U[i].B, N.U[i].x, N.U[i].y, Infinity, W, Infinity);
