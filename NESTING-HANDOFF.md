@@ -7,8 +7,8 @@ Use git log -8 --oneline and git status -sb first. A documentation commit may fo
 ## Work queue
 
 1. In progress in js/nest-core.js set planning and test/pocket-assembly.test.js. Preassemble U-shaped parts with protruding fillers before placement. Preserve the fast initial search.
-2. In progress in js/separate.js gapMaps. Rank usable gaps by geometry and dimensions rather than gross area.
-3. In progress in js/nest-core.js compact and test/multi-exchange.test.js. Exchange parts across multiple sheets with transactional validation.
+2. Completed and reviewed in js/separate.js gapMaps and test/gap-maps.test.js. Outline spans respect rotation, grain and allowed holes. Gap estimates rank candidates only. Tests passed: gap-maps, separate and separate-speed. Rank usable gaps by geometry and dimensions rather than gross area.
+3. Implemented, integration checks in progress in js/nest-core.js compact and test/multi-exchange.test.js. Exchange parts across multiple sheets with transactional validation.
 4. Design started in Separate.createDriver. Adapt strategy selection to measured outcomes by geometry type.
 
 ## Continuation and checks

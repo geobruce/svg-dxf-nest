@@ -1008,24 +1008,60 @@
     const margin = job.cfg.margin || 0, width = box.x1 - box.x0 - 2 * margin, height = box.y1 - box.y0 - 2 * margin;
     const step = Math.max(width, height) / 48, nx = Math.ceil(width / step), ny = Math.ceil(height / step);
     const dx = width / nx, dy = height / ny, stride = nx + 1;
+    // Scan the occupied spans of a rotated outline, including open notches.
+    // These are estimates for ordering tasks. Exact placement still runs in
+    // the worker and checks spacing and the original outlines before adoption.
+    const masks = new Map();
+    function spans(p, angle, placed) {
+      const t = job.types[p.t], [a,b,c,d] = SB.poseOf(angle, p.flip, 0, 0);
+      const rings = (job.cfg.partInPart && !t.noFill ? t.rings : t.rings.slice(0,1))
+        .map(r => r.map(([u,v]) => [a*u+c*v, b*u+d*v]));
+      let x0=Infinity, x1=-Infinity, y0=Infinity, y1=-Infinity;
+      for (const [x,y] of rings[0]) {
+        x0=Math.min(x0,x); x1=Math.max(x1,x); y0=Math.min(y0,y); y1=Math.max(y1,y);
+      }
+      const w=x1-x0, h=y1-y0;
+      if (!placed && (w>width+1e-6 || h>height+1e-6)) return null;
+      const W=placed ? nx : Math.max(1,Math.round(w/dx));
+      const H=placed ? ny : Math.max(1,Math.round(h/dy));
+      const ox=placed ? p.xi/1000-box.x0-margin : -x0;
+      const oy=placed ? p.yi/1000-box.y0-margin : -y0;
+      const sx=placed ? dx : w/W, sy=placed ? dy : h/H;
+      const rows=[];
+      let cells=0;
+      for (let j=0; j<H; j++) {
+        const xs=[], line=(j+0.5)*sy-oy;
+        for (const ring of rings) for (let i=0,k=ring.length-1; i<ring.length; k=i++) {
+          const u=ring[i], v=ring[k];
+          if ((u[1]>line)!==(v[1]>line)) xs.push((ox+u[0]+(v[0]-u[0])*(line-u[1])/(v[1]-u[1]))/sx);
+        }
+        xs.sort((a,b)=>a-b);
+        for (let i=1; i<xs.length; i+=2) {
+          const left=Math.max(0,Math.ceil(xs[i-1]-0.5)), right=Math.min(W,Math.ceil(xs[i]-0.5));
+          if (left<right) { rows.push([j,left,right]); cells+=right-left; }
+        }
+      }
+      return { W,H,rows,cells,w,h,angle };
+    }
+    function footprints(p) {
+      const key=[p.t,p.angle,!!p.flip].join('/');
+      if (masks.has(key)) return masks.get(key);
+      const turns=job.types[p.t].orient?.rotations || job.cfg.rotations || 1;
+      const count=turns%4===0 ? 4 : turns%2===0 ? 2 : 1;
+      const list=[];
+      for (let i=0;i<count;i++) {
+        const angle=(p.angle||0)+360*i/count;
+        if (!grainOk(job,p.t,si,angle,p.flip)) continue;
+        const mask=spans(p,angle,false);
+        if (mask && mask.cells) list.push(mask);
+      }
+      masks.set(key,list);
+      return list;
+    }
     const maps = layout.sheets.map(s => {
       const owner = new Int32Array(nx * ny).fill(-1), sum = new Int32Array(stride * (ny + 1));
       for (const p of s.placements) {
-        const [a,b,c,d,x,y] = SB.poseOf(p.angle || 0, p.flip, p.xi / 1000, p.yi / 1000);
-        const ring = job.types[p.t].rings[0].map(([u,v]) => ({
-          X: (a*u + c*v + x - box.x0 - margin) / dx, Y: (b*u + d*v + y - box.y0 - margin) / dy
-        }));
-        for (let j = 0; j < ny; j++) {
-          const xs = [], h = j + 0.5;
-          for (let i = 0, k = ring.length - 1; i < ring.length; k = i++) {
-            const u = ring[i], v = ring[k];
-            if ((u.Y > h) !== (v.Y > h)) xs.push(u.X + (v.X-u.X) * (h-u.Y) / (v.Y-u.Y));
-          }
-          xs.sort((a,b) => a-b);
-          for (let i = 1; i < xs.length; i += 2)
-            for (let col = Math.max(0, Math.ceil(xs[i-1] - 0.5)); col < nx && col + 0.5 < xs[i]; col++)
-              owner[j * nx + col] = p.id;
-        }
+        for (const [row,l,r] of spans(p,p.angle||0,true).rows) owner.fill(p.id,row*nx+l,row*nx+r);
       }
       for (let y = 0; y < ny; y++) for (let x = 0; x < nx; x++) {
         const i = y * stride + x;
@@ -1034,28 +1070,32 @@
       const cache = new Map();
       return p => {
         if (cache.has(p.id)) return cache.get(p.id);
-        const type = job.types[p.t], [a,b,c,d] = SB.poseOf(p.angle || 0, p.flip, 0, 0);
-        let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
-        for (const [u,v] of type.rings[0]) {
-          const x = a*u + c*v, y = b*u + d*v;
-          x0 = Math.min(x0,x); x1 = Math.max(x1,x); y0 = Math.min(y0,y); y1 = Math.max(y1,y);
-        }
-        let best = { cost: 1, blockers: [] };
-        const test = (w,h) => {
-          const W = Math.max(1, Math.round(w/dx)), H = Math.max(1, Math.round(h/dy));
-          for (let y = 0; y <= ny-H; y++) for (let x = 0; x <= nx-W; x++) {
-            const i = y*stride+x, j = i+H*stride;
-            const cost = (sum[j+W]-sum[j]-sum[i+W]+sum[i]) / (W*H);
-            if (cost < best.cost) best = { cost, x, y, W, H, blockers: [] };
-            if (!cost) return;
+        let best = { cost: 1, blockers: [] }, footprint;
+        for (const mask of footprints(p)) {
+          const {W,H,rows,cells,w,h,angle}=mask;
+          for (let y=0;y<=ny-H && best.cost;y++) for (let x=0;x<=nx-W;x++) {
+            const i=y*stride+x, j=i+H*stride;
+            let hits=sum[j+W]-sum[j]-sum[i+W]+sum[i];
+            if (hits && cells<W*H) {
+              hits=0;
+              for (const [row,l,r] of rows) {
+                const k=i+row*stride;
+                hits+=sum[k+stride+r]-sum[k+stride+l]-sum[k+r]+sum[k+l];
+                if (hits>=best.cost*cells) break;
+              }
+            }
+            if (!footprint || hits<best.cost*cells) {
+              best={ cost:hits/cells, x,y,W,H,w,h,angle,blockers:[] };
+              footprint=mask;
+            }
+            if (!hits) break;
           }
-        };
-        test(x1-x0,y1-y0);
-        if (best.cost && (type.orient?.rotations || job.cfg.rotations) % 4 === 0) test(y1-y0,x1-x0);
-        if (best.cost && best.W) {
+          if (!best.cost) break;
+        }
+        if (best.cost && footprint) {
           const hits = new Map();
-          for (let y = best.y; y < best.y+best.H; y++) for (let x = best.x; x < best.x+best.W; x++) {
-            const id = owner[y*nx+x];
+          for (const [row,l,r] of footprint.rows) for (let x=l;x<r;x++) {
+            const id = owner[(best.y+row)*nx+best.x+x];
             if (id >= 0) hits.set(id, (hits.get(id) || 0) + 1);
           }
           best.blockers = [...hits.keys()].sort((a,b) => hits.get(b)-hits.get(a));
@@ -1415,7 +1455,7 @@
     gapOf = PF.fn('sep.gapOf', gapOf); plan = PF.fn('sep.plan', plan); tasks = PF.fn('sep.tasks', tasks);
     Separate.run = run; Separate.plan = plan; Separate.tasks = tasks; Separate._units = unitsOf; Separate._placements = placementsOf; Separate._hostList = hostList;
   }
-  const Separate = { _units: unitsOf, _placements: placementsOf, _hostList: hostList, _profile, run, plan, tasks, newMemory, report, usable, createDriver, usableArea, search, flagsOf, GAP, CLEAR, QUIET_MS, MAX_FAILS, CAP, FINE_TURNS };
+  const Separate = { _gapMaps: gapMaps, _units: unitsOf, _placements: placementsOf, _hostList: hostList, _profile, run, plan, tasks, newMemory, report, usable, createDriver, usableArea, search, flagsOf, GAP, CLEAR, QUIET_MS, MAX_FAILS, CAP, FINE_TURNS };
   root.Separate = Separate;
   if (typeof module !== 'undefined' && module.exports) module.exports = Separate;
 })(typeof self !== 'undefined' ? self : globalThis);
