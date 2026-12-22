@@ -2781,6 +2781,13 @@
       return finish(states, remaining, sheetQueue, broken);
     }
 
+    function extentCost(ss) {
+      const S = ss.S;
+      const sw = S.bb.maxX - S.bb.minX || 1, sh = S.bb.maxY - S.bb.minY || 1;
+      const w = (ss.bb.maxX - S.bb.minX) / sw, h = (ss.bb.maxY - S.bb.minY) / sh;
+      return Math.min(1, cfg.placement === 'box' ? w * h : cfg.placement === 'gravity-y' ? h * 0.8 + w * 0.2 : w * 0.8 + h * 0.2);
+    }
+
     // fitness: sheet area used + compactness on each sheet + heavy penalty for unplaced parts
     // broken: sets the GA chose to break up (split genes): each costs 0.5% of a sheet, so a set is
     // only kept broken when that saves real material
@@ -2800,11 +2807,8 @@
       let fit = 0, others = 0;
       states.forEach((ss, i) => {
         const S = ss.S;
-        const sw = S.bb.maxX - S.bb.minX || 1, sh = S.bb.maxY - S.bb.minY || 1;
-        const w = (ss.bb.maxX - S.bb.minX) / sw, h = (ss.bb.maxY - S.bb.minY) / sh;
-        const compact = Math.min(1, cfg.placement === 'box' ? w * h : cfg.placement === 'gravity-y' ? h * 0.8 + w * 0.2 : w * 0.8 + h * 0.2);
         fit += S.area;
-        if (i === states.length - 1) fit += 0.5 * minSheetArea * compact; // the remnant
+        if (i === states.length - 1) fit += 0.5 * minSheetArea * extentCost(ss); // the remnant
         else others += Math.max(0, Math.min(1, ss.free / S.area)) / (states.length - 1); // free share of an earlier sheet
       });
       fit += 0.3 * minSheetArea * others;
@@ -2851,6 +2855,136 @@
       return res;
     }
 
+    // Compare just the terms in finish that change when a different sheet goes last.
+    function tailCost(ss, n) {
+      const free = Math.max(0, Math.min(1, ss.free / ss.S.area));
+      return 0.5 * extentCost(ss) - (n > 1 ? 0.3 * free / (n - 1) : 0);
+    }
+    function chooseTail(states) {
+      let k = states.length - 1;
+      if (k < 1 || states.some(s => !s.placed.length)) return;
+      for (let i = 0; i < states.length - 1; i++)
+        if (tailCost(states[i], states.length) < tailCost(states[k], states.length)) k = i;
+      if (k !== states.length - 1) states.push(states.splice(k, 1)[0]);
+    }
+
+    // Slide spacing-expanded boxes, nearest edge first. Interlocking outlines
+    // stay put when the boxes cannot prove clearance. Never reflect a part.
+    function sweepSheet(ss, vertical, reverse, until, exact) {
+      const axis = vertical ? 'y' : 'x', cross = vertical ? 'x' : 'y';
+      const lo = vertical ? 'minY' : 'minX', hi = vertical ? 'maxY' : 'maxX';
+      const low = vertical ? 'minX' : 'minY', high = vertical ? 'maxX' : 'maxY';
+      const edge = reverse ? hi : lo, sign = reverse ? -1 : 1;
+      const front = p => sign * (p[axis] + p.prep.bb[edge]);
+      const list = ss.placed.map(p => ({ ...p })).sort((a,b) => front(a) - front(b));
+      let changed = false;
+      for (const p of list) {
+        if (Date.now() >= until) return null;
+        if (exact) {
+          // Follow real outlines around interlocking parts and no-cut zones.
+          const rest = rebuild(ss.si, list.filter(q => q !== p));
+          const region = placedFree(rest, p.prep, ifp(ss.si, p.prep));
+          const key = vertical ? 'Y' : 'X';
+          let target = null;
+          for (const ring of region) for (const v of ring) {
+            if (sign * (v[key] - p[axis]) >= -EPS) continue;
+            if (!target || sign * (v[key] - target[key]) < 0) target = v;
+          }
+          if (target) { p.x = target.X; p.y = target.Y; changed = true; }
+          continue;
+        }
+        const b = p.prep.bb, start = front(p);
+        let stop = sign * ss.S.bb[edge];
+        for (const q of list) {
+          const a = q.prep.bb;
+          if (q === p || q[cross] + a[high] <= p[cross] + b[low] ||
+              q[cross] + a[low] >= p[cross] + b[high]) continue;
+          if (front(q) >= start + b[hi] - b[lo]) continue;
+          stop = Math.max(stop, front(q) + a[hi] - a[lo]);
+          if (stop >= start) break;
+        }
+        if (stop < start) { p[axis] += sign * (stop - start); changed = true; }
+      }
+      return changed ? rebuild(ss.si, list) : null;
+    }
+
+    function clearSheet(ss) {
+      const place = sheetResult(ss).placements.map(p => ({ ...p, x: p.xi, y: p.yi }));
+      return trueClear({ place }, ss.si);
+    }
+
+    // Resume expensive outline trials on the next call if a large job times out.
+    let sweepCursor = 0;
+    function fourWay(states, until) {
+      chooseTail(states);
+      const li = states.length - 1, variants = [];
+      if (li < 0 || !states[li].placed.length) return;
+      let best = states[li], index = li;
+      const sweepUntil = until - Math.max(0, until - Date.now()) * 0.25;
+      const start = sweepCursor % states.length;
+      for (const exact of [false, true]) for (let i = 0; i <= li && Date.now() < sweepUntil; i++) {
+        const k = li - (exact ? (start + i) % states.length : i);
+        if (exact) sweepCursor = (start + i + 1) % states.length;
+        const ss = states[k];
+        if (!ss.placed.length) continue;
+        for (let d = 0; d < 4 && Date.now() < sweepUntil; d++) {
+          const vertical = d >= 2, reverse = !!(d % 2);
+          const trial = sweepSheet(ss, vertical, reverse, sweepUntil, exact);
+          if (!trial) continue;
+          variants.push({ k, trial, vertical, reverse });
+          // Score an opposite-edge pack at the usual origin on plain stock.
+          let candidate = trial;
+          if (reverse && ss.S.isRect) {
+            const axis = vertical ? 'y' : 'x', edge = vertical ? 'minY' : 'minX';
+            const delta = ss.S.bb[edge] - trial.bb[edge];
+            candidate = rebuild(ss.si, trial.placed.map(p => ({ ...p, [axis]: p[axis] + delta })));
+          }
+          if (tailCost(candidate, states.length) < tailCost(best, states.length) && clearSheet(candidate)) {
+            best = candidate;
+            index = k;
+          }
+        }
+      }
+      states[index] = best;
+      // Try long pieces first in each newly exposed full-length strip.
+      const slim = p => {
+        const b = p.prep.bb, w = b.maxX - b.minX, h = b.maxY - b.minY;
+        return Math.max(w / h, h / w);
+      };
+      let donor = best.placed.slice().sort((a,b) => slim(b) - slim(a));
+      const filled = new Set();
+      for (const { k, trial, vertical, reverse } of variants) {
+        if (Date.now() >= until || !donor.length) break;
+        if (k === index || filled.has(k)) continue;
+        const b = trial.S.bb, r = { ...b };
+        if (vertical) {
+          if (reverse) r.maxY = trial.bb.minY; else r.minY = trial.bb.maxY;
+        } else {
+          if (reverse) r.maxX = trial.bb.minX; else r.minX = trial.bb.maxX;
+        }
+        const moved = new Set();
+        for (const p of donor) {
+          if (Date.now() >= until) break;
+          for (const o of allowedOn(p.t, trial.si)) {
+            const B = prep(p.t, o), w = B.bb.maxX - B.bb.minX, h = B.bb.maxY - B.bb.minY;
+            if (w > r.maxX - r.minX || h > r.maxY - r.minY) continue;
+            addPlaced(trial, p.id, p.t, B, r.minX - B.bb.minX, r.minY - B.bb.minY, p.members);
+            if (vertical) r.minX += w; else r.minY += h;
+            moved.add(p);
+            break;
+          }
+        }
+        if (moved.size && clearSheet(trial)) {
+          states[k] = trial;
+          filled.add(k);
+          donor = donor.filter(p => !moved.has(p));
+        }
+      }
+      states.splice(index, 1);
+      if (donor.length) states.push(donor.length === best.placed.length ? best : rebuild(best.si, donor));
+      chooseTail(states);
+    }
+
     /* Ruin-and-recreate compaction (local search on positions, after the GA found a good order).
      * 1. move parts off the last sheet into gaps on earlier sheets (and place leftovers anywhere)
      * 2. repeatedly cut the used length of the last sheet: remove the parts beyond a shorter limit
@@ -2881,6 +3015,11 @@
       // sets the layout already had broken (split genes, earlier compactions): their parts stay loose, so
       // they keep costing (otherwise compacting the same layout again would look better by itself)
       const broken0 = layout.broken > 0 ? layout.broken | 0 : 0;
+      fourWay(states, t0 + budgetMs * 0.15);
+      if (onImprove && Number.isFinite(layout.fitness)) {
+        const swept = finish(states, remaining, sheetQueue, broken0);
+        if (swept.fitness < layout.fitness) onImprove(swept);
+      }
       // 1. empty the last sheet into earlier ones
       if (states.length > 1) {
         let last = states[states.length - 1];
@@ -2996,6 +3135,7 @@
           break;
         }
       }
+      chooseTail(states);
       // 2. squeeze the last sheet
       const ext = (p) => (axisY ? p.y + p.prep.bb.maxY : p.x + p.prep.bb.maxX);
       let li = states.length - 1;
