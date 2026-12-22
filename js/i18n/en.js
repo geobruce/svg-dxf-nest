@@ -866,9 +866,11 @@ I18n.add('en', {
   'ip.help.overlap': 'Shapes overlap. Overlapping parts cannot both be cut; merging makes them one part.',
 
   // settings changed while nesting (overlay on the view)
-  'restart.title': "Settings changed: restart nesting",
-  'restart.body': "These settings are only used when nesting starts again, so nesting is paused. The best layout so far is kept.",
-  'restart.go': "↺ Restart nesting with the new settings",
+  'restart.title': "Settings changed",
+  'restart.body': "Apply the new settings to the current layout or start a fresh search.",
+  'restart.here': "Start from here",
+  'restart.go': "Start from zero",
+  'restart.invalid': "The current layout could not be verified with these settings. Change the settings or start from zero.",
   'restart.keep': "Keep the paused result",
   'restart.on': "on",
   'restart.off': "off",

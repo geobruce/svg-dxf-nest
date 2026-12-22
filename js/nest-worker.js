@@ -45,6 +45,15 @@ self.onmessage = e => {
 };
 async function handle(e) {
   const m = e.data;
+  if (m.type === 'validateStart') {
+    // Use the new job's constraints, independent of the paused worker caches.
+    const check = NestCore.create(m.data);
+    const sheets = m.layout.sheets.map(s => ({ si: s.si, placements: s.placements.map(p =>
+      ({ id: p.id, t: p.t, angle: p.angle, flip: p.flip, x: p.xi, y: p.yi })) }));
+    const result = check.adoptLayout(sheets, m.layout.unplaced, m.queue, { checkMode: true });
+    self.postMessage({ type: 'validated', result });
+    return;
+  }
   if (m.type === 'init') {
     if (m.data.debug) { Profiler.enable(); Profiler.reset(); Separate._profile(Profiler); SparrowBridge._profile(Profiler); }
     if (m.data.tellHoles) m.data.onHoleProgress = (p) => self.postMessage({ type: 'holes', done: p.done, total: p.total, parts: p.parts });

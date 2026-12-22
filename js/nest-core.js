@@ -2625,6 +2625,15 @@
         const base = trueBase[e.t] || (trueBase[e.t] = orient(types[e.t].rings.map(toPath)));
         const a = e.angle * Math.PI / 180, c = Math.cos(a), s = Math.sin(a), f = e.flip ? -1 : 1;
         const R = base.map((ring) => { const o = ring.map((q) => ({ X: Math.round(f * q.X * c - q.Y * s) + e.x, Y: Math.round(f * q.X * s + q.Y * c) + e.y })); return e.flip ? o.reverse() : o; });
+        // A restart may disallow nesting in holes or switch to bounding boxes.
+        // Apply that rule before the usual clearance checks on unpadded outlines.
+        if (info && info.checkMode) {
+          if (!cfg.trueShape) {
+            const b = pathsBBox(R);
+            R.splice(0, R.length, [{ X: b.minX, Y: b.minY }, { X: b.maxX, Y: b.minY },
+              { X: b.maxX, Y: b.maxY }, { X: b.minX, Y: b.maxY }]);
+          } else if (!cfg.partInPart || types[e.t].noFill) R.length = 1;
+        }
         return { index, R, G: grow(R, half), bb: pathsBBox(R) };
       });
       const pad = cfg.spacing * SCALE;
@@ -3510,9 +3519,9 @@
     }
     // the true outlines of the entries keep spacing and margin on sheet si (trueClear); a layout that is only a few microns over the
     // edge of a rectangular sheet is shifted back as a whole. {list, moved} or null (trueWhy says why)
-    function trueFit(list, si) {
+    function trueFit(list, si, checkMode) {
       const PL = (L) => ({ place: L.map((p) => ({ t: p.t, angle: p.prep.angle, flip: p.prep.flip, x: p.x, y: p.y })) });
-      const info = {};
+      const info = { checkMode };
       if (trueClear(PL(list), si, info)) return { list, moved: false };
       const sh = sheets[si], rect = sh.rings.length === 1 && sh.rings[0].length === 4 && !(sh.keepouts && sh.keepouts.length) ? pathsBBox([toPath(sh.rings[0])]) : null;
       if (rect && info.bb) {
@@ -3521,7 +3530,7 @@
         const dx = fix(rect.minX + m, rect.maxX - m, bb.minX, bb.maxX), dy = fix(rect.minY + m, rect.maxY - m, bb.minY, bb.maxY);
         if ((dx || dy) && Math.abs(dx) <= 30 && Math.abs(dy) <= 30) {
           const moved = list.map((p) => Object.assign({}, p, { x: p.x + dx, y: p.y + dy }));
-          if (trueClear(PL(moved), si)) return { list: moved, moved: true };
+          if (trueClear(PL(moved), si, info)) return { list: moved, moved: true };
         }
       }
       return null;
@@ -3767,7 +3776,7 @@
         if (opts.maxFitness != null && !(res.fitness < opts.maxFitness - 1e-9)) return no('not better');
         let moved = false;
         for (let i = 0; i < lists.length; i++) {
-          const fit = trueFit(lists[i], sheetList[i].si);
+          const fit = trueFit(lists[i], sheetList[i].si, opts.checkMode);
           if (!fit) return no(trueWhy || 'not clear');
           if (fit.moved) { lists[i] = fit.list; moved = true; }
         }

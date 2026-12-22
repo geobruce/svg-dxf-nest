@@ -844,9 +844,11 @@ I18n.add('nl', {
   'ip.help.overlap': 'Vormen overlappen. Overlappende onderdelen kunnen niet allebei gesneden worden; samenvoegen maakt er één onderdeel van.',
 
   // settings changed while nesting (overlay on the view)
-  'restart.title': "Instellingen gewijzigd: nesten opnieuw starten",
-  'restart.body': "Deze instellingen worden pas gebruikt als het nesten opnieuw start, dus het nesten is gepauzeerd. De beste indeling tot nu toe blijft bewaard.",
-  'restart.go': "↺ Nesten opnieuw starten met de nieuwe instellingen",
+  'restart.title': "Instellingen gewijzigd",
+  'restart.body': "Pas de nieuwe instellingen toe op de huidige indeling of begin opnieuw.",
+  'restart.here': "Vanaf hier starten",
+  'restart.go': "Vanaf nul starten",
+  'restart.invalid': "De huidige indeling kon niet worden gecontroleerd met deze instellingen. Pas ze aan of begin vanaf nul.",
   'restart.keep': "Gepauzeerd resultaat houden",
   'restart.on': "aan",
   'restart.off': "uit",

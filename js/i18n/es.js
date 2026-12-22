@@ -844,9 +844,11 @@ I18n.add('es', {
   'ip.help.overlap': 'Hay formas que se solapan. Las piezas solapadas no se pueden cortar las dos; unirlas las convierte en una sola pieza.',
 
   // settings changed while nesting (overlay on the view)
-  'restart.title': "Ajustes cambiados: reinicia el anidado",
-  'restart.body': "Estos ajustes solo se usan cuando el anidado empieza de nuevo, así que el anidado está en pausa. Se conserva la mejor disposición hasta ahora.",
-  'restart.go': "↺ Reiniciar el anidado con los nuevos ajustes",
+  'restart.title': "Ajustes modificados",
+  'restart.body': "Aplica los ajustes nuevos a la disposición actual o empieza de nuevo.",
+  'restart.here': "Empezar desde aquí",
+  'restart.go': "Empezar desde cero",
+  'restart.invalid': "No se pudo validar la disposición actual con estos ajustes. Cámbialos o empieza desde cero.",
   'restart.keep': "Mantener el resultado en pausa",
   'restart.on': "sí",
   'restart.off': "no",

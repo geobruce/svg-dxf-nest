@@ -1292,10 +1292,10 @@
     return { types, sheets, queue, instances, lookup, cfg, partItems, sheetDefs, seeds, counts };
   }
 
-  function start() {
+  function start(initial, checkedJob) {
     closeEditor();
     let job;
-    try { job = buildJob(); } catch (e) { toast(e.message); return; }
+    try { job = checkedJob || buildJob(); } catch (e) { toast(e.message); return; }
     abortRun();
     cancelDistribute();
     profStart();
@@ -1329,8 +1329,16 @@
     spawnWorkers(nWorkers);
     // start view: empty sheets and all parts; with sets, ask the first worker for them (it answers
     // before its first layout: messages are handled in order)
-    run.startUntil = performance.now() + START_HOLD;
-    drawStart(null);
+    if (initial) {
+      // Keep the accepted layout on screen and give it the first compaction.
+      run.pairStarted = true;
+      run.gaBest = initial.fitness;
+      run.compactQueue = initial;
+      offerBest(initial);
+    } else {
+      run.startUntil = performance.now() + START_HOLD;
+      drawStart(null);
+    }
     if (job.cfg.sets !== false && job.cfg.trueShape !== false && run.workers[0]) {
       const counts = new Array(job.types.length).fill(0);
       for (const i of job.instances) counts[i.t]++;
@@ -1587,7 +1595,7 @@
   // ---------- settings that only count when nesting starts again ----------
   /* While nesting runs, a change to such a setting (everything in the settings panel except the live view, SVG units,
    * merging, cut lines and export options; also the goal chips) pauses the search and shows an overlay on the view that
-   * lists what changed since the run started, with Restart (a new search with the new settings) or Keep (stay paused).
+   * lists what changed since the run started, with options to reuse the layout, start fresh or stay paused.
    * Further changes while it shows update the list; undoing every change hides it again (then Resume carries on). */
   var RESTART_SKIP = ['units', 'live', 'svgUnits', 'merge'].concat(CUT_FIELDS, OUTPUT_FIELDS);
   var restartRun = null; // (var: updateSteps runs before this line) the paused run the overlay is about
@@ -1609,12 +1617,24 @@
     if (el.tagName === 'SELECT') { const o = [...el.options].find((x) => x.value === String(v)); return o ? o.textContent.trim() : String(v); }
     return String(v);
   }
-  function hideRestart() { restartRun = null; $('restartOv').hidden = true; }
+  let restartCheck = null;
+  function cancelRestartCheck() {
+    if (restartCheck) restartCheck.terminate();
+    restartCheck = null;
+    $('btnRestartHere').disabled = false;
+    $('restartError').hidden = true;
+  }
+  function hideRestart() { cancelRestartCheck(); restartRun = null; $('restartOv').hidden = true; }
+  function workerChangeOnly(r) {
+    return r.sig === jobSig() && restartDiff(r.settingsAt).every(f => f === 'workers');
+  }
   function drawRestart() {
     const r = restartRun;
     if (!r) return;
     const diff = restartDiff(r.settingsAt);
     if (!diff.length) { hideRestart(); return; }
+    cancelRestartCheck();
+    $('btnRestartHere').disabled = !workerChangeOnly(r) && (!best || best.job !== r.job || r.partsSig !== partsSig());
     const ul = $('restartList');
     ul.textContent = '';
     for (const f of diff) {
@@ -1631,9 +1651,40 @@
       const r = run;
       pause();
       restartRun = r;
+    } else if (paused && paused.run.settingsAt && restartDiff(paused.run.settingsAt).length) {
+      restartRun = paused.run;
     }
     drawRestart();
   }
+  $('btnRestartHere').addEventListener('click', () => {
+    const r = restartRun;
+    if (!r || paused?.run !== r) return;
+    if (workerChangeOnly(r)) {
+      r.settingsAt.workers = settings.workers;
+      resume();
+      return;
+    }
+    if (!best || best.job !== r.job || r.partsSig !== partsSig()) return;
+    let job;
+    try { job = buildJob(); } catch (e) { toast(e.message); return; }
+    const sig = jobSig(), original = best.layout;
+    const w = restartCheck = new Worker('js/nest-worker.js');
+    $('btnRestartHere').disabled = true;
+    const finish = layout => {
+      if (w !== restartCheck) return;
+      cancelRestartCheck();
+      if (paused?.run !== r || best?.layout !== original || sig !== jobSig()) return;
+      if (!layout) { $('restartError').hidden = false; return; }
+      start(layout, job);
+    };
+    w.onerror = () => finish(null);
+    w.onmessage = ({ data }) => {
+      if (data.type === 'validated') finish(data.result);
+      if (data.type === 'error') finish(null);
+    };
+    const { types, sheets, cfg, counts, queue } = job;
+    w.postMessage({ type: 'validateStart', data: { types, sheets, cfg, counts }, queue, layout: original });
+  });
   $('btnRestartGo').addEventListener('click', () => { hideRestart(); paused = null; start(); });
   $('btnRestartKeep').addEventListener('click', hideRestart);
 
@@ -3695,6 +3746,7 @@
 
   function startOrResume() {
     if (items.some((x) => x.fresh)) { for (const x of items) delete x.fresh; renderLists(true); }
+    if (paused && restartDiff(paused.run.settingsAt).length) { restartNeeded(); return; }
     if (canResume()) resume(); else start();
   }
   $('btnStart').addEventListener('click', startOrResume);
@@ -3772,7 +3824,7 @@
   const EXAMPLES = {
     staircase: { file:'staircase.zip', archive:true, replace:true,
       sheets:[{w:3050,h:1525,qty:10}],
-      settings:withTested({workers:1,merge:true,spacing:2,margin:2,keepoutGap:2,placement:'gravity',
+      settings:withTested({merge:true,spacing:2,margin:2,keepoutGap:2,placement:'gravity',
         trueShape:true,partInPart:false,allowMirror:true,preRotate:true,geometrySeed:true,
         snug:false,sets:false,fillHoles:false,fillAngles:false,seedDrawn:false,patterns:false,
         separate:true,adaptive:true,debugMode:false}) },

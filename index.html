@@ -175,11 +175,13 @@
         </div>
         <div id="restartOv" class="restart-ov" hidden role="alertdialog" aria-labelledby="restartH" aria-describedby="restartP">
           <div class="restart-box">
-            <h2 id="restartH" data-i18n="restart.title">Settings changed: restart nesting</h2>
-            <p id="restartP" data-i18n="restart.body">These settings are only used when nesting starts again, so nesting is paused. The best layout so far is kept.</p>
+            <h2 id="restartH" data-i18n="restart.title">Settings changed</h2>
+            <p id="restartP" data-i18n="restart.body">Apply the new settings to the current layout or start a fresh search.</p>
+            <p id="restartError" role="alert" hidden data-i18n="restart.invalid">The current layout could not be verified with these settings. Change the settings or start from zero.</p>
             <ul id="restartList" class="restart-list"></ul>
             <div class="empty-btns">
-              <button id="btnRestartGo" class="primary" data-i18n="restart.go">↺ Restart nesting with the new settings</button>
+              <button id="btnRestartHere" class="primary" data-i18n="restart.here">Start from here</button>
+              <button id="btnRestartGo" class="ghost" data-i18n="restart.go">Start from zero</button>
               <button id="btnRestartKeep" class="ghost" data-i18n="restart.keep">Keep the paused result</button>
             </div>
           </div>

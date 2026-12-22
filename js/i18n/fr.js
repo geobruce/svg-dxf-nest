@@ -844,9 +844,11 @@ I18n.add('fr', {
   'ip.help.overlap': 'Des formes se chevauchent. Des pièces qui se chevauchent ne peuvent pas être coupées toutes les deux ; les fusionner en fait une seule pièce.',
 
   // settings changed while nesting (overlay on the view)
-  'restart.title': "Réglages modifiés : relancer l'imbrication",
-  'restart.body': "Ces réglages ne servent qu'au prochain lancement de l'imbrication, elle est donc en pause. La meilleure disposition trouvée est conservée.",
-  'restart.go': "↺ Relancer l'imbrication avec les nouveaux réglages",
+  'restart.title': "Réglages modifiés",
+  'restart.body': "Appliquez les nouveaux réglages à la disposition actuelle ou recommencez.",
+  'restart.here': "Repartir d’ici",
+  'restart.go': "Repartir de zéro",
+  'restart.invalid': "Impossible de valider la disposition actuelle avec ces réglages. Modifiez-les ou repartez de zéro.",
   'restart.keep': "Garder le résultat en pause",
   'restart.on': "activé",
   'restart.off': "désactivé",
