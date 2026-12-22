@@ -1,15 +1,15 @@
 # Nesting handoff
 
 Updated 2026-12-22. Initial design complete. Local branch nesting/four-way-compaction. No push requested.
-Latest verified rollback point: 220f2a5 (gap maps). Original pre-phase fallback 8b03acc.
+Latest verified rollback point: 5701555 (multi-sheet exchanges). Previous 220f2a5 (gap maps). Original pre-phase fallback 8b03acc.
 Use git log -8 --oneline and git status -sb first. A documentation commit may follow the latest code checkpoint. To compare safely use git worktree add --detach ../nest-compare <verified-hash>. Keep any uncommitted changes. Private input files are ignored and stay local. Leave unrelated examples/test_obj3.svg, examples/testobj1.dxf and examples/testobj2.dxf alone.
 
 ## Work queue
 
-1. In progress in js/nest-core.js set planning and test/pocket-assembly.test.js. Preassemble U-shaped parts with protruding fillers before placement. Preserve the fast initial search.
+1. Completed. js/nest-core.js creates U assemblies. js/search-lab.js tries them as secondary candidates after the primary seed. node test/pocket-assembly.test.js --stairs covers the private fixture. The real host type 6 paired with types 49 and 58. The observed standalone assembly produced 10 valid sheets and should never replace a better 9-sheet incumbent. Public eight-vertex U test and set tests passed.
 2. Completed and reviewed in js/separate.js gapMaps and test/gap-maps.test.js. Outline spans respect rotation, grain and allowed holes. Gap estimates rank candidates only. Tests passed: gap-maps, separate and separate-speed. Rank usable gaps by geometry and dimensions rather than gross area.
 3. Completed. Core, multi-exchange, four-way and separate tests passed. Deadline passed through the production repack caller. Changes in js/nest-core.js compact and test/multi-exchange.test.js. Exchange parts across multiple sheets with transactional validation.
-4. Design started in Separate.createDriver. Adapt strategy selection to measured outcomes by geometry type.
+4. In progress in Separate.createDriver. Adapt strategy selection to measured outcomes by geometry type.
 
 ## Continuation and checks
 

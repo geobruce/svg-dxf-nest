@@ -550,6 +550,16 @@
     }
   }
 
+  function pocketJob(data) {
+    return data.cfg.pocketAssembly !== false && data.types.some(t=>t.rings[0].length>=8) &&
+      data.types.some(t=>{
+        const r=t.rings[0];
+        if (r.length!==4 || t.rings.length!==1) return false;
+        const side=i=>Math.hypot(r[i][0]-r[1][0],r[i][1]-r[1][1]);
+        const a=side(0), b=side(2);
+        return Math.max(a,b)>=1.8*Math.min(a,b);
+      });
+  }
   function extend(Core,data,exact,layout,order,queue,deadline,improve) {
     let best=layout;
     const accept=v=>{
@@ -560,9 +570,22 @@
       }
     };
     const rails=data.types.filter(t=>t.rings[0].length>=10);
+    // A protruding filler needs room beyond the mouth of a U. Try these
+    // assemblies after streaming the original seed, within the extension budget.
+    if (data.cfg.pocketAssembly && pocketJob(data) && data.counts && Date.now()<deadline) {
+      const input=structuredClone({types:data.types,sheets:data.sheets,counts:data.counts,cfg:data.cfg});
+      Object.assign(input.cfg,{sets:true,setLevels:1,pairSingles:true,setBudget:240,placement:'box'});
+      for (const t of input.types) delete t._base;
+      const engine=Core.create({...input,pairProposals:true});
+      engine.setPlan(input.counts);
+      if (engine.stats.pocketAssemblies && Date.now()<deadline) {
+        const trial={...data,cfg:{...data.cfg,pairTimeMs:Math.min(2500,deadline-Date.now())}};
+        refinePairs(engine,exact,trial,order,queue,accept);
+      }
+    }
     if(data.cfg.interlock && rails.length>=2 && Date.now()<deadline) {
       const input=structuredClone({types:data.types,sheets:data.sheets,counts:data.counts,cfg:data.cfg});
-      Object.assign(input.cfg,{sets:true,setLevels:1,pairSingles:true,setBudget:360,placement:'box'});
+      Object.assign(input.cfg,{sets:true,setLevels:1,pairSingles:true,pocketAssembly:false,setBudget:360,placement:'box'});
       input.cfg.spacing+=0.012;
       input.cfg.margin+=0.01;
       for (const t of input.types) delete t._base;
@@ -633,7 +656,13 @@
             if (!boxes || result.fitness<boxes.fitness) boxes=result;
             if (Date.now()>=stop) break;
           }
-          if (boxes) return boxes;
+          if (boxes) {
+            if (boxes.sheets.length>1 && pocketJob(data) && Date.now()<deadline) {
+              const trial={...data,cfg:{...cfg,pocketAssembly:true,interlock:false,redistribute:false}};
+              return extend(Core,trial,exact,boxes,order,queue,deadline,improve);
+            }
+            return boxes;
+          }
         }
         let bestPair = refinePairs(paired,exact,data,order,queue,improve);
         if (cfg.pairPortfolio !== false && bestPair && Date.now()<deadline) {
@@ -668,10 +697,10 @@
           }
         }
         if (bestPair && cfg.pairPortfolio===undefined && cfg.placement==='gravity' &&
-            bestPair.sheets.length>1 && data.types.some(t=>t.rings[0].length>=10)) {
+            bestPair.sheets.length>1 && (pocketJob(data) || data.types.some(t=>t.rings[0].length>=10))) {
           // Stream the primary result first. Extra work is limited to this
           // experimental seed and cannot replace it with a wider last sheet.
-          const extra={...data,cfg:{...cfg,interlock:true,redistribute:true}};
+          const extra={...data,cfg:{...cfg,interlock:true,redistribute:true,pocketAssembly:pocketJob(data)}};
           return extend(Core,extra,exact,bestPair,order,queue,Date.now()+9000,improve);
         }
         return bestPair || standard();

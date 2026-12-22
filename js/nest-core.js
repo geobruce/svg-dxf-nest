@@ -1282,7 +1282,8 @@
     // (type numbers differ between workers: they depend on which plans a core made, in which order. sig names a set by its
     // contents, so a layout can travel; the same set asked for twice is one type)
     const setBySig = new Map();
-    function makeSet(parts, level) {
+    const POCKET_JOIN = 40; // microns to bridge rounding and conservative clearance
+    function makeSet(parts, level, join = 3) {
       const members = [], material = [], blocks = []; // blocks: the level-0 sets (hole fillings) inside, [{from, n, t}] in members
       for (const p of parts) {
         const B = p.o !== undefined ? prep(p.t, p.o) : prepAt(p.t, p.angle, p.flip);
@@ -1295,16 +1296,16 @@
         if (types[p.t].members) for (const m of types[p.t].members) members.push(Object.assign({ t: m.t }, memberPose(m, B.angle, B.flip, p.x, p.y)));
         else members.push({ t: p.t, angle: B.angle, flip: B.flip, x: p.x, y: p.y });
       }
-      const sig = (level || 0) + JSON.stringify(members.map((m) => [m.t, m.angle, m.flip ? 1 : 0, m.x, m.y]));
+      const sig = (level || 0) + (join === 3 ? '' : ':' + join) + JSON.stringify(members.map((m) => [m.t, m.angle, m.flip ? 1 : 0, m.x, m.y]));
       if (setBySig.has(sig)) return setBySig.get(sig);
-      // parts touch exactly: grow 3 microns so they join into one outline
-      let polys = polyTreeOf(offsetPaths(polyTreeOf(material).reduce((a, r) => a.concat(r), []), 3));
+      // Join parts into one conservative outline without changing their poses.
+      let polys = polyTreeOf(offsetPaths(polyTreeOf(material).reduce((a, r) => a.concat(r), []), join));
       if (polys.length !== 1) return null;
       let rings = polys[0];
       if (!cfg.partInPart) rings = [rings[0]];
       const flip = members.every((m) => setFlip(m.t));
       const t = types.length;
-      const ty = { rings: rings.map((r) => r.map((q) => [q.X / SCALE, q.Y / SCALE])), area: members.reduce((s, m) => s + (types[m.t].area || 0), 0), orient: { flip }, members, blocks, _base: rings, level: level || 0, sig };
+      const ty = { rings: rings.map((r) => r.map((q) => [q.X / SCALE, q.Y / SCALE])), area: members.reduce((s, m) => s + (types[m.t].area || 0), 0), orient: { flip }, members, blocks, _base: rings, level: level || 0, sig, pocketAssembly: join === POCKET_JOIN };
       types.push(ty);
       setBySig.set(sig, t);
       const options = GAh.symmetryOpts(cfg);
@@ -1970,6 +1971,129 @@
       }
       for (const p of solve((1<<ids.length)-1).list) p.gain+=10;
     }
+    // Find open, straight-sided recesses. The sides can terminate in rounded
+    // corners, so the back of the recess is measured across the filler slab.
+    function pocketSides(ring, swap) {
+      const points = swap ? ring.map(([x, y]) => [y, x]) : ring;
+      const walls = [];
+      for (let i = 0; i < points.length; i++) {
+        const [x, y] = points[i], [u, v] = points[(i + 1) % points.length];
+        if (Math.abs(x - u) <= 0.02 && Math.abs(y - v) >= 20) {
+          walls.push({ x: (x + u) / 2, lo: Math.min(y, v), hi: Math.max(y, v), dir: Math.sign(v - y) });
+        }
+      }
+      walls.sort((a, b) => (b.hi - b.lo) - (a.hi - a.lo));
+      walls.length = Math.min(walls.length, 48);
+      const sides = [];
+      for (const [i, a] of walls.entries()) for (let j = i + 1; j < walls.length; j++) {
+        const b = walls[j], lo = Math.max(a.lo, b.lo), hi = Math.min(a.hi, b.hi);
+        const left = Math.min(a.x, b.x), right = Math.max(a.x, b.x);
+        if (a.dir === b.dir || hi - lo < 20 || right - left < 10) continue;
+        const mid = (lo + hi) / 2;
+        if (Geo.pointInPolygon([(left + right) / 2, mid], points)) continue;
+        const blocked = points.some(([x, y], k) => {
+          const [u, v] = points[(k + 1) % points.length];
+          if ((y > mid) === (v > mid)) return false;
+          const at = x + (u - x) * ((mid - y) / (v - y));
+          return at > left + 0.02 && at < right - 0.02;
+        });
+        if (!blocked) sides.push({ left, right, lo, hi, points, swap });
+      }
+      return sides.sort((a, b) => (b.hi - b.lo) * (b.right - b.left) - (a.hi - a.lo) * (a.right - a.left)).slice(0, 24);
+    }
+
+    function pocketBack(points, left, right, dir, gap) {
+      let back = -Infinity;
+      for (let i = 0; i < points.length; i++) {
+        const [x, y] = points[i], [u, v] = points[(i + 1) % points.length];
+        const lo = Math.max(left - gap, Math.min(x, u)), hi = Math.min(right + gap, Math.max(x, u));
+        if (lo > hi) continue;
+        const reach = p => {
+          const d = Math.max(left - p, p - right, 0);
+          return Math.sqrt(Math.max(0, gap * gap - d * d));
+        };
+        if (x === u) {
+          back = Math.max(back, Math.max(dir * y, dir * v) + reach(x));
+          continue;
+        }
+        const slope = dir * (v - y) / (u - x);
+        const peak = gap * slope / Math.hypot(1, slope);
+        const clamp = p => Math.max(lo, Math.min(hi, p));
+        for (const p of [lo, hi, clamp(left + Math.min(0, peak)), clamp(right + Math.max(0, peak)), clamp(left), clamp(right)]) {
+          back = Math.max(back, dir * y + slope * (p - x) + reach(p));
+        }
+      }
+      return back;
+    }
+
+    function pocketAssemblies(cnt, add) {
+      const choices = cnt.flatMap((n, t) => n > 0 && t < nT0 && setEligible(t) ? [t] : []);
+      const rects = [];
+      for (const t of choices) {
+        const ring = types[t].rings[0];
+        if (ring.length !== 4 || types[t].rings.length !== 1) continue;
+        for (const o of plainOris(t)) {
+          const { angle, flip } = oris[t][o], a = angle * Math.PI / 180;
+          const b = outlineBounds(ring, Math.cos(a), Math.sin(a), flip);
+          const w = (b.maxX - b.minX) / SCALE, h = (b.maxY - b.minY) / SCALE;
+          if (Math.max(w, h) < 1.8 * Math.min(w, h) || w * h > Math.abs(Geo.area(ring)) * 1.00001) continue;
+          rects.push({ t, o, b, w, h });
+        }
+      }
+      if (!rects.length) return;
+      const gap = cfg.spacing + 0.003;
+      let work = 4000;
+      const hosts = choices.filter(t => types[t].rings[0].length >= 8)
+        .sort((a, b) => types[b].area - types[a].area).slice(0, 32);
+      for (const host of hosts) {
+        if (work <= 0) break;
+        const ring = types[host].rings[0], parts = [{ t: host, angle: 0, flip: false, x: 0, y: 0 }];
+        const placed = [];
+        for (const side of [...pocketSides(ring, false), ...pocketSides(ring, true)]) {
+          if (placed.length >= 3 || work <= 0) break;
+          const { left, right, swap } = side;
+          let best;
+          for (const r of rects) {
+            if (work <= 0) break;
+            const short = swap ? r.h : r.w, long = swap ? r.w : r.h;
+            if (short >= long || short + 2 * gap > right - left ||
+                placed.filter(p => p.t === r.t).length >= cnt[r.t]) continue;
+            const off = (left + right - short) / 2;
+            const cross = Math.round(off * SCALE - (swap ? r.b.minY : r.b.minX));
+            const crossLo = (cross + (swap ? r.b.minY : r.b.minX)) / SCALE;
+            work--;
+            for (const dir of [-1, 1]) {
+              const back = pocketBack(side.points, crossLo, crossLo + short, dir, gap);
+              const depth = (dir > 0 ? side.hi : -side.lo) - back;
+              if (!Number.isFinite(back) || depth < 0.2 * long || depth > 0.95 * long) continue;
+              const along = dir > 0 ? Math.ceil(back * SCALE - (swap ? r.b.minX : r.b.minY)) :
+                Math.floor(-back * SCALE - (swap ? r.b.maxX : r.b.maxY));
+              const x = swap ? along : cross, y = swap ? cross : along;
+              const { b } = r;
+              if (placed.some(p => p.x + p.b.maxX + gap * SCALE > x + b.minX &&
+                  x + b.maxX + gap * SCALE > p.x + p.b.minX &&
+                  p.y + p.b.maxY + gap * SCALE > y + b.minY && y + b.maxY + gap * SCALE > p.y + p.b.minY)) continue;
+              const score = depth * short;
+              if (!best || score > best.score) best = { ...r, x, y, score };
+            }
+          }
+          if (best) {
+            const member = { t: best.t, o: best.o, x: best.x, y: best.y };
+            if (makeSet([...parts, member], 1, POCKET_JOIN) !== null) {
+              parts.push(member);
+              placed.push(best);
+            }
+          }
+        }
+        if (!placed.length) continue;
+        const st = makeSet(parts, 1, POCKET_JOIN);
+        cnt[host]--;
+        for (const p of placed) cnt[p.t]--;
+        add(st, 1);
+        stats.pocketAssemblies = (stats.pocketAssemblies || 0) + 1;
+      }
+    }
+
     function setPlan(counts) {
       const key = counts.join(',');
       if (planCache.has(key)) return planCache.get(key);
@@ -2019,10 +2143,11 @@
         phaseOut({ phase: 'holes', done: true, blocks: nBlocks, parts: nIn });
       }
       phaseOut({ phase: 'sets' });
+      if (cfg.pocketAssembly && setsOn) pocketAssemblies(cnt, add);
       // 2. pairs that fill each other's space, then pairs of those (sets of sets)
       for (let round = 0; round < SET_LEVELS && budget.n > 0; round++) {
         const live = [];
-        for (let t = 0; t < cnt.length; t++) if (cnt[t] > 0 && setEligible(t)) live.push(t);
+        for (let t = 0; t < cnt.length; t++) if (cnt[t] > 0 && setEligible(t) && !types[t].pocketAssembly) live.push(t);
         // the biggest share of the material first; cross pairs among the first few only
         live.sort((x, y) => cnt[y] * infoOf(y).B.area - cnt[x] * infoOf(x).B.area);
         const pairs = cfg.pairSingles ? complementaryPairs(live,budget) : [];
@@ -2883,8 +3008,11 @@
       if (setBySig.has(p.gs)) return setBySig.get(p.gs);
       let t = null;
       try {
-        const parts = JSON.parse(p.gs.slice(p.gs.indexOf('['))).map((m) => ({ t: m[0], angle: m[1], flip: !!m[2], x: m[3], y: m[4] }));
-        if (parts.length > 1 && parts.every((m) => m.t >= 0 && m.t < nT0)) t = makeSet(parts, parseInt(p.gs, 10) || 0);
+        const start = p.gs.indexOf('[');
+        const [level, join] = p.gs.slice(0, start).split(':').map(Number);
+        const parts = JSON.parse(p.gs.slice(start)).map((m) => ({ t: m[0], angle: m[1], flip: !!m[2], x: m[3], y: m[4] }));
+        if (parts.length > 1 && parts.every((m) => m.t >= 0 && m.t < nT0))
+          t = makeSet(parts, level || 0, join === POCKET_JOIN ? POCKET_JOIN : 3);
       } catch (e) { t = null; }
       return t;
     }
