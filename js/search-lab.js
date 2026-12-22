@@ -125,10 +125,12 @@
       }
       const m = data.cfg.margin*1000;
       const shift = (lo,hi,size) => {
-        const min=Math.ceil(m-lo), max=Math.floor(size*1000-m-hi);
-        return min<=max ? Math.max(min,Math.min(0,max)) : 0;
+        // Ignore only floating point noise from exact quarter turns (in microns).
+        const min=Math.ceil(m-lo-1e-6), max=Math.floor(size*1000-m-hi+1e-6);
+        return min<=max ? Math.max(min,Math.min(0,max)) : null;
       };
       const dx=shift(left,right,sh.bbW), dy=shift(top,bottom,sh.bbH);
+      if (dx === null || dy === null) return null;
       for (const p of placements) { p.x+=dx; p.y+=dy; }
     }
     return exact.adoptLayout(sheets, [], queue);
@@ -616,7 +618,7 @@
         // Only this seed groups one-offs. Build it on demand, leaving all other workers free.
         const input = structuredClone({ types:data.types, sheets:data.sheets, cfg, counts:data.counts });
         Object.assign(input.cfg, { sets:true, setLevels:1, pairSingles:true, setBudget:240, placement:'box' });
-        const paired = Core.create({ ...input, labCache:shared });
+        const paired = Core.create({ ...input, labCache:shared, pairProposals:true });
         const deadline = Date.now()+(cfg.pairTimeMs ?? 19000);
         if (cfg.pairPortfolio!==false && cfg.placement==='gravity') {
           const pockets=data.types.some(t=>t.rings[0].length>4);
@@ -658,7 +660,7 @@
             if (pitchPairs && !pitched) {
               const input = structuredClone({types:data.types,sheets:data.sheets,counts:data.counts,cfg:paired.cfg});
               input.cfg.pitchPairs = true;
-              pitched = Core.create({...input,labCache:shared});
+              pitched = Core.create({...input,labCache:shared,pairProposals:true});
             }
             const previous = bestPair;
             refinePairs(pitchPairs ? pitched : paired,exact,trial,order,queue,offer);
@@ -687,6 +689,6 @@
     }
     return { evaluate, shared };
   }
-  root.SearchLab = { allocate, cache, clipper, evaluator, extend, rectangleSearch, blockSearch, packingBlocks, reserveColumn, packEnd, packEnvelope };
+  root.SearchLab = { allocate, cache, clipper, evaluator, verify, extend, rectangleSearch, blockSearch, packingBlocks, reserveColumn, packEnd, packEnvelope };
   if (typeof module !== 'undefined') module.exports = root.SearchLab;
 })(globalThis);

@@ -336,6 +336,16 @@
       a = Math.round(a * 1e9) / 1e9;
       return a >= 360 ? 0 : a;
     }
+    function outlineBounds(ring, c, s, flip) {
+      let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+      for (const [x, y] of ring) {
+        const px = flip ? -x : x;
+        const X = (px * c - y * s) * SCALE, Y = (px * s + y * c) * SCALE;
+        minX = Math.min(minX, X); maxX = Math.max(maxX, X);
+        minY = Math.min(minY, Y); maxY = Math.max(maxY, Y);
+      }
+      return { minX, minY, maxX, maxY };
+    }
     function prepAt(t, angle, flip) {
       angle = canonAngle(t, angle);
       flip = !!flip;
@@ -408,7 +418,8 @@
       const bb = pathsBBox(rings.length ? rings : paths);
       const isRect = polys.length === 1 && polys[0].length === 1 && polys[0][0].length === 4 &&
         Math.abs(pathArea(polys[0][0]) - (bb.maxX - bb.minX) * (bb.maxY - bb.minY)) < 1;
-      s = { polys, rings, bb, isRect, area: sh.area * SCALE * SCALE, w: (sh.bbW || 1) * SCALE, h: (sh.bbH || 1) * SCALE };
+      const rawBounds = isRect ? outlineBounds(sh.rings.flat(), 1, 0, false) : null;
+      s = { polys, rings, bb, isRect, rawBounds, area: sh.area * SCALE * SCALE, w: (sh.bbW || 1) * SCALE, h: (sh.bbH || 1) * SCALE };
       sheetPrepCache.set(si, s);
       return s;
     }
@@ -620,8 +631,27 @@
       const S = prepSheet(si);
       if (!S.rings.length) res = [];
       else if (S.isRect) {
-        const x0 = S.bb.minX - B.bb.minX - EPS, x1 = S.bb.maxX - B.bb.maxX + EPS;
-        const y0 = S.bb.minY - B.bb.minY - EPS, y1 = S.bb.maxY - B.bb.maxY + EPS;
+        let x0 = S.bb.minX - B.bb.minX - EPS, x1 = S.bb.maxX - B.bb.maxX + EPS;
+        let y0 = S.bb.minY - B.bb.minY - EPS, y1 = S.bb.maxY - B.bb.maxY + EPS;
+        // The paired search generates proposals only. Its verifier realigns
+        // whole sheets using original outlines before exact adoption.
+        if (!data.pairProposals) {
+          if (!B.rawBounds) {
+            const a = B.angle * Math.PI / 180;
+            B.rawBounds = outlineBounds(types[B.t].rings[0], Math.cos(a), Math.sin(a), B.flip);
+          }
+          const raw = B.rawBounds, stock = S.rawBounds, m = cfg.margin * SCALE;
+          const left = stock.minX + m - raw.minX, right = stock.maxX - m - raw.maxX;
+          const bottom = stock.minY + m - raw.minY, top = stock.maxY - m - raw.maxY;
+          // Rounded offset arcs can understate the actual extent at an oblique angle.
+          // An exact-fit axis keeps its EPS-wide clipping region.
+          if (Math.abs(right - left) > 1e-6) {
+            x0 = Math.max(x0, Math.ceil(left)); x1 = Math.min(x1, Math.floor(right));
+          }
+          if (Math.abs(top - bottom) > 1e-6) {
+            y0 = Math.max(y0, Math.ceil(bottom)); y1 = Math.min(y1, Math.floor(top));
+          }
+        }
         res = (x1 <= x0 || y1 <= y0) ? [] : [[{ X: x0, Y: y0 }, { X: x1, Y: y0 }, { X: x1, Y: y1 }, { X: x0, Y: y1 }]];
       } else if (S.bb.maxX - S.bb.minX < B.bb.maxX - B.bb.minX || S.bb.maxY - S.bb.minY < B.bb.maxY - B.bb.minY) {
         res = [];

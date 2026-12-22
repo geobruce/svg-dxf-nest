@@ -123,6 +123,20 @@ const flatten = (layout) => [].concat(...layout.sheets.map((s) => s.placements))
   assert(!reject.ok && !reject.error);
 }
 {
+  // Both preferred groups have failed. The next ranked pair can still repack.
+  const J = mkJob([type([rect(30, 55)])], [4], [{ w: 110, h: 100 }], [0, 0, 0, 0], { sets: false });
+  const job = bridgeJob(J);
+  const layout = layoutOf([0, 1, 2, 3].map(id => sheetOf(0, [pl(id, 0, 6, 6)])));
+  const messages = [];
+  const driver = Sep.createDriver(job, { best: () => ({ layout }), cap: () => 2,
+    post: (_, message) => messages.push(message), seed: () => 123 });
+  Sep.report(driver.memory, { key: 'repack:0,1,3' }, false);
+  Sep.report(driver.memory, { key: 'repack:0,1,2,3' }, false);
+  driver.pump([{ busy: false }, { busy: false }]);
+  assert.deepStrictEqual(messages.filter(({ task }) => task.kind === 'repack').map(({ task }) => task.indices),
+    [[0, 2, 3]]);
+}
+{
   const J = mkJob([type([rect(100, 100)]), type([rect(40, 40)])], [4, 4], [{ w: 300, h: 200 }], [0, 0, 0, 0, 0]);
   const sheets = [0, 1, 2, 3].map(id => sheetOf(0, [pl(id, 0, 5, 5)]));
   sheets.push(sheetOf(0, [4, 5, 6, 7].map(id => pl(id, 1, 5 + (id - 4) * 50, 5))));

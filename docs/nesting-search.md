@@ -307,3 +307,37 @@ in the previous paired layout. That leaves a 321.377 mm strip before
 allowances for cutting it free. All 102 instances passed with a minimum
 gap of 2 mm. Eight global repair attempts on each of the two nine-sheet
 layouts did not produce eight sheets. Feasibility remains unknown.
+
+
+## Adaptive worker limits
+
+Maximum workers covers both nesting and Sparrow search workers. Separation
+shares the nesting pool. The effective limit also respects the number of
+logical cores reported by the browser. At 10,000 or more input part vertices
+across distinct types, the limit is four because each worker owns geometry
+caches. This is a conservative estimate based on drawing complexity.
+
+With adaptive scheduling enabled, preparation and the paired opening search
+start with one worker. The opening search releases its priority when it
+reduces the sheet count, finishes, or reaches 12 seconds. Ordinary search
+can grow to two workers before the first layout and four after four seconds
+or a layout. After eight seconds without a better layout, the scheduler
+can ramp up to the effective limit. It adds at most one slot per half-second
+tick. Busy workers finish their current task before handing the slot back.
+The status display shows active search workers and the effective limit.
+
+## Local CutNest regression runs
+
+The trial drawings are local inputs in `debug/cutnest-trials/` (01 through 05)
+and `debug/cutnest-trials-2/` (06 onward). Run `npm run test:cutnest` for a
+fixed area-sorted placement and `npm run test:cutnest:portfolio` for a fresh
+search with a two-second target per drawing. The latter can run longer
+while a geometry operation finishes. Each case runs in a separate process.
+
+Both commands check IDs, quantities and original outlines with no added
+validation tolerance. They emit one JSON record per trial, including
+sheet count and final used width. Missing drawings, invalid placements,
+timeouts and unplaced parts produce a nonzero exit. The default list covers
+01 through 19. Select a subset with `node tools/cutnest-baseline.js 03,10,11 --portfolio`.
+Neither run uses saved layouts as starting positions. Test the browser
+scheduler separately with the staircase example.

@@ -5,6 +5,17 @@ let bad = 0;
 const check = (ok, ...a) => { if (!ok) { bad++; console.log('FAIL', ...a); } return ok; };
 const sum = (t) => Object.values(t).reduce((a, b) => a + b, 0);
 {
+  const budget = Allocator.phaseBudget;
+  check(budget(8, { preparing: true, stalled: true }) === 1, 'preparing uses one worker');
+  check(budget(8, { paired: true, stalled: true }) === 1, 'paired work uses one worker');
+  check(budget(8, { elapsedMs: 0 }) === 2, 'before layout starts with at most two');
+  check(budget(8, { elapsedMs: 4000 }) === 4, 'long preparation allows four');
+  check(budget(8, { hasLayout: true }) === 4, 'layout phase allows four');
+  check(budget(8, { stalled: true }) === 8, 'stalled phase may use maximum');
+  check(budget(8, { stalled: true, previous: 3 }) === 4, 'grows by one per tick');
+  check(budget(3, { stalled: true }) === 3, 'never exceeds maximum');
+}
+{
   const A = Allocator.create({ techs: ['search', 'separate', 'sparrow'], total: 8, now: 0 });
   check(A.update(0).search === 8, 'search builds the first layout');
   A.start(100, { sheets: Array(5).fill({ placements: Array(4) }), unplaced: [] });

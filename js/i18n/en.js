@@ -163,7 +163,8 @@ I18n.add('en', {
   'steps.opt.edgeMatch': 'Turn parts to match edges of placed parts',
   'steps.opt.edgeMatch.note': '(slower)',
   'steps.opt.edgeMatch.title': 'Also try turning a part so one of its long edges sits flush against a free edge of a part already placed, at any angle. Helps slanted parts pack against each other; slower.',
-  'steps.opt.workers': 'Threads (workers)',
+  'steps.opt.workers': 'Maximum workers',
+  'steps.opt.workers.hint': 'Scheduling adapts by phase and may use fewer based on available memory.',
   'steps.opt.population': 'Population',
   'steps.opt.mutation': 'Mutation rate',
   'steps.opt.tolerance': 'Curve tolerance',
@@ -242,6 +243,7 @@ I18n.add('en', {
 
   // main view
   'stats.gen': 'Generation',
+  'stats.workers': 'Workers / limit',
   'stats.eval': 'Layouts tried',
   'stats.placed': 'Parts placed',
   'stats.sheets': 'Sheets used',
@@ -616,7 +618,6 @@ I18n.add('en', {
   'ex.opt.slanted': 'Slanted plates (edge alignment)',
   'ex.opt.chairLegs': 'Chair legs (mirrored parts)',
   'ex.opt.jigsaw': 'Jigsaw coasters (snug fits)',
-  'toast.workerMemory': 'Detailed drawing. Using 4 workers to limit memory use.',
   'ex.opt.staircase': 'Staircase (102 parts)',
   'ex.opt.meccano': 'Meccano plates (DXF)',
   'ex.opt.meccano50': 'Meccano challenge: 50 plates on one sheet',

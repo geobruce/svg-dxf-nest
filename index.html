@@ -154,6 +154,7 @@
         <svg id="view" xmlns="http://www.w3.org/2000/svg"><defs id="defs"></defs><g id="scene"></g></svg>
         <div id="stats" class="stats" hidden>
           <div><span data-i18n="stats.gen">Generation</span><b id="stGen">0</b></div>
+          <div><span data-i18n="stats.workers">Active / limit</span><b id="stWorkers">0</b></div>
           <div><span data-i18n="stats.eval">Layouts tried</span><b id="stEval">0</b></div>
           <div><span data-i18n="stats.placed">Parts placed</span><b id="stPlaced">–</b></div>
           <div><span data-i18n="stats.sheets">Sheets used</span><b id="stSheets">–</b></div>
@@ -295,7 +296,8 @@
             <label class="check" title="Besides the rotation steps, also try the angles that turn a long straight edge of the part (on its outline's convex hull) parallel to a rotation step. Helps triangles and parts drawn at odd angles." data-i18n-title="steps.opt.edgeAlign.title"><input id="edgeAlign" type="checkbox"> <span data-i18n="steps.opt.edgeAlign">Align part edges to the rotation steps</span></label>
             <label class="check" title="Parts drawn at an angle are first turned to the angle with the smallest bounding box; the rotation steps are tried from there as well as from the drawn angle. Only for parts that may rotate freely (no grain, no own rotation setting)." data-i18n-title="steps.opt.preRotate.title"><input id="preRotate" type="checkbox"> <span data-i18n="steps.opt.preRotate">Also try parts turned to their smallest box</span></label>
             <label class="check" title="Also try turning a part so one of its long edges sits flush against a free edge of a part already placed, at any angle. Helps slanted parts pack against each other; slower." data-i18n-title="steps.opt.edgeMatch.title"><input id="edgeMatch" type="checkbox"> <span data-i18n="steps.opt.edgeMatch">Turn parts to match edges of placed parts</span> <span class="muted" data-i18n="steps.opt.edgeMatch.note">(slower)</span></label>
-            <label data-i18n="steps.opt.workers">Threads (workers)<input id="workers" type="number" min="1" max="64" step="1"></label>
+            <label data-i18n="steps.opt.workers">Maximum workers<input id="workers" type="number" min="1" max="64" step="1"></label>
+            <p class="hint" data-i18n="steps.opt.workers.hint">Maximum workers. Scheduling adapts by phase and may use fewer based on available memory.</p>
             <label data-i18n="steps.opt.population">Population<input id="population" type="number" min="2" max="200" step="1"></label>
             <label data-i18n="steps.opt.mutation">Mutation rate <span class="unit">%</span><input id="mutation" type="number" min="0" max="100" step="1"></label>
             <label data-i18n="steps.opt.svgUnits">Unitless SVG units

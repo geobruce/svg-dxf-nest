@@ -1228,9 +1228,21 @@
       g.rank = g.area / capacity + 0.6 * cost;
     }
     loads.sort((a, b) => a.rank - b.rank);
-    for (const count of [2, 3]) {
-      if (loads.length < count) continue;
-      const group = loads.slice(0, count);
+    // Keep the preferred pair and triple first. Then try the remaining
+    // pairs and triples among the six highest-ranked donors.
+    const donors = loads.slice(0, 6);
+    const groups = [2, 3].filter(count => donors.length >= count).map(count => donors.slice(0, count));
+    const alternativeTriples = [];
+    for (let a = 0; a < donors.length; a++) {
+      for (let b = a + 1; b < donors.length; b++) {
+        if (b !== 1) groups.push([donors[a], donors[b]]);
+        for (let c = b + 1; c < donors.length; c++) {
+          if (c !== 2) alternativeTriples.push([donors[a], donors[b], donors[c]]);
+        }
+      }
+    }
+    for (const group of groups.concat(alternativeTriples)) {
+      const count = group.length;
       if (extra.area + sumArea(group) > capacity * count * 0.9) continue;
       const indices = group.map(g => g.k).concat(last);
       const ids = indices.flatMap(k => layout.sheets[k].placements.map(p => p.id));

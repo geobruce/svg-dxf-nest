@@ -6,6 +6,17 @@ const Bench = require('../tools/sparrow-bench');
 const rect = (w,h) => [[0,0],[w,0],[w,h],[0,h]];
 const poly = r => r.map(([X,Y])=>({X,Y}));
 async function main() {
+  // A proposal can graze one edge and be translated, but cannot violate both.
+  const proposal = (width, angle = 0) => {
+    const data = { cfg:{margin:2}, types:[{rings:[rect(width,10)]}],
+      sheets:[{bbW:100,bbH:100,rings:[rect(100,100)]}] };
+    const placement = {id:0,t:0,angle,flip:false,xi:1996,yi:2000};
+    return Lab.verify({adoptLayout: ss => ss[0].placements[0]},
+      {sheets:[{si:0,placements:[placement]}]}, [0], data);
+  };
+  assert.equal(proposal(96.008), null);
+  assert.equal(proposal(96).x, 2000);
+  assert.equal(proposal(96,90).y, 2000);
   const clip = await Lab.clipper();
   const a = poly(rect(90,80)), b = poly(rect(50,80));
   const area = paths => paths.reduce((acc,p)=>acc+p.reduce((s,q,i)=>{

@@ -80,7 +80,7 @@
     };
     A.rate = (t) => { const s = S.get(t); return s ? s.gain / (s.ts + PRIOR) : 0; };
     A.setTechs = (list) => { techs = list.slice(); for (const t of techs) state(t, last); };
-    A.setTotal = (n) => { total = Math.max(1, n | 0); };
+    A.setTotal = (n) => { total = Math.max(1, n | 0); lastUpdate = -Infinity; };
     A.average = (now) => { const out = {}, el = Math.max(1, now - t0); for (const t of techs) out[t] = state(t, now).spent / el; return out; };
     A.targets = () => Object.assign({}, targets);
     A.update = (now, work) => {
@@ -165,7 +165,14 @@
     const sep = hasSep ? Math.ceil(over / 2) : 0;
     return Object.assign({}, T, { sparrow: max, separate: (T.separate || 0) + sep, search: (T.search || 0) + over - sep });
   }
-  const Allocator = { capSparrow, create, maxRun, HALF_LIFE, STALL, WARM, STEP_MS };
+  function phaseBudget(max, phase) {
+    max = Math.max(1, max | 0);
+    const p = phase || {};
+    let target = p.preparing || p.paired ? 1 : p.stalled ? max : p.hasLayout ? Math.min(4, max) : Math.min(p.elapsedMs >= 4000 ? 4 : 2, max);
+    if (p.previous != null && target > p.previous) target = p.previous + 1;
+    return Math.max(1, Math.min(max, target));
+  }
+  const Allocator = { capSparrow, create, maxRun, phaseBudget, HALF_LIFE, STALL, WARM, STEP_MS };
   root.Allocator = Allocator;
   if (typeof module !== 'undefined' && module.exports) module.exports = Allocator;
 })(typeof self !== 'undefined' ? self : globalThis);

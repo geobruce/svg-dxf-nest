@@ -1297,11 +1297,8 @@
   function workerCount(job) {
     const requested = Math.max(1, Math.min(64, settings.workers | 0));
     const vertices = job.types.reduce((n,t) => n + t.rings.reduce((m,r) => m + r.length, 0), 0);
-    if (requested > 4 && vertices >= 10000) {
-      toast(T('toast.workerMemory'));
-      return 4;
-    }
-    return requested;
+    const memoryLimit = vertices >= 10000 ? 4 : 64;
+    return Math.min(requested, memoryLimit, cores);
   }
   function start(initial, checkedJob) {
     closeEditor();
@@ -1369,7 +1366,7 @@
     updateDistribute();
     $('stats').hidden = false; $('empty').hidden = true;
     run.timer = setInterval(tick, 500);
-    setStatus(() => T('status.nesting', { parts: T('n.parts', { n: job.instances.length }), threads: T('n.threads', { n: nWorkers }) }));
+    setStatus(() => T('status.nesting', { parts: T('n.parts', { n: job.instances.length }), threads: T('n.threads', { n: run ? run.workers.length + run.spW.length : nWorkers }) }));
     actNote('log.started', { parts: job.instances.length, sheets: job.queue.length, threads: nWorkers });
     pump();
   }
@@ -1415,19 +1412,22 @@
     w.onerror = (e) => { if (!run || !run.workers.includes(w)) return; console.error(e); toast(T('toast.workerError', { msg: e.message || T('toast.seeConsole') })); };
     w.postMessage({ type: 'init', data: w.index ? data : Object.assign({ tellHoles: true }, data) }); // (they all fill the same holes: one tells how far it is)
     run.workers.push(w);
+    if (run.holePlan) w.postMessage(run.holePlan);
   }
   function spawnWorkers(n) {
     const job = run.job, data = nestData();
+    run.holePlan = null;
     run.threads = n; run.spIdle = null; run.planPending = false;
     run.workers = []; run.spW = [];
     const k = sparrowThreads(job, n);
     if (run.alloc !== undefined && !(window.Allocator && job.cfg.adaptive !== false)) run.alloc = null;
     if (window.Allocator && job.cfg.adaptive !== false) { // adaptive threads (js/allocator.js): every thread is a nesting worker, sparrow's own workers come when it is given threads
-      for (let i = 0; i < n; i++) addNestWorker(data);
+      run.budget = 1;
+      addNestWorker(data);
       run.sp = k ? SparrowBridge.createDriver(job, sparrowHooks()) : null;
       run.sep = window.Separate && !Separate.usable(job) ? Separate.createDriver(job, sepHooks()) : null;
-      run.spMax = Math.max(1, Math.floor(n * 0.6)); run.targets = { search: n, separate: 0, sparrow: 0 };
-      run.alloc = Allocator.create({ techs: techsNow(), total: n, now: performance.now() });
+      run.spMax = Math.max(1, Math.floor(n * 0.6)); run.targets = { search: 1, separate: 0, sparrow: 0 };
+      run.alloc = Allocator.create({ techs: techsNow(), total: run.budget, now: performance.now() });
       if (debugOn()) { Profiler.wrap(run.alloc, 'update', 'allocator.update'); Profiler.wrap(run.alloc, 'sample', 'allocator.sample'); }
       if (best && !best.stale && best.job === run.job) run.alloc.start(performance.now());
       return;
@@ -1454,7 +1454,7 @@
   // all workers of a run, nesting and sparrow
   function stopWorkers(r) {
     for (const w of r.workers) w.terminate();
-    for (const w of r.spW || []) w.terminate();
+    for (const w of r.spW || []) { clearTimeout(w.loadTimer); w.terminate(); }
     r.spW = []; r.sp = null; r.sep = null;
   }
 
@@ -1592,7 +1592,7 @@
     run.timer = setInterval(tick, 500);
     const nInst = run.job.instances.length;
     actNote('log.resumed');
-    setStatus(() => T('status.resumed', { parts: T('n.parts', { n: nInst }), threads: T('n.threads', { n: nWorkers }) }));
+    setStatus(() => T('status.resumed', { parts: T('n.parts', { n: nInst }), threads: T('n.threads', { n: run ? run.workers.length + run.spW.length : nWorkers }) }));
     pump();
   }
   // "New run": throw the paused search away and start from scratch
@@ -1779,6 +1779,7 @@
   // Start / Resume / Pause / New run buttons: Resume only while the paused search still matches the job
   function setRunUI() {
     const running = !!run, can = canResume();
+    if (!running) $('stWorkers').textContent = '0';
     for (const id of ['btnStart', 'btnStart2']) { const b = $(id); b.hidden = running; b.textContent = can ? T('btn.resume') : paused ? T('btn.startShort') : T('btn.start'); }
     for (const id of ['btnStop', 'btnStop2']) { const b = $(id); b.hidden = !running; b.textContent = T('btn.pause'); b.title = T('btn.pause.title'); }
     for (const id of ['btnNewRun', 'btnNewRun2']) $(id).hidden = running || !can;
@@ -1829,10 +1830,11 @@
 
   function pump() {
     if (!run || run.waitPat) return;
+    if (run.alloc) resizePools();
     const pop = run.ga.population;
     // Give the paired seed a short head start. Other workers can initialise
     // and receive the shared hole plan without competing on full evaluations.
-    if (!run.pairStarted && run.workers.length > 1 && !run.evaluated &&
+    if (!run.pairStarted && run.threads > 1 && !run.evaluated &&
         pop.some(p => p.pair && p.fitness === undefined) && run.job.cfg.trueShape) {
       run.pairStarted = true;
       run.pairUntil = performance.now() + 12000;
@@ -1858,7 +1860,7 @@
     let room = run.alloc ? (run.targets.search | 0) - run.workers.filter((x) => x.busy && !x.sep).length : Infinity;
     // compaction of the newest GA best gets priority on one worker
     if (!run.pairUntil && run.compactQueue && !run.compacting) {
-      const w = room > 0 ? run.workers.find((x) => !x.busy) : null;
+      const w = room > 0 ? run.workers.find((x) => !x.busy && !x.draining) : null;
       if (w) {
         room--;
         w.busy = true; run.compacting = true; w.compacting = true; run.compImproved = false;
@@ -1868,9 +1870,9 @@
         w.postMessage({ type: 'compact', job: ++run.jobSeq, layout, sheetQueue: run.job.queue, budget: Math.min(10000, 1500 + 60 * n) });
       }
     }
-    if (!run.pairUntil && run.sep) run.sep.pump(run.workers); // (tasks of overlap and separate take free workers, up to half of them, when the search is quiet)
+    if (!run.pairUntil && run.sep) run.sep.pump(run.workers.filter(w => !w.draining || w.busy)); // (tasks of overlap and separate take free workers, up to half of them, when the search is quiet)
     for (const w of run.workers) {
-      if (w.busy) continue;
+      if (w.busy || w.draining) continue;
       if (room <= 0 || (run.pairUntil && w.index !== 0)) break;
       // the first worker makes the hole plan and hands it to the others (setHoles): until then they would only make the same one,
       // so they only take the drawn layout (its other parts make a plan of their own)
@@ -1920,7 +1922,10 @@
     }
     if (m.type === 'plan') {
       run.planPending = false;
-      if (m.holes) for (const x of run.workers) if (x !== w) x.postMessage({ type: 'setHoles', counts: m.counts, holes: m.holes });
+      if (m.holes) {
+        run.holePlan = { type: 'setHoles', counts: m.counts, holes: m.holes };
+        for (const x of run.workers) if (x !== w) x.postMessage(run.holePlan);
+      }
       pump();
       actLane('prepare', null);
       actPatterns();
@@ -1996,17 +2001,46 @@
     if (!r.alloc || run !== r) return 0;
     return Allocator.maxRun(r.alloc, r.targets);
   }
+  // Search and separation share one pool. Sparrow has its own WebAssembly
+  // workers. Count both pools, including loading workers, against one ceiling.
+  function resizePools() {
+    const sparrow = run.sp ? run.targets.sparrow : 0;
+    const search = run.budget - sparrow;
+    function trim(pool, keep) {
+      // Preserve indices and never interrupt a task. Surplus busy workers
+      // retire on a later tick, before their slots can be reused.
+      while (pool.length > keep && !pool[pool.length - 1].busy) {
+        const w = pool.pop();
+        clearTimeout(w.loadTimer);
+        w.terminate();
+      }
+    }
+    trim(run.spW, sparrow);
+    trim(run.workers, search);
+    for (const w of run.workers) w.draining = w.index >= search;
+    let room = run.budget - run.workers.length - run.spW.length;
+    if (room > 0 && run.workers.length < search) {
+      const data = nestData();
+      while (room > 0 && run.workers.length < search) { addNestWorker(data); room--; }
+    }
+    if (room > 0 && run.spW.length < sparrow) addSparrowWorkers(Math.min(room, sparrow - run.spW.length));
+  }
   function allocTick() {
     const A = run && run.alloc;
     if (!A || run.waitPat) return;
     const now = performance.now();
     syncTechs();
     A.sample(now, { search: run.workers.filter((w) => w.busy && !w.sep).length, separate: run.workers.filter((w) => w.sep).length, sparrow: run.spW.filter((w) => w.busy).length });
-    const work = { separate: !!run.sep && run.sep.hasWork(run.workers), sparrow: !!run.sp && (run.spW.length === 0 || run.sp.mode === 'single' || run.sp.waiting(run.spW)) };
+    const work = { separate: !!run.sep && run.sep.hasWork(run.workers), sparrow: !!run.sp && (run.sp.mode === 'single' || run.sp.waiting(run.spW)) };
+    const hasLayout = sparrowCanStart();
+    const next = Allocator.phaseBudget(run.threads, {
+      preparing: run.planPending, paired: !!run.pairUntil, hasLayout,
+      stalled: hasLayout && now - run.bestAt >= 8000, elapsedMs: now - run.t0, previous: run.budget
+    });
+    if (next !== run.budget) { run.budget = next; A.setTotal(next); }
+    if (next === 1) work.sparrow = false;
     const T = A.update(now, work);
-    run.targets = Allocator.capSparrow(Object.assign({ search: 0, separate: 0, sparrow: 0 }, T), run.spMax, work.separate);
-    const want = Math.min(run.spMax, run.targets.sparrow);
-    if (run.sp) { while (run.spW.length < want) addSparrowWorkers(1); }
+    run.targets = Allocator.capSparrow(Object.assign({ search: 0, separate: 0, sparrow: 0 }, T), Math.min(run.spMax, next - 1), work.separate);
     if (run.act) run.act.set('threads', { key: 'act.threads', params: { search: run.targets.search, separate: run.sep ? run.targets.separate : null, sparrow: run.sp ? run.targets.sparrow : null } });
     pump();
   }
@@ -2071,13 +2105,13 @@
     };
   }
   // a worker is solving, or has work to start (a trivial search waits for that)
-  const sparrowWaiting = () => !!run.sp && (run.alloc ? run.spW.length === 0 || run.sp.waiting(run.spW) : run.spW.length > 0 && run.sp.waiting(run.spW));
+  const sparrowWaiting = () => !!run.sp && (run.alloc ? (run.sp.mode === 'single' && !run.spW.length) || run.sp.waiting(run.spW) : run.spW.length > 0 && run.sp.waiting(run.spW));
   function pumpSparrow() {
     if (run.pairUntil || !run.sp || !run.spW.length) return;
     if (!run.alloc) { run.sp.pump(run.spW); return; }
     // adaptive: the busy workers and as many free ones as sparrow may use now
     let room = (run.targets.sparrow | 0) - run.spW.filter((w) => w.busy).length;
-    run.sp.pump(run.spW.filter((w) => w.busy || !w.ready || room-- > 0));
+    run.sp.pump(run.spW.filter((w) => w.busy || (w.index < run.targets.sparrow && (!w.ready || room-- > 0))));
   }
   function onSparrowMessage(w, m) {
     if (!run || !run.spW.includes(w)) return; // of an earlier run or job
@@ -2111,7 +2145,7 @@
   const tick = () => {
     updateStats(); actSearch(); allocTick(); if (run && run.sp && run.spW.length) pumpSparrow();
     if (run && run.pairUntil && performance.now() >= run.pairUntil) pump();
-    if (run && !run.pairUntil && run.sep && !run.waitPat) run.sep.pump(run.workers);
+    if (run && !run.alloc && !run.pairUntil && run.sep && !run.waitPat) run.sep.pump(run.workers);
     if (run && run.spIdle && best && !best.stale && best.job === run.job && performance.now() - run.spIdle.at > 5000 && layoutSig(best.layout) !== run.spIdle.sig) restartSparrow();
     if (run && run.sp && statusFn && statusFn === bestStatus) { const t = statusFn(); if ($('status').textContent !== t) $('status').title = $('status').textContent = t; }
   }; // (sparrow's idle time is watched here too)
@@ -2347,6 +2381,8 @@
 
   function updateStats() {
     if (!run) return;
+    const active = run.workers.filter(w => w.busy).length + run.spW.filter(w => w.busy).length;
+    $('stWorkers').textContent = Math.max(active, run.waitPat || run.planPending ? 1 : 0) + ' / ' + run.threads;
     $('stGen').textContent = run.ga.generation + 1;
     $('stEval').textContent = run.evaluated;
     $('stTime').textContent = fmtTime((performance.now() - run.t0) / 1000);
@@ -3367,7 +3403,7 @@
     const pop = r.ga.population, lookup = r.job.lookup, pl = r.job.cfg.placement, total = r.job.instances.length;
     const done = pop.filter((p) => p.fitness !== undefined && p.layout);
     const win = done.reduce((m, p) => (!m || p.fitness < m.fitness ? p : m), null);
-    const state = r === run ? T('grid.state.running', { threads: r.workers.length }) : T('grid.state.paused');
+    const state = r === run ? T('grid.state.running', { threads: r.workers.length + r.spW.length }) : T('grid.state.paused');
     $('gridHead').textContent = T('grid.title', { gen: r.ga.generation + 1, n: pop.length, state });
     if (body.children.length !== pop.length || body.firstChild.tagName !== 'FIGURE') {
       body.textContent = '';
