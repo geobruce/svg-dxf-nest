@@ -1297,7 +1297,10 @@
   function workerCount(job) {
     const requested = Math.max(1, Math.min(64, settings.workers | 0));
     const vertices = job.types.reduce((n,t) => n + t.rings.reduce((m,r) => m + r.length, 0), 0);
-    const memoryLimit = vertices >= 10000 ? 4 : 64;
+    // Detailed drawings: each worker holds its own geometry, about 300 MB on the 102-part staircase. 8 workers peaked at 2.4 GB
+    // and gave the best offcut in a 90 s test; 16 reached 4.7 GB (near a tab's limit) without a better result. Browsers that report
+    // less memory (navigator.deviceMemory, or none, as in Firefox) keep 4.
+    const memoryLimit = vertices >= 10000 ? ((navigator.deviceMemory || 0) >= 8 ? 8 : 4) : 64;
     return Math.min(requested, memoryLimit, cores);
   }
   function start(initial, checkedJob) {

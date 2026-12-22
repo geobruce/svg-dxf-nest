@@ -41,3 +41,11 @@ The four features were developed in parallel and landed in order 2, 3, 1, 4. Eac
 
 No unfinished phase. To continue, read this file first, run git status -sb and compare git log -8 --oneline. For a fresh preview, serve a localhost-only snapshot of index.html, js, css, lib and examples/staircase.zip. Do not publish the archive. Keep a local code checkpoint and update this log after each change.
 Suggested next experiment: try additional filler choices and host orientations while preserving the original 9-sheet incumbent. Measure accepted improvements across repeated runs at fixed time budgets. The observed standalone U candidate still needs one extra sheet, and quick slender transfers had no accepted wins in the 40-second sample. Obtain original trials 18 and 19 when available.
+
+## 2026-12-23 check and fix (Claude, branch nesting/speed-workers from 2e5769d, not merged, not pushed)
+
+- Measured with python -u tools/browser-pairs.py debug/nine-sheets-paired.zip N (1 worker): 6e01cb9 6.9 s, 873f9aa..a75571b about 9.5 s, eb9db08/2e5769d 13.9-14.9 s to nine sheets. The 8.93 s in this file was not reproducible.
+- Cause: the paired search is time-driven (deadline windows), so small timing changes flip its path. Biggest flip: the wall-clock back-off in refinePairs (if a 25 ms repack attempt was slow, no repack for 2.5 s). Removed. Second: NFP cache evictions at 350000 vertices; raised to 1500000 (cfg.nfpCacheVertices; outer 400000).
+- Result: 8.3-9.4 s (mean 8.9 s), 5/5 strict passes. CutNest 01-17 portfolio unchanged: 56 sheets, 720/720, 17/17 strict. npm test passes.
+- Workers, 90 s staircase, one run each (scratchpad workers-mem.py): 4 workers 2923 mm last sheet, peak 1.6 GB; 8 workers 2637 mm, 2.4 GB; 16 workers 2923 mm, 4.7 GB. Memory goes up and down (no leak seen), about 300 MB per worker on this drawing. Cap for detailed drawings is now 8 when navigator.deviceMemory >= 8, else 4 (Firefox reports none: 4).
+- Lesson: time-to-nine-sheets on one job is noisy and path-dependent; compare with 3+ runs per version and avoid wall-clock thresholds in search decisions.

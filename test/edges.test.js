@@ -270,7 +270,7 @@ let emLayout = null, emTypes = null, emSheets = null, emCfg = null, emCore = nul
 // Ordinary rotation pairs used to stay in memory for the entire worker lifetime.
 {
   const types = Array.from({ length: 125 }, (_, i) => ({ rings: [rect(30+i,20)], area: (30+i)*20 }));
-  const core = NestCore.create({ types, sheets: [], cfg: { rotations: 1 } });
+  const core = NestCore.create({ types, sheets: [], cfg: { rotations: 1, nfpCacheVertices: 350000 } });
   const poses = types.map((_, i) => core.prep(i, 0));
   const first = core.nfp(poses[0], poses[1]);
   for (const a of poses) for (const b of poses) core.nfp(a,b);

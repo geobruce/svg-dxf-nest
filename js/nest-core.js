@@ -131,7 +131,7 @@
         }
       };
     }
-    const nfpCache = geometryCache(350000);
+    const nfpCache = geometryCache(cfg.nfpCacheVertices || 1500000); // vertices; 350000 cost about 3 s to nine sheets on the staircase (evictions)
     const sheetPrepCache = new Map();
     const stats = { nfp: 0, nfpHits: 0 };
     const angles = [];
@@ -1456,7 +1456,7 @@
     }
     // the part of nfp(A, B) that only needs the outlines (B's own holes and A's are ignored): where
     // the outer outline of B overlaps A's. Used for parts already in a hole.
-    const outerNfpCache = geometryCache(100000);
+    const outerNfpCache = geometryCache(400000);
     function outerNfp(A, B) {
       if (A.rings.length === 1 && B.rings.length === 1) return nfp(A, B);
       const key = A.uid * 67108864 + B.uid;

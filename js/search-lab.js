@@ -500,7 +500,7 @@
             v.sheets.at(-1).placements.length <= 8 && Date.now() >= packUntil) {
           const now = Date.now();
           packEnvelope(exact,data,v,queue,2,Math.min(start+limit,now+1100),offer);
-          if (Date.now()-now > 25) packUntil = Date.now()+2500;
+          // No wall-clock back-off here: a 25 ms threshold made the result flip with machine load (9.5 s or 14 s to nine sheets).
         }
         if (sheets===1) break;
       }
