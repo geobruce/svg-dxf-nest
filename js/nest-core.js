@@ -21,6 +21,8 @@
   const GAh = root.GA || (typeof require !== 'undefined' ? require('./ga.js') : null); // orientation lists, hulls
   const Prof = root.Profiler || (typeof require !== 'undefined' ? (() => { try { return require('./profiler.js'); } catch (e) { return null; } })() : null); // debug mode (data.debug): the timing of the functions
 
+  const Off = root.Offcut || require('./offcut.js'); // largest empty rectangle (fitness proxy) and the exact offcut measure
+  const largestEmpty = Off.largestEmpty;
   let profiledModule = false; // debug mode: the module level helpers are wrapped once
   const SCALE = 1000;   // 1 unit = 1 micron
   const EPS = 4;        // tolerance (microns) so exact fits survive integer rounding
@@ -2961,6 +2963,23 @@
       return finish(states, remaining, sheetQueue, broken);
     }
 
+    /* Weights of the terms after the sheet count (together below one smallest sheet): the largest offcut first, then the
+     * extent of the last sheet, then how full the earlier sheets are. */
+    const ROOM_PER_MS = 0.05, SQUEEZE_PER_MS = 0.05; // tries per millisecond of the planned budget (calibrated, see NESTING-HANDOFF.md)
+    const W_OFF = 0.4, W_EXT = 0.25, W_FREE = 0.15;
+    // The largest empty rectangle of a sheet as a share of its area, from the part boxes only (cheap, never claims covered space).
+    function ocOf(ss) {
+      const S = ss.S;
+      if (!S.isRect) return 0;
+      const c = ss._oc;
+      if (c && c.a === ss.placed && c.n === ss.placed.length) return c.v;
+      const boxes = ss.placed.map((p) => [p.x + p.prep.bb.minX, p.y + p.prep.bb.minY, p.x + p.prep.bb.maxX, p.y + p.prep.bb.maxY]);
+      const e = largestEmpty(boxes, S.bb.minX, S.bb.minY, S.bb.maxX, S.bb.maxY);
+      const v = e.area / (((S.bb.maxX - S.bb.minX) * (S.bb.maxY - S.bb.minY)) || 1);
+      ss._oc = { a: ss.placed, n: ss.placed.length, v };
+      return v;
+    }
+    function rngOf(seed) { let x = (seed >>> 0) || 1; return () => (x = (Math.imul(x, 1664525) + 1013904223) >>> 0) / 4294967296; }
     function extentCost(ss) {
       const S = ss.S;
       const sw = S.bb.maxX - S.bb.minX || 1, sh = S.bb.maxY - S.bb.minY || 1;
@@ -2984,14 +3003,16 @@
        * sheets count by how full they are (not how compact): more parts on them means less on the
        * last sheet, so the score and the material use the app shows move the same way, and the
        * search is still pulled towards emptying the last sheet. */
-      let fit = 0, others = 0;
+      let fit = 0, others = 0, off = 0;
       states.forEach((ss, i) => {
         const S = ss.S;
         fit += S.area;
-        if (i === states.length - 1) fit += 0.5 * minSheetArea * extentCost(ss); // the remnant
+        off = Math.max(off, ocOf(ss)); // the largest offcut, on any sheet
+        if (i === states.length - 1) fit += W_EXT * minSheetArea * extentCost(ss); // the remnant
         else others += Math.max(0, Math.min(1, ss.free / S.area)) / (states.length - 1); // free share of an earlier sheet
       });
-      fit += 0.3 * minSheetArea * others;
+      fit += W_FREE * minSheetArea * others;
+      fit += W_OFF * minSheetArea * (1 - off);
       fit += remaining.length * 3 * (maxSheetArea || 1);
       if (broken) fit += Math.min(0.15, broken * 0.005) * minSheetArea;
       result.fitness = fit / (SCALE * SCALE);
@@ -3041,7 +3062,14 @@
     // Compare just the terms in finish that change when a different sheet goes last.
     function tailCost(ss, n) {
       const free = Math.max(0, Math.min(1, ss.free / ss.S.area));
-      return 0.5 * extentCost(ss) - (n > 1 ? 0.3 * free / (n - 1) : 0);
+      return W_EXT * extentCost(ss) - W_OFF * ocOf(ss) - (n > 1 ? W_FREE * free / (n - 1) : 0);
+    }
+    // The terms of finish after the sheet count, for a list of sheets (smaller is better).
+    function layoutScore(sheets) {
+      const n = sheets.length;
+      const free = sheets.reduce((sum, ss) => sum + Math.max(0, Math.min(1, ss.free / ss.S.area)), 0);
+      const off = sheets.reduce((m, ss) => Math.max(m, ocOf(ss)), 0);
+      return (n > 1 ? W_FREE * free / (n - 1) : 0) + tailCost(sheets[n - 1], n) + W_OFF * ocOf(sheets[n - 1]) - W_OFF * off;
     }
     function chooseTail(states) {
       let k = states.length - 1;
@@ -3170,7 +3198,7 @@
 
     // Exchange units at the cutting edge. Every route is built on private
     // sheets, and only a complete, checked improvement replaces the originals.
-    function exchangeSheets(states, until, axisY, publish) {
+    function exchangeSheets(states, until, axisY, publish, rand) {
       let tries = 0, wins = 0, scanned = 0;
       const seen = new Set();
       const end = p => axisY ? p.y + p.prep.bb.maxY : p.x + p.prep.bb.maxX;
@@ -3183,11 +3211,7 @@
         addPlaced(ss, p.id, p.t, pl.B, pl.x, pl.y, p.members);
         return true;
       };
-      const score = sheets => {
-        const n = sheets.length;
-        const free = sheets.reduce((sum, ss) => sum + Math.max(0, Math.min(1, ss.free / ss.S.area)), 0);
-        return (n > 1 ? 0.3 * free / (n - 1) : 0) + tailCost(sheets[n - 1], n);
-      };
+      const score = layoutScore;
       const route = (draft, pending, destinations, source, accept) => {
         let probes = 0;
         function search(changes, next, canDisplace) {
@@ -3233,10 +3257,10 @@
         const ranked = earlier.placed.slice().sort((a,b) =>
           Math.abs(a.prep.area - area) - Math.abs(b.prep.area - area));
         // Start with the closest area match. Vary later groups on repeat runs.
-        const anchor = ranked[round < 2 ? round % ranked.length : Math.floor(Math.random() * ranked.length)];
+        const anchor = ranked[round < 2 ? round % ranked.length : Math.floor(rand() * ranked.length)];
         const distance = p => (cx(p)-cx(anchor)) ** 2 + (cy(p)-cy(anchor)) ** 2;
         ranked.sort((a,b) => distance(a) - distance(b));
-        const outgoing = ranked.splice(0, round < 2 ? 1 + round : 1 + Math.floor(Math.random() * 4));
+        const outgoing = ranked.splice(0, round < 2 ? 1 + round : 1 + Math.floor(rand() * 4));
         const key = k + ':' + incoming.map(p => p.id).sort().join(',') + ':' + outgoing.map(p => p.id).sort().join(',');
         if (seen.has(key)) continue;
         seen.add(key);
@@ -3272,6 +3296,64 @@
       return { tries, wins };
     }
 
+    /* Free the largest offcut: take the sheet whose parts are the easiest to move (least part area, any sheet) and try to put
+     * its parts into gaps of the other sheets, smallest first and then biggest first. Each try is private and is kept only if
+     * every changed sheet is clear on the true outlines and the result is better (fewer sheets, or a larger offcut and the
+     * terms of finish). The sheet with the largest offcut then becomes the last one. */
+    function emptyOffcut(states, until, publish, maxTries) {
+      let wins = 0, tries = 0;
+      const failed = new Set();
+      chooseTail(states);
+      while (states.length > 1 && tries < maxTries && Date.now() < until) {
+        const src = states.filter((ss) => ss.placed.length && !failed.has(ss)).sort((a, b) => (a.S.area - a.free) - (b.S.area - b.free))[0];
+        if (!src) break;
+        tries++;
+        const k = states.indexOf(src);
+        const others = states.map((ss, i) => i).filter((i) => i !== k).sort((a, b) => states[b].free - states[a].free);
+        let best = null, bestScore = layoutScore(states), bestCount = states.length;
+        for (const variant of [0, 1]) {
+          const cow = new Map(), stay = [];
+          const parts = src.placed.slice().sort((a, b) => variant ? b.prep.area - a.prep.area : a.prep.area - b.prep.area);
+          for (const p of parts) {
+            let moved = false;
+            for (const j of others) {
+              if (Date.now() >= until) break;
+              let sh = cow.get(j) || states[j];
+              const pl = placeOne(sh, p.t, p.r, true, true, false, p.prep);
+              if (!pl) continue;
+              if (!cow.has(j)) { sh = rebuild(sh.si, sh.placed.slice()); cow.set(j, sh); }
+              addPlaced(sh, p.id, p.t, pl.B, pl.x, pl.y, p.members);
+              moved = true;
+              break;
+            }
+            if (!moved) stay.push(p);
+          }
+          if (stay.length === parts.length) continue;
+          const candidate = states.map((ss, i) => i === k ? (stay.length ? rebuild(src.si, stay) : null) : (cow.get(i) || ss)).filter(Boolean);
+          chooseTail(candidate);
+          const sc = layoutScore(candidate);
+          if (candidate.length > bestCount || (candidate.length === bestCount && sc >= bestScore - 1e-9)) continue;
+          if (![...cow.values()].every((sh) => clearSheet(sh))) continue;
+          best = candidate; bestScore = sc; bestCount = candidate.length;
+        }
+        if (!best) { failed.add(src); continue; }
+        states.splice(0, states.length, ...best);
+        wins++;
+        if (publish) publish();
+      }
+      return { tries, wins };
+    }
+    // The same on a finished layout (a layout with every part placed); null when nothing improved.
+    function emptyLayout(layout, sheetQueue, budgetMs, maxTries) {
+      if (layout.unplaced.length || layout.sheets.length < 2) return null;
+      const states = layout.sheets.map((s) => rebuild(s.si, unitsOf(layout, s.placements)));
+      const r = emptyOffcut(states, Date.now() + budgetMs, null, maxTries ?? 8);
+      if (!r.wins) return null;
+      const res = finish(states, [], sheetQueue, layout.broken > 0 ? layout.broken | 0 : 0);
+      res.by = layout.by;
+      return res;
+    }
+
     /* Ruin-and-recreate compaction (local search on positions, after the GA found a good order).
      * 1. move parts off the last sheet into gaps on earlier sheets (and place leftovers anywhere)
      * 2. repeatedly cut the used length of the last sheet: remove the parts beyond a shorter limit
@@ -3279,6 +3361,7 @@
      *    Accept when everything fits, otherwise shrink the step. */
     function compact(layout, sheetQueue, budgetMs, onImprove, onPhase) { // (onPhase({phase, sheet}), optional: what is being done, for display only)
       const t0 = Date.now();
+      const rand = rngOf(7 + 7919 * (cfg.seed | 0) + 31 * layout.sheets.length + layout.sheets.reduce((n, s) => n + s.placements.length, 0));
       const axisY = cfg.placement === 'gravity-y';
       const states = layout.sheets.map((s) => rebuild(s.si, unitsOf(layout, s.placements)));
       let remaining = (layout.unplacedItems || []).slice();
@@ -3361,7 +3444,10 @@
       // Reserve a bounded slice after direct moves, even on layouts with many tail parts.
       const exchange = exchangeSheets(states, Math.min(t0 + budgetMs * 0.72, Date.now() + budgetMs * 0.22), axisY, () => {
         if (onImprove) onImprove(finish(states, remaining, sheetQueue, broken0 + brokenUp));
-      });
+      }, rand);
+      const offcutRun = emptyOffcut(states, Math.min(t0 + budgetMs * 0.72, Date.now() + budgetMs * 0.2), () => {
+        if (onImprove) onImprove(finish(states, remaining, sheetQueue, broken0 + brokenUp));
+      }, cfg.offcutTries ?? 8);
       // 1c. make room: a few big units are left on the last sheet because no gap on an earlier sheet
       // is big enough, although that sheet has the area free (scattered). Ruin the units of a window
       // of an earlier sheet, put the last sheet's units in first, then the ruined ones around them.
@@ -3372,22 +3458,24 @@
         const bigSide = Math.max(...movers.map((p) => Math.max(p.prep.bb.maxX - p.prep.bb.minX, p.prep.bb.maxY - p.prep.bb.minY)));
         const cx = (p) => p.x + (p.prep.bb.minX + p.prep.bb.maxX) / 2, cy = (p) => p.y + (p.prep.bb.minY + p.prep.bb.maxY) / 2;
         const endOf = axisY ? cy : cx;
-        while (Date.now() - t0 < budgetMs * 0.78) {
+        // The number of tries is the budget (repeatable); the clock only stops a run that is much slower than planned.
+        const roomCap = cfg.roomSteps >= 0 ? cfg.roomSteps | 0 : Math.round(budgetMs * 0.78 * ROOM_PER_MS);
+        while (roomTries < roomCap && Date.now() - t0 < budgetMs * 0.78 * 2) {
           const a0 = Date.now();
           roomTries++;
           // earlier sheet, weighted by free area
           let tot = 0;
           for (let k = 0; k < states.length - 1; k++) tot += Math.max(1, states[k].free);
-          let r = Math.random() * tot, k = 0;
+          let r = rand() * tot, k = 0;
           for (; k < states.length - 2; k++) { r -= Math.max(1, states[k].free); if (r <= 0) break; }
           const sh = states[k];
           if (onPhase) onPhase({ phase: 'room', sheet: k + 1, last: states.length });
           if (!sh.placed.length) { roomMs += Date.now() - a0; continue; }
           // window centre: mostly a unit near the end of the used extent, sometimes anywhere
           let pool = sh.placed;
-          if (Math.random() < 0.7) pool = sh.placed.slice().sort((a, b) => endOf(b) - endOf(a)).slice(0, Math.max(1, Math.ceil(sh.placed.length * 0.3)));
-          const c = pool[Math.floor(Math.random() * pool.length)];
-          const half = (1.4 + Math.random() * 1.1) * bigSide / 2;
+          if (rand() < 0.7) pool = sh.placed.slice().sort((a, b) => endOf(b) - endOf(a)).slice(0, Math.max(1, Math.ceil(sh.placed.length * 0.3)));
+          const c = pool[Math.floor(rand() * pool.length)];
+          const half = (1.4 + rand() * 1.1) * bigSide / 2;
           const X = cx(c), Y = cy(c);
           const ruin = sh.placed.filter((p) => Math.abs(cx(p) - X) <= half && Math.abs(cy(p) - Y) <= half);
           if (!ruin.length || ruin.length > 35) { roomMs += Date.now() - a0; continue; }
@@ -3408,7 +3496,7 @@
           }
           if (ok) {
             const order = ruin.slice().sort((a, b) => b.prep.area - a.prep.area);
-            for (let i = 0; i + 1 < order.length; i++) if (Math.random() < 0.25) { const tmp = order[i]; order[i] = order[i + 1]; order[i + 1] = tmp; }
+            for (let i = 0; i + 1 < order.length; i++) if (rand() < 0.25) { const tmp = order[i]; order[i] = order[i + 1]; order[i + 1] = tmp; }
             for (const p of order) {
               if (Date.now() - t0 > budgetMs) { ok = false; break; } // a big window: do not run far over
               const pl = placeOne(trial, p.t, p.r, true, true, false, p.prep);
@@ -3438,20 +3526,21 @@
       let L = Math.max(...cur.placed.map(ext));
       let step = Math.max(0.5 * SCALE, 0.04 * (L - (axisY ? S.bb.minY : S.bb.minX)));
       let fails = 0, attempts = 0;
-      while (Date.now() - t0 < budgetMs && step >= 0.2 * SCALE && cur.placed.length > 1) {
+      const squeezeCap = cfg.squeezeSteps >= 0 ? cfg.squeezeSteps | 0 : Math.round(budgetMs * SQUEEZE_PER_MS);
+      while (attempts < squeezeCap && Date.now() - t0 < budgetMs * 2 && step >= 0.2 * SCALE && cur.placed.length > 1) {
         attempts++;
         const target = L - step;
         const byExt = cur.placed.slice().sort((a, b) => ext(b) - ext(a));
         const out = new Set(byExt.filter((p) => ext(p) > target));
         // ruin: a few extra random parts near the frontier to make room
-        const extra = 1 + Math.floor(Math.random() * 3);
+        const extra = 1 + Math.floor(rand() * 3);
         const pool = byExt.filter((p) => !out.has(p) && ext(p) > target - span * 0.35);
-        for (let k = 0; k < extra && pool.length; k++) out.add(pool.splice(Math.floor(Math.random() * pool.length), 1)[0]);
+        for (let k = 0; k < extra && pool.length; k++) out.add(pool.splice(Math.floor(rand() * pool.length), 1)[0]);
         if (out.size >= cur.placed.length) { step /= 2; continue; }
         const trial = rebuild(cur.si, cur.placed.filter((p) => !out.has(p)));
         trial.limit = target; trial.axisY = axisY;
         const order = [...out].sort((a, b) => b.prep.area - a.prep.area);
-        for (let k = 0; k + 1 < order.length; k++) if (Math.random() < 0.25) { const tmp = order[k]; order[k] = order[k + 1]; order[k + 1] = tmp; }
+        for (let k = 0; k + 1 < order.length; k++) if (rand() < 0.25) { const tmp = order[k]; order[k] = order[k + 1]; order[k + 1] = tmp; }
         let ok = true;
         for (const p of order) {
           const pl = placeOne(trial, p.t, p.r, true, true, false, p.prep);
@@ -3472,7 +3561,7 @@
       res.compacted = true;
       res.brokenUp = brokenUp;
       res.madeRoom = madeRoom; res.roomTries = roomTries; res.roomMs = roomMs;
-      res.exchanges = exchange.wins; res.exchangeTries = exchange.tries;
+      res.exchanges = exchange.wins; res.exchangeTries = exchange.tries; res.offcutMoves = offcutRun.wins;
       res.attempts = attempts;
       return res;
     }
@@ -4107,10 +4196,10 @@
         try { return compact0(layout, sheetQueue, budgetMs, onImprove, (p) => { flush(); cur = p.phase; ts = Date.now(); if (onPhase) onPhase(p); }); } finally { flush(); }
       });
     }
-    return { holeTrees, setHoleTrees, evaluate, compact, distribute, check, adopt, adoptSheet, fillGaps, adoptLayout, refillPlan, transferChain, fitSheet, adoptWhy, patterns, setPatterns, prep, prepAt, prepOf, nfp, outerNfp, ifp, prepSheet, allowedOn, pickOri, freeEdges, stats, angles, oris, nOri, cfg, setTypes, setPlan, nT0 };
+    return { holeTrees, setHoleTrees, evaluate, compact, emptyOffcut: emptyLayout, distribute, check, adopt, adoptSheet, fillGaps, adoptLayout, refillPlan, transferChain, fitSheet, adoptWhy, patterns, setPatterns, prep, prepAt, prepOf, nfp, outerNfp, ifp, prepSheet, allowedOn, pickOri, freeEdges, stats, angles, oris, nOri, cfg, setTypes, setPlan, nT0 };
   }
 
-  const NestCore = { create, SCALE };
+  const NestCore = { create, SCALE, measureOffcut: Off.measureOffcut, largestEmpty: Off.largestEmpty };
   root.NestCore = NestCore;
   if (typeof module !== 'undefined' && module.exports) module.exports = NestCore;
 })(typeof self !== 'undefined' ? self : globalThis);

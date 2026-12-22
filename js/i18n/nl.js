@@ -372,6 +372,7 @@ I18n.add('nl', {
   'view.sheetBox.title': 'Afmeting van het kader om alle onderdelen op deze plaat (breedte × hoogte), en hoeveel van de plaat de onderdelen gebruiken. Op de laatste plaat telt alleen de gebruikte lengte mee, niet het reststuk.',
   'view.sheetUse': '{pct}% benut',
   'view.sheetLabel': 'Plaat {i} · {parts}',
+  'view.offcut': 'Grootste reststuk {size}',
   'view.restLabel': 'Nog te nesten · {parts} · ≈ {sheets} platen volgens oppervlakte (los neergelegd, niet genest)',
   'view.startLabel': 'Te nesten · {parts}, {sets} samen gehouden (gestippelde kaders: onderdelen die elkaar aanvullen of in gaten zitten)',
   'btn.addSheetRun': '＋ Plaat toevoegen',

@@ -14,7 +14,7 @@
  * solved {info} (the run is over), merged {result} (the layout of merge, or null), failed {message} (no SIMD in this browser, a
  * file that did not load, input sparrow refuses: the app stops using sparrow for the run).
  * A run is synchronous, so the worker hears nothing while it runs: stopping means terminate(). */
-importScripts('profiler.js', '../lib/clipper.js', 'geometry.js', 'minkowski.js', 'ga.js', 'polyomino.js', 'ring-pattern.js', 'nest-core.js', 'sparrow-bridge.js');
+importScripts('profiler.js', '../lib/clipper.js', 'geometry.js', 'minkowski.js', 'ga.js', 'polyomino.js', 'ring-pattern.js', 'offcut.js', 'nest-core.js', 'sparrow-bridge.js');
 const post = self.postMessage.bind(self);
 // the solver logs through postMessage ({type: 'solver-log'}): not wanted by the app
 self.postMessage = (m, t) => { if (!(m && m.type === 'solver-log')) post(m, t); };

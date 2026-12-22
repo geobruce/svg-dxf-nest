@@ -382,6 +382,7 @@ I18n.add('en', {
   'view.sheetBox.title': 'Size of the box around all parts on this sheet (width × height), and how much of the sheet the parts use. On the last sheet only the used length counts, not the leftover piece.',
   'view.sheetUse': '{pct}% used',
   'view.sheetLabel': 'Sheet {i} · {parts}',
+  'view.offcut': 'Largest offcut {size}',
   'view.restLabel': 'Still to nest · {parts} · ≈ {sheets} sheets by area (laid out loosely, not nested)',
   'view.startLabel': 'To nest · {parts}, {sets} kept together (dashed boxes: parts that fill each other or sit in holes)',
   'btn.addSheetRun': '＋ Add a sheet',

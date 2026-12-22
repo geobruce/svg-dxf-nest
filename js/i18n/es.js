@@ -372,6 +372,7 @@ I18n.add('es', {
   'view.sheetBox.title': 'Tamaño del recuadro que rodea todas las piezas de esta chapa (ancho × alto) y qué parte de la chapa ocupan las piezas. En la última chapa solo cuenta la longitud usada, no el retal.',
   'view.sheetUse': '{pct} % aprovechado',
   'view.sheetLabel': 'Chapa {i} · {parts}',
+  'view.offcut': 'Mayor retal {size}',
   'view.restLabel': 'Por anidar · {parts} · ≈ {sheets} chapas por área (colocadas sueltas, sin anidar)',
   'view.startLabel': 'Por anidar · {parts}, {sets} juntos (recuadros discontinuos: piezas que se completan o van en huecos)',
   'btn.addSheetRun': '＋ Añadir una chapa',

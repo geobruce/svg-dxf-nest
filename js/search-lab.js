@@ -2,6 +2,11 @@
 (function (root) {
   'use strict';
   const slots = 65536, words = 8192;
+  // Decisions are made in steps (evaluations, attempts) and seeded by cfg.seed, so the same job and seed give the same
+  // layout on a fast or a loaded machine. The clock only stops a search that runs SAFE times longer than planned.
+  const SAFE = 3, MS_PER_EVAL = 150, RECT_PER_MS = 30;
+  const stats = { rectSteps:0, refineSteps:0, rectMs:0 };
+  const seedOf = (cfg, base) => base + 7919 * ((cfg && cfg.seed) | 0);
   function allocate() {
     if (typeof SharedArrayBuffer !== 'function') return null;
     const buffer = new SharedArrayBuffer(32 * 1024 * 1024);
@@ -239,7 +244,7 @@
   // Repack one or two trailing sheets into one. Small corner details can
   // defeat the orthogonal packer, so use enclosing rectangles to propose
   // poses, then check every original outline and instance in adoptLayout.
-  function packEnvelope(exact, data, layout, queue, count, deadline, improve) {
+  function packEnvelope(exact, data, layout, queue, count, deadline, improve, steps) {
     if (layout.unplaced?.length || layout.sheets.length < count || ![1, 2].includes(count) ||
         data.cfg.sets !== false || data.cfg.placement !== 'gravity' || Date.now() >= deadline) return;
     const tail = layout.sheets.slice(-count), si = tail[0].si;
@@ -265,7 +270,7 @@
       const v = exact.adoptLayout([...fixed,...sheets], [], queue, {maxFitness:layout.fitness});
       if (v && (count === 2 || v.sheets.at(-1).bb.maxX < layout.sheets.at(-1).bb.maxX)) return v;
     }};
-    return rectangleSearch(adapter, {...data,types}, order, [si], deadline, improve);
+    return rectangleSearch(adapter, {...data,types}, order, [si], deadline, improve, undefined, steps);
   }
 
   function packEnd(exact,data,layout,queue,deadline,improve){
@@ -275,7 +280,7 @@
     const adapter={oris:exact.oris,adoptLayout:ss=>ss.length===1 && exact.adoptLayout([...fixed,...ss],[],queue)};
     return rectangleSearch(adapter,data,last.placements,[last.si],deadline,improve);
   }
-  function rectangleSearch(exact,data,order,queue,deadline,improve,groups) {
+  function rectangleSearch(exact,data,order,queue,deadline,improve,groups,steps) {
     const si=queue[0], stock=data.sheets[si], cfg=data.cfg;
     if (!stock || !queue.every(x=>x===si) || stock.keepouts?.length || stock.grain!=null ||
         stock.rings.length!==1 || stock.rings[0].length!==4 ||
@@ -319,9 +324,12 @@
         q.r>=p.r && q.b>=p.b && (j<i || q.x<p.x || q.y<p.y || q.r>p.r || q.b>p.b)));
     }
     const pockets=items.some(p=>p.pocket);
-    let best, seed=cfg.rectSeed??(pockets?2:13), record=Infinity, elite, walk, walkScore=Infinity;
+    const t0=Date.now();
+    let best, seed=seedOf(cfg,cfg.rectSeed??(pockets?2:13)), record=Infinity, elite, walk, walkScore=Infinity;
     const random=()=> (seed=(Math.imul(seed,1664525)+1013904223)>>>0)/4294967296;
-    for(let i=0;i<(cfg.anneal?500000:pockets?150000:80000) && Date.now()<deadline;i++) {
+    let iters=0;
+    for(let i=0;i<Math.min(cfg.anneal?500000:pockets?150000:80000,steps??Infinity) && Date.now()<deadline;i++) {
+      iters++;
       const sheets=[], left=items.slice(), jitter=random();
       for (const p of left) p.key=(i%2?p.w*p.h:Math.max(p.w,p.h))*(1+jitter*random())*
         (groups && p.pocket ? 10 : 1);
@@ -417,7 +425,18 @@
       elite={order:candidate,rule,turns};
       if(!best || v.fitness<best.fitness) { best=v; if(improve) improve(v); }
     }
+    stats.rectSteps+=iters; stats.rectMs+=Date.now()-t0;
     return best;
+  }
+
+  // Once the sheet count is settled: empty the sheet whose parts are easiest to move into the gaps of the others, so the
+  // largest offcut grows (any sheet may end up last). Kept only if the checked layout scores better.
+  function polishOffcut(exact,data,layout,queue,improve) {
+    if (!layout || layout.unplaced?.length || layout.sheets.length<2 || !exact.emptyOffcut || data.cfg.offcutPolish===false) return layout;
+    const moved=exact.emptyOffcut(layout,queue,SAFE*2000,data.cfg.offcutTries??8);
+    const v=moved && verify(exact,moved,queue,data);
+    if (v && v.fitness<layout.fitness) { if (improve) improve(v); return v; }
+    return layout;
   }
 
   // Keep the earlier sheets fixed. Try new placement orders on the last
@@ -425,7 +444,7 @@
   function repackTail(exact,data,layout,queue,deadline,improve) {
     const tail = layout.sheets.at(-1);
     if (!tail || tail.placements.length<2 || data.cfg.placement!=='gravity') return layout;
-    let best = layout, seed = 123;
+    let best = layout, seed = seedOf(data.cfg,123);
     const random = () => (seed = (Math.imul(seed,1664525)+1013904223)>>>0)/4294967296;
     for (let i=0; i<512 && Date.now()<deadline; i++) {
       const order = tail.placements.map(({id,t,r})=>({
@@ -446,9 +465,11 @@
 
   // Local search on one worker. Move the difficult pieces earlier or later,
   // keep equal-area changes to escape plateaus, and stream verified improvements.
-  function refinePairs(core,exact,data,order,queue,improve) {
-    const start = Date.now(), limit = data.cfg.pairTimeMs ?? 19000;
-    let seed = 341;
+  function refinePairs(core,exact,data,order,queue,improve,meter) {
+    // Budget: iterations (meter.left is shared by the phases of one search), the clock only stops it SAFE times later.
+    const start = Date.now(), limit = (data.cfg.pairTimeMs ?? 19000)*SAFE;
+    const maxSteps = Math.min(256, meter ? meter.left : Math.round((data.cfg.pairTimeMs ?? 19000)/MS_PER_EVAL));
+    let seed = seedOf(data.cfg,341), used = 0, lateSet = false;
     const random = () => (seed = (Math.imul(seed,1664525)+1013904223)>>>0)/4294967296;
     const weights = order.map(p => {
       const {bb} = core.prep(p.t,0);
@@ -459,14 +480,16 @@
     let current = weights.sort((a,b)=>b.weight-a.weight).map(x=>x.p);
     const focus = Math.max(1,Math.round(current.length*0.44));
     let sheets = Infinity, area = Infinity, best, incumbent;
-    let packUntil = 0;
     const offer = v => {
       if (!best || v.fitness < best.fitness) {
         best = v;
         if (improve) improve(v);
       }
     };
-    for (let i=0; i<256 && (!i || Date.now()-start<limit); i++) {
+    for (let i=0; i<maxSteps && (!i || Date.now()-start<limit); i++) {
+      used++;
+      const late = data.cfg.offcutObjective!==false && i >= Math.round(maxSteps*0.5);
+      if (late && !lateSet) { lateSet = true; if (incumbent) area = incumbent.fitness; }
       const exchange = data.cfg.exchangeGroups && incumbent?.sheets.length>1 && i%4===0;
       const trial = exchange ? exchangeGroups(incumbent,current,random) : current.slice();
       if (i && !exchange) {
@@ -480,7 +503,9 @@
       }
       const l = core.evaluate(trial,queue);
       if (l.unplaced.length || !l.sheets.length || l.sheets.length>sheets) continue;
-      const tail = l.sheets.at(-1).placements.reduce((n,p)=>n+data.types[p.t].area,0);
+      // Same sheet count: first half of the steps the part area on the last sheet decides (it finds the sheet count), then the
+      // fitness does (largest offcut on any sheet first). Ties keep walking.
+      const tail = late ? l.fitness : l.sheets.at(-1).placements.reduce((n,p)=>n+data.types[p.t].area,0);
       if (l.sheets.length===sheets && tail>area) continue;
       if (l.sheets.length<sheets || tail<area) {
         const v = verify(exact,l,queue,data);
@@ -493,20 +518,20 @@
         area = tail;
         offer(v);
         if (caughtUp && data.cfg.pairPortfolio !== false && v !== best)
-          packEnvelope(exact,data,v,queue,1,Math.min(start+limit,Date.now()+900),offer);
+          packEnvelope(exact,data,v,queue,1,start+limit,offer,Math.round(900*RECT_PER_MS));
         // Keep the paired walk intact. A successful merge can already be
         // displayed while the walk continues looking for a larger remnant.
         if (data.cfg.pairPortfolio !== false && sheets > 1 && sheets <= best.sheets.length &&
-            v.sheets.at(-1).placements.length <= 8 && Date.now() >= packUntil) {
-          const now = Date.now();
-          packEnvelope(exact,data,v,queue,2,Math.min(start+limit,now+1100),offer);
-          // No wall-clock back-off here: a 25 ms threshold made the result flip with machine load (9.5 s or 14 s to nine sheets).
+            v.sheets.at(-1).placements.length <= 8) {
+          packEnvelope(exact,data,v,queue,2,start+limit,offer,Math.round(1100*RECT_PER_MS));
         }
         if (sheets===1) break;
       }
       current = trial;
       incumbent = l;
     }
+    stats.refineSteps += used;
+    if (meter) meter.left = Math.max(0, meter.left - used);
     return best;
   }
 
@@ -526,7 +551,7 @@
     for(const g of groups.values()) for(let i=0;i<g.length;i+=2) pairs.push([g[i],g[i+1]]);
     const half=structuredClone({types:pairs.map(([p])=>data.types[p.t]),sheets:data.sheets,
       counts:pairs.map(()=>1),cfg:data.cfg});
-    Object.assign(half.cfg,{interlock:false,exchangeGroups:false,pairTimeMs:Math.min(3500,deadline-Date.now())});
+    Object.assign(half.cfg,{interlock:false,exchangeGroups:false,pairTimeMs:3500});
     const engine=Core.create(structuredClone({...half,cfg:{...half.cfg,sets:true,setLevels:1,
       pairSingles:true,setBudget:240,placement:'box'}}));
     const seq=pairs.map(([p],id)=>({id,t:id,r:p.r}));
@@ -546,7 +571,7 @@
     const full=verify(exact,{sheets:fixed.concat(tail.sheets)},queue,data);
     if (full) {
       accept(full);
-      repackTail(exact,data,full,queue,Math.min(deadline,Date.now()+500),accept);
+      repackTail(exact,data,full,queue,deadline,accept);
     }
   }
 
@@ -579,7 +604,7 @@
       const engine=Core.create({...input,pairProposals:true});
       engine.setPlan(input.counts);
       if (engine.stats.pocketAssemblies && Date.now()<deadline) {
-        const trial={...data,cfg:{...data.cfg,pairTimeMs:Math.min(2500,deadline-Date.now())}};
+        const trial={...data,cfg:{...data.cfg,pairTimeMs:2500}};
         refinePairs(engine,exact,trial,order,queue,accept);
       }
     }
@@ -590,12 +615,12 @@
       input.cfg.margin+=0.01;
       for (const t of input.types) delete t._base;
       const engine=Core.create(input);
-      input.cfg.pairTimeMs=Math.min(4500,deadline-Date.now());
+      input.cfg.pairTimeMs=4500;
       refinePairs(engine,exact,input,order,queue,accept);
     }
     if(data.cfg.redistribute && best.sheets.length>1) {
       if(Date.now()<deadline) repeatDense(Core,data,exact,order,queue,deadline,accept);
-      let seed=217;
+      let seed=seedOf(data.cfg,217);
       const random=()=> (seed=(Math.imul(seed,1664525)+1013904223)>>>0)/4294967296;
       for (const triangles of [false,true]) {
         if(Date.now()>=deadline) break;
@@ -606,8 +631,7 @@
         if(!parts.length || parts.length===order.length ||
            (triangles && !parts.some(p=>data.types[p.t].rings[0].length===3))) continue;
         const refill=exact.refillPlan(best,new Set(parts.map(p=>p.id)),queue);
-        const end=Math.min(deadline,Date.now()+1800);
-        for(let i=0;i<400 && Date.now()<end;i++) {
+        for(let i=0;i<400 && Date.now()<deadline;i++) {
           const trial=parts.map(p=>({id:p.id,t:p.t,r:i<2 ? i : Math.floor(random()*2),
             key:data.types[p.t].area*(i<2?1:0.2+random())})).sort((a,b)=>b.key-a.key);
           accept(refill(trial,best));
@@ -642,38 +666,40 @@
         const input = structuredClone({ types:data.types, sheets:data.sheets, cfg, counts:data.counts });
         Object.assign(input.cfg, { sets:true, setLevels:1, pairSingles:true, setBudget:240, placement:'box' });
         const paired = Core.create({ ...input, labCache:shared, pairProposals:true });
-        const deadline = Date.now()+(cfg.pairTimeMs ?? 19000);
+        const deadline = Date.now()+(cfg.pairTimeMs ?? 19000)*SAFE, meter = {left:Math.round((cfg.pairTimeMs ?? 19000)/MS_PER_EVAL)};
         if (cfg.pairPortfolio!==false && cfg.placement==='gravity') {
           const pockets=data.types.some(t=>t.rings[0].length>4);
-          const stop=Math.min(deadline,Date.now()+(pockets?16000:9000));
-          let boxes;
+          const stop=Math.min(deadline,Date.now()+(pockets?16000:9000)*SAFE);
+          let boxes, rectLeft=Math.round(Math.min(cfg.pairTimeMs ?? 19000,pockets?16000:9000)*RECT_PER_MS);
           for (const rectSeed of pockets?[2,29]:[21,3,13]) {
             const trial={...data,cfg:{...cfg,rectSeed}};
+            const before=stats.rectSteps;
             const result=rectangleSearch(exact,trial,order,queue,stop,v=>{
               if (improve && (!boxes || v.fitness<boxes.fitness)) improve(v);
-            });
+            },undefined,rectLeft);
+            rectLeft-=stats.rectSteps-before;
             if (!result) break;
             if (!boxes || result.fitness<boxes.fitness) boxes=result;
-            if (Date.now()>=stop) break;
+            if (rectLeft<=0 || Date.now()>=stop) break;
           }
           if (boxes) {
             if (boxes.sheets.length>1 && pocketJob(data) && Date.now()<deadline) {
               const trial={...data,cfg:{...cfg,pocketAssembly:true,interlock:false,redistribute:false}};
               return extend(Core,trial,exact,boxes,order,queue,deadline,improve);
             }
-            return boxes;
+            return polishOffcut(exact,data,boxes,queue,improve);
           }
         }
-        let bestPair = refinePairs(paired,exact,data,order,queue,improve);
+        let bestPair = refinePairs(paired,exact,data,order,queue,improve,meter);
         if (cfg.pairPortfolio !== false && bestPair && Date.now()<deadline) {
-          packEnvelope(exact,data,bestPair,queue,1,Math.min(deadline,Date.now()+650),v=>{
+          packEnvelope(exact,data,bestPair,queue,1,deadline,v=>{
             if (v.fitness < bestPair.fitness) {
               bestPair = v;
               if (improve) improve(v);
             }
-          });
+          },Math.round(650*RECT_PER_MS));
           const polish = () => {
-            bestPair = repackTail(exact,data,bestPair,queue,Math.min(deadline,Date.now()+600),improve);
+            bestPair = repackTail(exact,data,bestPair,queue,deadline,improve);
           };
           const offer = v => {
             if (v.fitness>=bestPair.fitness) return;
@@ -683,16 +709,15 @@
           polish();
           let pitched;
           for (const [pitchPairs,exchangeGroups] of [[false,true],[true,true],[true,false]]) {
-            const remaining = deadline-Date.now();
-            if (remaining<500) break;
-            const trial = {...data,cfg:{...cfg,pitchPairs,exchangeGroups,pairTimeMs:remaining-200}};
+            if (meter.left<7 || Date.now()>=deadline) break;
+            const trial = {...data,cfg:{...cfg,pitchPairs,exchangeGroups}};
             if (pitchPairs && !pitched) {
               const input = structuredClone({types:data.types,sheets:data.sheets,counts:data.counts,cfg:paired.cfg});
               input.cfg.pitchPairs = true;
               pitched = Core.create({...input,labCache:shared,pairProposals:true});
             }
             const previous = bestPair;
-            refinePairs(pitchPairs ? pitched : paired,exact,trial,order,queue,offer);
+            refinePairs(pitchPairs ? pitched : paired,exact,trial,order,queue,offer,meter);
             if (previous!==bestPair) polish();
           }
         }
@@ -701,9 +726,9 @@
           // Stream the primary result first. Extra work is limited to this
           // experimental seed and cannot replace it with a wider last sheet.
           const extra={...data,cfg:{...cfg,interlock:true,redistribute:true,pocketAssembly:pocketJob(data)}};
-          return extend(Core,extra,exact,bestPair,order,queue,Date.now()+9000,improve);
+          return extend(Core,extra,exact,bestPair,order,queue,Date.now()+9000*SAFE,improve);
         }
-        return bestPair || standard();
+        return bestPair ? polishOffcut(exact,data,bestPair,queue,improve) : standard();
       } else if (partial || !tiers.length) return standard();
       else for (const tier of tiers) {
         const layout = tier.evaluate(order,queue,null,false,undefined,neighbors);
@@ -718,6 +743,6 @@
     }
     return { evaluate, shared };
   }
-  root.SearchLab = { allocate, cache, clipper, evaluator, verify, extend, rectangleSearch, blockSearch, packingBlocks, reserveColumn, packEnd, packEnvelope };
+  root.SearchLab = { stats, allocate, cache, clipper, evaluator, verify, extend, rectangleSearch, blockSearch, packingBlocks, reserveColumn, packEnd, packEnvelope };
   if (typeof module !== 'undefined') module.exports = root.SearchLab;
 })(globalThis);

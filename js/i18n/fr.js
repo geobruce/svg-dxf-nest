@@ -372,6 +372,7 @@ I18n.add('fr', {
   'view.sheetBox.title': 'Taille du cadre autour de toutes les pièces sur cette tôle (largeur × hauteur), et part de la tôle utilisée par les pièces. Sur la dernière tôle, seule la longueur utilisée compte, pas la chute.',
   'view.sheetUse': '{pct} % utilisés',
   'view.sheetLabel': 'Tôle {i} · {parts}',
+  'view.offcut': 'Plus grande chute {size}',
   'view.restLabel': 'Reste à imbriquer · {parts} · ≈ {sheets} tôles en surface (posées en vrac, non imbriquées)',
   'view.startLabel': 'À imbriquer · {parts}, {sets} gardés ensemble (cadres en pointillé : pièces qui se complètent ou logent dans des trous)',
   'btn.addSheetRun': '＋ Ajouter une tôle',

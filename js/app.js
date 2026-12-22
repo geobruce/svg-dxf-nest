@@ -2629,6 +2629,16 @@
     return x1 >= x0 ? { w: x1 - x0, h: y1 - y0 } : null;
   }
 
+  // The largest empty rectangle on any sheet of a finished layout (js/offcut.js), measured once per layout.
+  const offcutCache = new WeakMap();
+  function offcutFor(layout, own, partial) {
+    if (partial || !window.Offcut || !own || !own.job || !layout.sheets.length || layout.unplaced.length) return null;
+    if (offcutCache.has(layout)) return offcutCache.get(layout);
+    let r = null;
+    try { r = Offcut.measureOffcut(own.job, layout, { cell: 4 }); } catch (e) { r = null; }
+    offcutCache.set(layout, r);
+    return r;
+  }
   function drawLayout(layout, lookup, partial, keepView) {
     // the view is not on screen (parts screen): remember what to show, draw it when the nest screen opens
     if (screen === 'parts') { shownLayout = layout; shownLookup = lookup; viewFitted = false; return; }
@@ -2681,6 +2691,8 @@
       const nParts = T('n.parts', { n: s.placements.length });
       const lines = pb ? [T('view.sheetLabel', { i: i + 1, parts: T('view.sheetUse', { pct: ((100 * use.parts) / use.sheet).toFixed(1) }) }), nParts + ' · ' + Units.size(pb.w, pb.h)]
         : [T('view.sheetLabel', { i: i + 1, parts: nParts })];
+      const oc = offcutFor(layout, own, partial);
+      if (oc && oc.sheet === i && oc.area > 0) lines.push(T('view.offcut', { size: Units.size(oc.w, oc.h, { digits: Units.isInch() ? 1 : 0 }) }));
       // (not wider than the sheet: the next sheet's label starts right after it)
       const fs = Math.min(sh.w / 9, sh.w / (0.55 * Math.max(...lines.map((x) => x.length))), Math.max(width, height) * 0.026);
       lbl.setAttribute('font-size', fs);
@@ -3470,6 +3482,7 @@
       result: L ? {
         sheetsUsed: L.sheets.length, unplaced: L.unplaced.length, materialUse: utilisation(L, b.lookup, b.job.cfg.placement), fitness: L.fitness, foundBy: L.by,
         perSheet: L.sheets.map((s) => ({ size: [b.lookup.sheet(s.si).w, b.lookup.sheet(s.si).h], parts: s.placements.length, usedBox: [r1(s.bbMM.maxX), r1(s.bbMM.maxY)] })),
+        largestOffcut: (() => { const o = offcutFor(L, b); return o ? { sheet: o.sheet + 1, size: [r1(o.w), r1(o.h)], areaMm2: Math.round(o.area), perSheet: o.perSheet.map((x) => [r1(x.w), r1(x.h)]) } : undefined; })(),
       } : null,
       resultSettings: b ? b.job.cfg : undefined,
     };
