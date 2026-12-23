@@ -6,11 +6,12 @@
   // layout on a fast or a loaded machine. The clock only stops a search that runs SAFE times longer than planned.
   const SAFE = 3, RECT_PER_MS = 30;
   const stats = { rectSteps:0, refineSteps:0, rectMs:0 };
-  // Planned cost of one evaluation in ms, from the job only (never the clock): about 0.0003 ms per outline vertex and part.
+  // Planned cost of one evaluation in ms, from the job only (never the clock): about 0.0003 ms per outline vertex and part plus 0.5 ms per part.
   const evalMs = data => {
     const n = data.counts || data.types.map(() => 1);
     const verts = data.types.reduce((s,t,i) => s + t.rings[0].length*(n[i] ?? 1), 0);
-    return Math.max(1, 0.0003*verts*n.reduce((a,b) => a+b, 0));
+    const parts = n.reduce((a,b) => a+b, 0);
+    return Math.max(1, 0.0003*verts*parts + 0.5*parts);
   };
   const seedOf = (cfg, base) => base + 7919 * ((cfg && cfg.seed) | 0);
   function allocate() {
@@ -447,12 +448,15 @@
 
   // Keep the earlier sheets fixed. Try new placement orders on the last
   // sheet, then recheck the complete inventory before publishing a change.
-  function repackTail(exact,data,layout,queue,deadline,improve) {
+  function repackTail(exact,data,layout,queue,deadline,improve,ms=600) {
     const tail = layout.sheets.at(-1);
     if (!tail || tail.placements.length<2 || data.cfg.placement!=='gravity') return layout;
     let best = layout, seed = seedOf(data.cfg,123);
     const random = () => (seed = (Math.imul(seed,1664525)+1013904223)>>>0)/4294967296;
-    for (let i=0; i<512 && Date.now()<deadline; i++) {
+    // Planned number of tries: the window divided by the cost of evaluating just the last sheet.
+    const total = layout.sheets.reduce((n,s) => n+s.placements.length, 0) || 1;
+    const tries = Math.min(512, Math.max(8, Math.round(ms/Math.max(0.5, evalMs(data)*tail.placements.length/total))));
+    for (let i=0; i<tries && Date.now()<deadline; i++) {
       const order = tail.placements.map(({id,t,r})=>({
         id,t,r:i<256 ? 1%exact.nOri[t] : Math.max(0,r),key:random()
       })).sort((a,b)=>a.key-b.key);
@@ -577,7 +581,7 @@
     const full=verify(exact,{sheets:fixed.concat(tail.sheets)},queue,data);
     if (full) {
       accept(full);
-      repackTail(exact,data,full,queue,deadline,accept);
+      repackTail(exact,data,full,queue,deadline,accept,500);
     }
   }
 
