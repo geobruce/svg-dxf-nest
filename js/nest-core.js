@@ -4059,7 +4059,8 @@
     }
 
     /* A whole layout made elsewhere (sparrow packed it sheet by sheet): sheets [{si, placements}] in the order of the layout, unplaced: ids
-     * of the parts that have no place. Every instance exactly once, every sheet checked as adopt does. opts: {maxFitness, counts, prev}.
+     * of the parts that have no place. Every instance exactly once, every sheet checked as adopt does. opts: {maxFitness, counts, prev,
+     * anyAngle (as adoptSheet: parts that may turn freely may sit at any angle; grain and orientation limits still apply)}.
      * Returns the layout (fitness from finish) or null (adoptWhy). */
     function adoptLayout(sheetList, unplaced, sheetQueue, opts) {
       opts = opts || {};
@@ -4075,7 +4076,7 @@
           if (!available.get(sh.si)) return no('sheet ' + sh.si + ' unavailable');
           available.set(sh.si, available.get(sh.si) - 1);
           if (!Array.isArray(sh.placements) || !sh.placements.length) return no('an empty sheet');
-          const list = vetPlacements(sh.placements, sh.si, R.start, counts, R.total, seen);
+          const list = vetPlacements(sh.placements, sh.si, R.start, counts, R.total, seen, !!opts.anyAngle);
           if (typeof list === 'string') return no(list);
           lists.push(list);
         }
