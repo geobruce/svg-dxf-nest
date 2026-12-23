@@ -751,7 +751,18 @@
       best = Math.min(best,verified.fitness);
       return verified;
     }
-    return { evaluate, shared };
+    /* Sheet-by-sheet filling (cfg.sheetFill) on this one thread, after the paired search and with its result as the layout
+     * to beat. The app's workers do not come here: with several of them SheetFill.createDriver gives it slices of its own. */
+    function filled(order, queue, partial, seed, pat, neighbors, pair, improve) {
+      const first = evaluate(order, queue, partial, seed, pat, neighbors, pair, improve);
+      const Fill = root.SheetFill || (typeof require === 'function' ? require('./sheet-fill') : null);
+      if (!pair || !cfg.sheetFill || data.workerCount || !Fill) return first;
+      const search = Fill.create(Core, data, exact, queue, { incumbent: first, cache: shared });
+      if (!search) return first;
+      search.run(Infinity, v => { v.by = 'fill'; if (improve) improve(v); });
+      return search.best;
+    }
+    return { evaluate: filled, shared };
   }
   root.SearchLab = { stats, allocate, cache, clipper, evaluator, verify, extend, rectangleSearch, blockSearch, packingBlocks, reserveColumn, packEnd, packEnvelope };
   if (typeof module !== 'undefined') module.exports = root.SearchLab;

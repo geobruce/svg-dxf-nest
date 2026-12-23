@@ -1,8 +1,8 @@
 /* Adaptive threads: which technique gets how many of the threads. Pure logic (no DOM, no workers), the same code in the app
  * (js/app.js) and in the benchmark (tools/sparrow-bench.js).
  *
- * The techniques are 'search' (genetic search and its compaction), 'separate' (js/separate.js, overlap and separate) and 'sparrow'
- * (the strip packing solver); only those that can be used on the job are given. The rule: measure which one makes the fastest progress and
+ * The techniques are 'search' (genetic search and its compaction), 'separate' (js/separate.js, overlap and separate), 'sparrow'
+ * (the strip packing solver) and 'fill' (js/sheet-fill.js, sheet-by-sheet filling); only those that can be used on the job are given. The rule: measure which one makes the fastest progress and
  * give it more threads; when it stalls, give more to the others.
  *
  *   const A = Allocator.create({techs: ['search', 'separate', 'sparrow'], total: 8, now: ms})
@@ -95,6 +95,10 @@
         out.separate = Math.floor(total / 2);
         out.sparrow = Math.floor(total / 4);
         out.search = total - out.separate - out.sparrow;
+        if (active.includes('fill')) { // sheet filling takes its share from the other two that start wide
+          out.fill = 1;
+          if (out.separate > 1) out.separate--; else out.search--;
+        }
         for (const t of techs) { const s = state(t, now); s.target = out[t]; s.on = out[t] > 0; }
         return (targets = out);
       }

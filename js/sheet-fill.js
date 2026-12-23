@@ -1,0 +1,353 @@
+/* Sheet-by-sheet filling (cfg.sheetFill). The paired search ranks whole layouts by their last sheet, so a badly filled middle
+ * sheet costs it almost nothing. This search fills ONE sheet with many part orders, keeps the fullest, freezes it and goes on with
+ * the rest; then it reopens the worst sheets together with the last one and refills them; at the end it optimises the normal
+ * objective (sheet count, then largest offcut). It only proposes: every layout it reports went through core.adoptLayout.
+ *
+ *   SheetFill.create(Core, data, engine, queue, opts) -> search, or null when the job is not for it (see reason)
+ *       opts: {seed, ms (planned time, turned into a number of evaluations), evals (that number), incumbent, cache}
+ *   search.run(n, improve)  up to n more evaluations; improve(layout) for every layout better than all before (and than the
+ *                           incumbent). Returns true when the search is finished.
+ *   search.best             the best layout so far (the incumbent when nothing beat it)
+ * The same job, seed and number of evaluations give the same layouts; the clock is only an outer stop (SAFE x the planned time).
+ */
+(function (root) {
+  'use strict';
+  const SAFE = 3, EVALS = 1200; // evaluations of one search unless opts.evals or opts.ms say otherwise
+  // b in the value of a part, area x (1 + b x (1 - area / smallest box)): measured on the staircase, 0 and 1 found nine sheets
+  // in 10 of 10 seeds; larger b and a forced big anchor part in the first run did worse, so anchors are used on restarts only.
+  const BETAS = [0, 1];
+  // Planned cost of one evaluation of one sheet in ms, from the job only: calibrated on the staircase and CutNest jobs.
+  const sheetMs = (data, parts) => {
+    const verts = data.types.reduce((s, t, i) => s + t.rings[0].length * (data.counts ? data.counts[i] : 1), 0);
+    return Math.max(2, 8 + 0.4 * parts + 0.004 * verts);
+  };
+
+  function countsOf(data) { return data.counts || data.types.map(() => 1); }
+
+  // why this search is not used on a job ('' = it is)
+  function reason(data, queue) {
+    const cfg = data.cfg || {};
+    if (cfg.trueShape === false) return 'box nesting';
+    if (!queue || queue.length < 2) return 'one sheet';
+    const counts = countsOf(data);
+    let area = 0, n = 0;
+    data.types.forEach((t, i) => { area += t.area * counts[i]; n += counts[i]; });
+    const sheet = data.sheets[queue[0]];
+    if (!sheet || !(area > 0.98 * sheet.area)) return 'fits one sheet';
+    if (n < 4) return 'too few parts';
+    return '';
+  }
+
+  function create(Core, data, exact, queue, opts) {
+    opts = opts || {};
+    if (reason(data, queue)) return null;
+    const cfg = data.cfg, counts = countsOf(data);
+    const input = () => {
+      const c = structuredClone({ types: data.types, sheets: data.sheets, counts, cfg });
+      for (const t of c.types) delete t._base;
+      return c;
+    };
+    // Pairs (the sets engine) help to fill one sheet; with parts in holes the set plan of every new pool would cost too much.
+    const holes = cfg.partInPart !== false && data.types.some((t) => t.rings.length > 1);
+    const one = input();
+    Object.assign(one.cfg, { pairSingles: true, snug: false, patterns: false });
+    if (!holes) Object.assign(one.cfg, { sets: true, setLevels: 1, setBudget: 240, placement: 'box' });
+    else one.cfg.sets = false;
+    const engine = Core.create({ ...one, labCache: opts.cache, pairProposals: !holes });
+
+    const seed = (opts.seed === undefined ? cfg.seed : opts.seed) | 0;
+    let state = (Math.imul(seed + 1, 2654435761) + 12345) >>> 0;
+    const random = () => (state = (Math.imul(state, 1664525) + 1013904223) >>> 0) / 4294967296;
+
+    const info = data.types.map((t, i) => {
+      let box = Infinity;
+      for (let o = 0; o < exact.nOri[i]; o++) {
+        const b = exact.prep(i, o).bb;
+        box = Math.min(box, (b.maxX - b.minX) * (b.maxY - b.minY) / (Core.SCALE * Core.SCALE));
+      }
+      return { area: t.area, box, hard: Math.max(0, Math.min(0.9, 1 - t.area / box)) };
+    });
+    let beta = BETAS[seed % BETAS.length];
+    const value = (t) => info[t].area * (1 + beta * info[t].hard);
+    const weight = (t) => Math.pow(info[t].box, 0.7) * Math.pow(info[t].area, 0.3);
+
+    const parts = [];
+    for (let t = 0, id = 0; t < data.types.length; t++) for (let k = 0; k < counts[t]; k++) parts.push({ id: id++, t, r: exact.nOri[t] > 1 ? 1 : 0 });
+    const ms = sheetMs(data, parts.length), wanted = opts.ms || cfg.sheetFillMs;
+    const total = Math.max(40, opts.evals || (wanted ? Math.round(wanted / ms) : cfg.sheetFillEvals || EVALS));
+    const planned = total * ms;
+    const stockOf = (si) => data.sheets[si].area;
+    const areaOf = (list) => list.reduce((n, p) => n + info[p.t].area, 0);
+    const expected = Math.max(2, Math.ceil(areaOf(parts) / (stockOf(queue[0]) * 0.75)));
+
+    let used = 0, best = opts.incumbent || null, improve = null, deadline = 0;
+    const stats = { evals: 0, sheets: 0, reopened: 0, gains: 0, offered: 0, rejected: 0 };
+
+    const offer = (v) => {
+      if (!v || v.unplaced.length || (best && !(v.fitness < best.fitness - 1e-9))) return false;
+      best = v;
+      stats.offered++;
+      if (improve) improve(v);
+      return true;
+    };
+    const flat = (sheet) => sheet.placements.map((p) => ({ id: p.id, t: p.t, angle: p.angle, flip: p.flip, x: p.xi, y: p.yi }));
+    // exact check of a whole layout; null when it is not valid (or not better than maxFitness)
+    const adopt = (sheets, maxFitness) => exact.adoptLayout(sheets.map((s) => ({ si: s.si, placements: s.placements })), [], queue,
+      { counts, anyAngle: !!cfg.bigAngles, maxFitness });
+
+    // one mutation of an order: parts to the front part of the order, or another rotation
+    function mutate(order) {
+      const out = order.slice();
+      const moves = 1 + Math.floor(random() * 2);
+      for (let k = 0; k < moves; k++) {
+        const q = random(), focus = Math.min(out.length, 14);
+        const j = Math.floor(random() * (q < 0.4 ? out.length : focus));
+        if (q < 0.75) { const [p] = out.splice(j, 1); out.splice(Math.floor(random() * focus), 0, p); }
+        else out[j] = { ...out[j], r: Math.floor(random() * exact.nOri[out[j].t]) };
+      }
+      return out;
+    }
+
+    /* The fullest sheet of kind si that can be made from the pool. Returns up to 3 candidates with different part sets,
+     * best first: {si, placements, score, fill, ids}. */
+    function* fillSheet(pool, si, budget, anchor) {
+      let cur = pool.slice().sort((a, b) => weight(b.t) - weight(a.t) || a.id - b.id);
+      if (anchor !== undefined) {
+        const big = cur.slice(0, Math.min(cur.length, 8));
+        const pick = big[anchor % big.length];
+        cur.splice(cur.indexOf(pick), 1); cur.unshift(pick);
+      }
+      let curScore = -1, last = 0;
+      const cands = [];
+      const all = pool.reduce((n, p) => n + value(p.t), 0);
+      for (let i = 0; i < budget; i++) {
+        const trial = i ? mutate(cur) : cur;
+        const layout = engine.evaluate(trial, [si]);
+        used++; stats.evals++;
+        const sheet = layout.sheets[0];
+        if (sheet) {
+          const score = sheet.placements.reduce((n, p) => n + value(p.t), 0);
+          const key = sheet.placements.map((p) => p.t).sort((a, b) => a - b).join(',');
+          const old = cands.findIndex((c) => c.key === key);
+          let ok = true;
+          if (old >= 0 ? score > cands[old].score : cands.length < 3 || score > cands[cands.length - 1].score) {
+            // checked on its own before it can be kept, so that a frozen sheet is never invalid (a set can graze the spacing
+            // by a few microns)
+            const fixed = exact.fitSheet(flat(sheet), si, { counts });
+            ok = !!fixed;
+            if (fixed) {
+              if (old >= 0) cands.splice(old, 1);
+              if (!cands.length || score > cands[0].score) last = i;
+              cands.push({ si, placements: fixed, score, key, fill: areaOf(sheet.placements) / stockOf(si), ids: new Set(sheet.placements.map((p) => p.id)) });
+              cands.sort((a, b) => b.score - a.score);
+              if (cands.length > 3) cands.pop();
+            } else stats.rejected++;
+          }
+          if (ok && score >= curScore) { curScore = score; cur = trial; }
+          if (ok && score >= all - 1e-9 && i >= 4) break; // everything is on it
+        }
+        yield;
+        if (i - last > Math.max(24, budget * 0.6) && cands.length) break; // nothing better for a long while
+      }
+      return cands;
+    }
+
+    // Fill sheets (kinds from sis) until the pool is empty. null: does not fit on these sheets.
+    function* fillAll(pool, sis, perSheet, anchor, keep) {
+      const sheets = [], alternates = [];
+      let left = pool;
+      while (left.length) {
+        if (sheets.length >= sis.length) return null;
+        const need = Math.max(1, Math.ceil(areaOf(left) / (stockOf(sis[sheets.length]) * 0.75)));
+        // the last sheets need few tries: there is little to choose from
+        const budget = need <= 1 ? Math.max(8, perSheet >> 2) : perSheet;
+        const cands = yield* fillSheet(left, sis[sheets.length], budget, anchor === undefined || sheets.length ? undefined : anchor);
+        if (!cands.length) return null;
+        sheets.push(cands[0]);
+        if (keep) alternates.push(cands.slice(1));
+        left = left.filter((p) => !cands[0].ids.has(p.id));
+        stats.sheets++;
+      }
+      return { sheets, alternates };
+    }
+
+    // fewer sheets first, then concentration: the sum of the squared fills
+    const measure = (sheets) => sheets.reduce((n, s) => n + s.fill * s.fill, 0);
+    // with one kind of sheet the emptiest goes last; a mixed queue keeps its order
+    const uniform = queue.every((si) => si === queue[0]);
+    const emptiestLast = (sheets) => (uniform ? sheets.slice().sort((a, b) => b.fill - a.fill) : sheets);
+
+    // the same stock, packed in other directions: for the last sheet only
+    let packers = null;
+    const packersOf = () => packers || (packers = [exact, engine].concat(['gravity-y', 'box'].filter((pl) => pl !== cfg.placement).map((pl) => {
+      const c = input();
+      Object.assign(c.cfg, { placement: pl, sets: false, snug: false, patterns: false });
+      return Core.create(c);
+    })));
+
+    // push the parts of the last sheet to one side (the normal objective of that sheet decides, a whole-layout check only when it
+    // gets better), then let the engine empty a sheet
+    function* polish(layout, tries) {
+      let cur = layout;
+      const tail = cur.sheets[cur.sheets.length - 1];
+      let order = tail.placements.map((p) => ({ id: p.id, t: p.t, r: p.r < 0 ? 0 : p.r }))
+        .sort((a, b) => weight(b.t) - weight(a.t) || a.id - b.id);
+      const P = packersOf();
+      const walk = P.map(() => ({ order, score: Infinity }));
+      let record = Infinity;
+      for (let i = 0; i < tries; i++) {
+        const k = i % P.length, w = walk[k];
+        const trial = i < P.length ? order : mutate(w.order);
+        const one = P[k].evaluate(trial, [tail.si]);
+        used++; stats.evals++;
+        if (!one.unplaced.length && one.sheets.length === 1 && one.fitness <= w.score) {
+          w.order = trial; w.score = one.fitness;
+          if (one.fitness < record - 1e-6) {
+            record = one.fitness;
+            const sheets = cur.sheets.slice(0, -1).map((s) => ({ si: s.si, placements: flat(s) })).concat({ si: tail.si, placements: flat(one.sheets[0]) });
+            const v = adopt(sheets, cur.fitness);
+            if (v) { cur = v; offer(v); }
+          }
+        }
+        yield;
+      }
+      if (exact.emptyOffcut && cur.sheets.length > 1) {
+        const moved = exact.emptyOffcut(cur, queue, SAFE * 2000, 8);
+        const v = moved && adopt(moved.sheets.map((s) => ({ si: s.si, placements: flat(s) })), cur.fitness);
+        if (v) { cur = v; offer(v); }
+        yield;
+      }
+      return cur;
+    }
+
+    function* search() {
+      const perSheet = Math.max(12, Math.round(total * 0.45 / expected));
+      let anchor, cycle = 0;
+      while (used < total) {
+        const built = yield* fillAll(parts, queue, perSheet, anchor, true);
+        if (!built) return;
+        let sheets = built.sheets;
+        let layout = adopt(emptiestLast(sheets));
+        if (!layout) return;
+        offer(layout);
+        layout = yield* polish(layout, Math.min(16, Math.max(4, total - used)));
+        // look back: reopen the worst sheets with the last one, or go on from a second-best sheet
+        const alternates = built.alternates;
+        let stale = 0, turn = 0;
+        while (used < total * (cycle ? 0.92 : 0.85) && stale < 8) {
+          const n = sheets.length;
+          let next = null, open = null;
+          const branches = uniform ? alternates.map((a, i) => (a.length && i < n - 1 ? i : -1)).filter((i) => i >= 0) : [];
+          if (turn++ % 3 === 2 && branches.length) {
+            const j = branches[Math.floor(random() * branches.length)];
+            const alt = alternates[j].shift();
+            const head = sheets.slice(0, j);
+            const taken = new Set([].concat(...head.map((s) => [...s.ids])));
+            if ([...alt.ids].every((id) => !taken.has(id))) {
+              const rest = parts.filter((p) => !taken.has(p.id) && !alt.ids.has(p.id));
+              const tail = yield* fillAll(rest, queue.slice(j + 1), perSheet, undefined, false);
+              if (tail) next = head.concat(alt, tail.sheets);
+            }
+          } else {
+            const order = sheets.map((s, i) => i).sort((a, b) => sheets[a].fill - sheets[b].fill);
+            const pick = new Set([order[0]]);
+            const size = Math.min(n, turn % 4 === 0 ? 4 : 3);
+            if (n > 1) pick.add(order[turn % 2 ? 1 : 1 + Math.floor(random() * (n - 1))]);
+            while (pick.size < size) pick.add(order[Math.floor(random() * n)]);
+            open = [...pick];
+            const pool = parts.filter((p) => open.some((i) => sheets[i].ids.has(p.id)));
+            const sis = open.map((i) => sheets[i].si);
+            beta = BETAS[Math.floor(random() * BETAS.length)];
+            const refill = yield* fillAll(pool, sis, perSheet, undefined, false);
+            beta = BETAS[seed % BETAS.length];
+            if (refill) next = sheets.filter((s, i) => !pick.has(i)).concat(refill.sheets);
+          }
+          stats.reopened++;
+          const gain = next && (next.length < sheets.length || (next.length === sheets.length && measure(next) > measure(sheets) + 1e-4));
+          if (!gain) { stale++; continue; }
+          const v = adopt(emptiestLast(next));
+          if (!v) { stale++; continue; }
+          stale = 0; stats.gains++;
+          sheets = next;
+          alternates.length = 0;
+          if (offer(v) || v.sheets.length <= layout.sheets.length) layout = yield* polish(v, 8);
+        }
+        yield* polish(layout, Math.max(8, Math.min(Math.round(total * 0.2), total - used)));
+        // budget left (stalled): another start from another big part and another weighting
+        anchor = seed + 3 * cycle; cycle++;
+        beta = BETAS[(seed + cycle) % BETAS.length];
+        if (total - used < total * 0.3) break;
+      }
+    }
+
+    const gen = search();
+    let done = false, spent = 0;
+    return {
+      stats,
+      total,
+      get best() { return best; },
+      get done() { return done; },
+      set incumbent(v) { if (v && (!best || v.fitness < best.fitness)) best = v; },
+      run(n, callback) {
+        if (done) return true;
+        improve = callback || null;
+        const start = Date.now(), until = used + n;
+        if (!deadline) deadline = SAFE * planned;
+        while (used < until) {
+          if (spent + Date.now() - start > deadline || gen.next().done) { done = true; break; }
+        }
+        spent += Date.now() - start;
+        improve = null;
+        return done;
+      },
+    };
+  }
+
+  /* The app's side: which workers fill sheets. A search stays with its worker (w.fillSeed) and runs in slices, so the thread
+   * can change hands in between. hooks: {best() -> {layout} | null, post(w, msg), offer(layout), seed (of the first search),
+   * threads, cap() -> threads allowed now (null: the default policy), now(), pump()}.
+   * Default policy: with 3 or more threads a third of them; with 1 or 2 one worker, and only half the time, so that the
+   * other search on that thread goes on. */
+  const SLICE = 40;
+  function createDriver(job, hooks) {
+    if (reason(job, job.queue)) return null;
+    const now = hooks.now || Date.now;
+    let seeds = 0, freeAt = 0;
+    const D = { tasks: 0 };
+    D.active = (ws) => ws.filter((w) => w.fill).length;
+    D.hasWork = () => !!hooks.best();
+    const capNow = (ws) => {
+      const c = hooks.cap ? hooks.cap() : null;
+      if (c !== null && c !== undefined) return c;
+      if (hooks.threads >= 3) return Math.max(1, Math.floor(ws.length / 3));
+      return now() >= freeAt ? 1 : 0;
+    };
+    D.pump = (ws) => {
+      const b = hooks.best();
+      if (!b) return;
+      const cap = capNow(ws);
+      // workers that already hold a search go on with it
+      for (const w of ws.slice().sort((a, b2) => (b2.fillSeed !== undefined) - (a.fillSeed !== undefined))) {
+        if (D.active(ws) >= cap) break;
+        if (w.busy || w.fill || w.sep || w.draining) continue;
+        const fresh = w.fillSeed === undefined;
+        if (fresh) w.fillSeed = (hooks.seed | 0) + 1 + seeds++;
+        w.busy = w.fill = true; w.fillStart = now(); D.tasks++;
+        hooks.post(w, { type: 'fill', seed: w.fillSeed, fresh, evals: SLICE, sheetQueue: job.queue, bestFitness: b.layout.fitness });
+      }
+    };
+    D.onMessage = (w, m) => {
+      if (m.type === 'fillImproved') { hooks.offer(m.result); return; }
+      w.busy = w.fill = false;
+      freeAt = now() + (now() - w.fillStart);
+      if (m.done) w.fillSeed = undefined; // the next slice on this worker starts another search
+      if (m.error) { w.fillSeed = undefined; freeAt = Infinity; }
+      if (hooks.pump) hooks.pump();
+    };
+    return D;
+  }
+
+  const SheetFill = { create, createDriver, reason, sheetMs };
+  root.SheetFill = SheetFill;
+  if (typeof module !== 'undefined' && module.exports) module.exports = SheetFill;
+})(typeof self !== 'undefined' ? self : globalThis);

@@ -13,14 +13,16 @@
  *   plan is made (only from the worker that has init's tellHoles), 'empty', 'room', 'squeeze' (+ sheet) while compact runs.
  * separate {job, layout, task, sheetQueue, ms, seed, bestFitness} -> improve {job, result} for every better layout (result.by = 'separate'), then
  *   separated {job, ok, info}: one task of the overlap-and-separate step (js/separate.js), synchronous, at most ms.
+ * fill {seed, fresh, evals, sheetQueue, bestFitness} -> fillImproved {result} for every better layout (result.by = 'fill'), then
+ *   filled {done, error?}: one slice of the sheet-by-sheet filling (js/sheet-fill.js, scheduled by SheetFill.createDriver).
  * profile {data} (debug mode, init's data.debug): the numbers of js/profiler.js of this worker so far, sent about every 2 s after a message was handled.
  * check -> {type: 'checked', result: {fits: [bool per type], why: [string per type]}, nOri}
  * Placements carry angle and flip as the truth; r is the index into the type's orientation list,
  * or -1 for an angle found by edge matching (cfg.edgeMatch) that is not in the list. */
-importScripts('profiler.js', '../lib/clipper.js', 'geometry.js', 'minkowski.js', 'ga.js', 'polyomino.js', 'ring-pattern.js', 'offcut.js', 'nest-core.js', 'sparrow-bridge.js', 'separate.js');
+importScripts('profiler.js', '../lib/clipper.js', 'geometry.js', 'minkowski.js', 'ga.js', 'polyomino.js', 'ring-pattern.js', 'offcut.js', 'nest-core.js', 'sparrow-bridge.js', 'separate.js', 'sheet-fill.js');
 try { importScripts('nearest.js'); } catch (_) { /* JS distance fallback */ }
 importScripts('search-lab.js');
-let core = null, initData = null, sepJob = null, lab = null;
+let core = null, initData = null, sepJob = null, lab = null, filling = null;
 // phases of the work (data.onPhase / compact's onPhase), for the activity panel only: {type: 'phase', ...}. Plan phases come from the worker
 // that was asked to tell (init's tellHoles); compaction phases from the worker that compacts, a few a second at most
 let phaseAt = 0, phaseKey = '';
@@ -126,6 +128,19 @@ async function handle(e) {
       self.postMessage({ type: 'separated', job: m.job, ok: !!info.ok, info });
     } catch (err) {
       self.postMessage({ type: 'separated', job: m.job, ok: false, info: { error: String(err && err.stack || err) } });
+    }
+  } else if (m.type === 'fill') {
+    // one slice of the sheet-by-sheet filling (js/sheet-fill.js); the search itself stays here between the slices
+    try {
+      if (m.fresh || !filling) filling = SheetFill.create(NestCore, initData, core, m.sheetQueue, { seed: m.seed });
+      if (!filling) { self.postMessage({ type: 'filled', done: true, error: SheetFill.reason(initData, m.sheetQueue) }); return; }
+      filling.incumbent = { fitness: m.bestFitness };
+      const done = filling.run(m.evals, (r) => { r.by = 'fill'; self.postMessage({ type: 'fillImproved', result: r }); });
+      if (done) filling = null;
+      self.postMessage({ type: 'filled', done });
+    } catch (err) {
+      filling = null;
+      self.postMessage({ type: 'filled', done: true, error: String(err && err.stack || err) });
     }
   } else if (m.type === 'compact') {
     try {
