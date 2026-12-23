@@ -191,3 +191,10 @@ Measured, one node worker (fill per sheet)
 - Staircase, 3000 evaluations, 3 seeds: 9 sheets, last sheet 58-65% without partners; with a complete table 61-76%, and 10 sheets in 2 of 9 runs. No gain. The sheet search as in the app: 46-51% (7000 evaluations, 2 seeds, less time).
 - The table takes 60 s for the staircase on outlines at 5 mm tolerance.
 - CutNest jobs 01-17, one seed, 1500 evaluations, at most 50 s (10 and 11 fit one sheet by area and are declined): the same number of sheets on all 15 (53 in total). Fitness against the sheet search: beam from the start 5 better, 2 equal, 8 worse; with partners 5 better, 3 equal, 7 worse; gains at most 1.5%. Not worth merging as a general extra search; it is for puzzle-like jobs. The open problem is dividing the parts over all sheets.
+
+Papers and what they gave (staircase, one node worker)
+- Martinez-Sykora et al. 2017 (matheuristics, irregular bin packing, free rotation): assigning all parts to sheets before nesting did worst; planning only the next sheet with area squared did best; then moving parts from the emptiest sheet to the others (LS2) gained 1-6%, least (1.3%) with about 14 parts per sheet.
+- Area squared in the normal sheet search (cfg.sizeExp=1, 7000 evaluations, 3 seeds): last sheet 63/64/70% full against 46/51/42% without; sizeExp 0.5: 58/60/64%; squared with tightGrow: 58/64/57%. All 9 sheets. Worse, stays off.
+- Jostle (Abeysooriya et al. 2018), all sheets open, refilled from the other end: first prototype 10 sheets, but only 8-9 passes in 95 s (paper: 500 cycles), so inconclusive. debug/prototypes/exact-tight/jostle.js.
+- MergeDJD (Liu et al. 2026, arXiv 2603.00484): joins matching pairs first; helps much on puzzles, little on ordinary parts, like cfg.partners here.
+- Not tried: LS2.
