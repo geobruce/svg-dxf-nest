@@ -174,3 +174,19 @@ Whole job: what was tried
 Rerun: node tools/bench-suite.js --cfg=sheetFill,tightFill --seed=0 --jobs=stairs --json=f.json (one process per job group and seed), then --report and tools/best-nestings.js --check (file names without commas).
 
 Ideas not tried: a faster region update for the beam (most of its time is Clipper and new no-fit polygons), letting one of the app's filling searches run tightMode 'all' for long runs.
+
+## 2026-12-23 what the CutNest comparison files showed, and a partner table (Claude, branch nesting/exact-tight, not merged, not pushed)
+
+Four generated files (tests 1-3: sheets cut into a puzzle, test 4: 90 mixed parts), nested by CutNest at 10, 60 and 300 s. Scripts and results: debug/prototypes/exact-tight (git-ignored).
+- CutNest: spacing exactly 2.000 mm, no mirroring; 83 of 134 parts at unusual angles have an own edge parallel to the sheet edge (chance: 0.2); nearly every part touches two neighbours or the sheet edge. 300 s is no better than 60 s on tests 2 and 3.
+- Our engine grew outlines by spacing/2 plus arcTol on straight sides too: parts stay up to 0.05 mm further apart than asked, so exact fits are refused. With CutNest's own parts and angles the order search still only reaches 64-86% where CutNest has 85-92%.
+
+New, all off by default
+- cfg.tightGrow (js/nest-core.js tightGrow): straight sides exact, the margin only at corner tips. About as many points as roundGrow, same speed.
+- cfg.sizeExp, cfg.addBeta (js/sheet-fill.js): large and awkward parts count for more. With the beam filler from the start (tightFill, tightMode 'all'), without them 2 of 6 staircase runs ended at 10 sheets.
+- cfg.partners (js/partners.js, the user's idea): for every pair of parts, long sides laid together, the empty space they save each other; used by the beam filler (partnerAngles, partnerReserve, pairStart).
+
+Measured, one node worker (fill per sheet)
+- Test 1: 1 sheet, 99% in 3 of 4 runs with partners; 2 sheets without, and 2 for CutNest. Test 2: 4 sheets (live 5). Test 3: 83% against 76%. Test 4: 4 or 5 sheets, no gain from partners.
+- Staircase, 3000 evaluations, 3 seeds: 9 sheets, last sheet 58-65% without partners; with a complete table 61-76%, and 10 sheets in 2 of 9 runs. No gain. The sheet search as in the app: 46-51% (7000 evaluations, 2 seeds, less time).
+- The table takes 60 s for the staircase on outlines at 5 mm tolerance.

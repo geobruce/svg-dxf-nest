@@ -143,11 +143,26 @@
         if (done.length > 8) done.pop();
       };
       const start = { ss: inner.newSheet(si), occ: K.empty, used: new Map(), placed: [], value: 0, score: 0, key: [] };
+      // how well t goes with what is on the sheet, less what it could do with a part that is still in the pool (share of its area)
+      const G = o.mates && o.mates.gain, nT = data.types.length;
+      function partner(st, t) {
+        let here = 0, later = 0;
+        for (const p of st.placed) here = Math.max(here, G[p.t * nT + t]);
+        for (const u of types) if ((st.used.get(u) || 0) + (u === t ? 1 : 0) < byType.get(u).length) later = Math.max(later, G[u * nT + t]);
+        return Math.max(-1, Math.min(1, (here - later) / area(t)));
+      }
+      // pairStart: the first part is one of the strongest pairs, so that its partner is wanted next
+      if (o.pairStart && G) {
+        const strong = types.map((t) => ({ t, g: Math.max(...types.map((u) => (u !== t || byType.get(t).length > 1 ? G[u * nT + t] : 0))) * (0.5 + rnd()) }))
+          .sort((a, b) => b.g - a.g);
+        start.only = strong[0].t;
+      }
       let beam = [start];
       while (beam.length) {
         const kids = [];
         for (const st of beam) {
           let list = bySize.filter((t) => (st.used.get(t) || 0) < byType.get(t).length);
+          if (st.only !== undefined) list = [st.only];
           const nBig = Math.ceil(nextParts * 0.6);
           if (list.length > nextParts) { // the biggest first, then the rest shuffled; taken until enough of them fit
             const rest = list.slice(nBig);
@@ -180,7 +195,8 @@
               if (!top) continue;
               any = true;
               const a = area(t), hard = o.hard ? o.hard[t] * a : 0;
-              const frac = top.c / s.len;
+              let frac = top.c / s.len;
+              if (o.mates && o.reserve) frac += o.reserve * partner(st, t);
               mine.push({
                 st, t, B, x: top.x, y: top.y,
                 rank: frac + (o.rankHard || 0) * hard / 1e6 + (o.noise ? o.noise * rnd() : 0),

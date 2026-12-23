@@ -101,6 +101,32 @@
     co.Execute(out, delta + arcTol);
     return CL.Clipper.PolyTreeToPaths(out);
   }
+  /* Grows solid paths by delta (microns): straight sides exactly (1 micron for the rounding), a round corner as the polygon
+   * AROUND its arc, at most `tip` microns outside it at its points. The result always contains the true offset. roundGrow
+   * puts the polygon inside the arc and moves everything out, straight sides too: two parts then stay 2 x arcTol too far apart. */
+  function tightGrow(paths, delta, tip) {
+    const r = delta + 1, most = 2 * Math.acos(r / (r + tip)), raw = [];
+    for (const path of paths) {
+      const p = path.filter((q, i) => { const o = path[(i + path.length - 1) % path.length]; return q.X !== o.X || q.Y !== o.Y; });
+      const n = p.length, out = [];
+      if (n < 3) continue;
+      const dir = p.map((a, i) => { const b = p[(i + 1) % n], l = Math.hypot(b.X - a.X, b.Y - a.Y); return [(b.X - a.X) / l, (b.Y - a.Y) / l]; });
+      const add = (x, y) => out.push({ X: Math.round(x), Y: Math.round(y) });
+      for (let i = 0; i < n; i++) {
+        const u = dir[(i + n - 1) % n], v = dir[i], q = p[i];
+        const turn = Math.atan2(u[0] * v[1] - u[1] * v[0], u[0] * v[0] + u[1] * v[1]);
+        if (turn >= 0) { // convex: the corners of the polygon around the arc; the first and last lie on the moved sides
+          const m = Math.max(1, Math.ceil(turn / most - 1e-9)), a0 = Math.atan2(-u[0], u[1]), R = r / Math.cos(turn / m / 2);
+          for (let k = 0; k < m; k++) { const a = a0 + turn * (k + 0.5) / m; add(q.X + R * Math.cos(a), q.Y + R * Math.sin(a)); }
+        } else { add(q.X + r * u[1], q.Y - r * u[0]); add(q.X, q.Y); add(q.X + r * v[1], q.Y - r * v[0]); }
+      }
+      raw.push(out);
+    }
+    const c = new CL.Clipper(), tree = new CL.PolyTree();
+    c.AddPaths(raw, CL.PolyType.ptSubject, true);
+    c.Execute(CL.ClipType.ctUnion, tree, CL.PolyFillType.pftPositive, CL.PolyFillType.pftPositive);
+    return CL.Clipper.PolyTreeToPaths(tree);
+  }
   // drop numerical needles (mean thickness under ~1 micron) that Clipper leaves after differences
   function thick(p) {
     if (p.length < 3) return false;
@@ -402,7 +428,7 @@
         // sharp corners facing each other would be kept much further apart than the spacing)
         // arcs as fine as half the curve tolerance (5..25 microns): finer only costs points
         const arcTol = Math.max(5, Math.min(25, (cfg.tolerance * SCALE) / 2));
-        let off = delta ? roundGrow(paths, delta, arcTol) : paths;
+        let off = delta ? (cfg.tightGrow ? tightGrow(paths, delta, arcTol) : roundGrow(paths, delta, arcTol)) : paths;
         let polys = polyTreeOf(off);
         // keep the biggest outer (offsetting never splits an outer, but be defensive)
         polys.sort((a, b) => pathArea(b[0]) - pathArea(a[0]));
@@ -4251,7 +4277,7 @@
     return { inner, holeTrees, setHoleTrees, evaluate, compact, emptyOffcut: emptyLayout, distribute, check, adopt, adoptSheet, fillGaps, adoptLayout, refillPlan, transferChain, fitSheet, adoptWhy, patterns, setPatterns, prep, prepAt, prepOf, nfp, outerNfp, ifp, prepSheet, allowedOn, pickOri, freeEdges, stats, angles, oris, nOri, cfg, setTypes, setPlan, nT0 };
   }
 
-  const NestCore = { create, SCALE, measureOffcut: Off.measureOffcut, largestEmpty: Off.largestEmpty };
+  const NestCore = { tightGrow, roundGrow, create, SCALE, measureOffcut: Off.measureOffcut, largestEmpty: Off.largestEmpty };
   root.NestCore = NestCore;
   if (typeof module !== 'undefined' && module.exports) module.exports = NestCore;
 })(typeof self !== 'undefined' ? self : globalThis);

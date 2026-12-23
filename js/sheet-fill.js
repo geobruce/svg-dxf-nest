@@ -113,7 +113,13 @@
       return { area: t.area, box, hard: Math.max(0, Math.min(0.9, 1 - t.area / box)) };
     });
     let beta = BETAS[seed % BETAS.length];
-    const extra = cfg.bigAngles ? bigAngles(data, info) : null;
+    // cfg.partners (js/partners.js): which parts fill each other's empty space; their angles and gains go to the beam filler
+    const Mates = cfg.partners && cfg.tightFill ? root.Partners || (typeof require === 'function' ? require('./partners.js') : null) : null;
+    // on rough outlines (they only choose; every sheet is checked on the true ones); opts.mates: a table made before
+    const rough = () => { const c = input(); Object.assign(c.cfg, { tolerance: Math.max(5, cfg.tolerance || 0), sets: false, patterns: false, snug: false }); return Core.create(c); };
+    const mates = Mates ? opts.mates || Mates.table(rough(), data, { ms: cfg.partnerMs }) : null;
+    const extra = cfg.bigAngles ? bigAngles(data, info) : mates && cfg.partnerAngles !== false ? { contact: {}, angles: Mates.angles(mates, data,
+      (t) => Array.from({ length: exact.nOri[t] }, (x, o) => { const p = exact.prep(t, o); return { angle: p.angle, flip: !!p.flip }; }), cfg.partnerAngles || 8) } : null;
     if (extra) one.extraAngles = extra.angles;
     // cfg.sheetFillTolerance: coarser outlines while filling. The engine only simplifies outward, and every sheet that is kept
     // is checked on the true outlines, so this can cost room but not validity.
@@ -136,7 +142,9 @@
       const flips = data.types[t].orient && data.types[t].orient.flip ? 2 : 1, near = extra.contact[t] * flips;
       return usual + Math.floor(random() * (near || all - usual));
     }
-    const value = (t) => info[t].area * (1 + beta * info[t].hard);
+    // cfg.sizeExp, cfg.addBeta: large and awkward parts count for more, so that the easy ones are left for later sheets
+    const topArea = Math.max(...info.map((x) => x.area));
+    const value = (t) => info[t].area * (1 + (beta + (cfg.addBeta || 0)) * info[t].hard) * Math.pow(info[t].area / topArea, cfg.sizeExp || 0);
     const weight = (t) => Math.pow(info[t].box, 0.7) * Math.pow(info[t].area, 0.3);
 
     const parts = [];
@@ -166,7 +174,7 @@
       if (Sep.usable(P.job)) return null;
       const on = new Set(cand.placements.map((p) => p.id));
       const layout = P.core.adoptLayout([{ si: cand.si, placements: cand.placements }], parts.filter((p) => !on.has(p.id)).map((p) => p.id), queue,
-        { counts, anyAngle: !!cfg.bigAngles });
+        { counts, anyAngle: !!extra });
       if (!layout) return null;
       let ticks = 0, result = null;
       const start = Date.now(), steps = cfg.fillPushSteps || PUSH_STEPS;
@@ -178,7 +186,7 @@
       used += Math.round((cfg.fillPushCost || PUSH_COST) * steps / PUSH_STEPS); // it takes its share of the planned work
       const sheet = result && result.sheets[0];
       if (!sheet || !extras.every((p) => sheet.placements.some((q) => q.id === p.id))) return null;
-      const fixed = exact.fitSheet(flat(sheet), cand.si, { counts, anyAngle: !!cfg.bigAngles });
+      const fixed = exact.fitSheet(flat(sheet), cand.si, { counts, anyAngle: !!extra });
       if (!fixed) return null;
       stats.pushed++;
       const ids = new Set(fixed.map((p) => p.id));
@@ -208,7 +216,7 @@
       return second ? [first, second] : [first];
     }
 
-    const stats = { tight: 0, tightWins: 0, pushes: 0, pushed: 0, pushTicks: 0, pushMs: 0, evals: 0, sheets: 0, reopened: 0, gains: 0, offered: 0, rejected: 0 };
+    const stats = { mateFits: mates ? mates.fits : 0, mateDone: !mates || mates.done, tight: 0, tightWins: 0, pushes: 0, pushed: 0, pushTicks: 0, pushMs: 0, evals: 0, sheets: 0, reopened: 0, gains: 0, offered: 0, rejected: 0 };
 
     const offer = (v) => {
       if (!v || v.unplaced.length || (best && !(v.fitness < best.fitness - 1e-9))) return false;
@@ -220,7 +228,7 @@
     const flat = (sheet) => sheet.placements.map((p) => ({ id: p.id, t: p.t, angle: p.angle, flip: p.flip, x: p.xi, y: p.yi }));
     // exact check of a whole layout; null when it is not valid (or not better than maxFitness)
     const adopt = (sheets, maxFitness) => exact.adoptLayout(sheets.map((s) => ({ si: s.si, placements: s.placements })), [], queue,
-      { counts, anyAngle: !!cfg.bigAngles, maxFitness });
+      { counts, anyAngle: !!extra, maxFitness });
 
     // one mutation of an order: parts to the front part of the order, or another rotation
     function mutate(order) {
@@ -262,7 +270,7 @@
           if (old >= 0 ? score > cands[old].score : cands.length < 3 || score > cands[cands.length - 1].score) {
             // checked on its own before it can be kept, so that a frozen sheet is never invalid (a set can graze the spacing
             // by a few microns)
-            const fixed = exact.fitSheet(flat(sheet), si, { counts, anyAngle: !!cfg.bigAngles });
+            const fixed = exact.fitSheet(flat(sheet), si, { counts, anyAngle: !!extra });
             ok = !!fixed;
             if (fixed) {
               if (old >= 0) cands.splice(old, 1);
@@ -291,7 +299,7 @@
       const values = data.types.map((t, i) => value(i)), hard = info.map((x) => x.hard);
       const runs = cfg.tightRuns || 3;
       for (let k = 0; k < runs; k++) {
-        yield* beamInto(pool, si, cands, Object.assign({ rnd: tightRandom, value: values, hard, width: cfg.tightWidth || 3,
+        yield* beamInto(pool, si, cands, Object.assign({ rnd: tightRandom, value: values, hard, mates, reserve: cfg.partnerReserve === undefined ? 0.3 : cfg.partnerReserve, pairStart: cfg.partnerStart !== false && k % 2 === 1, width: cfg.tightWidth || 3,
           perState: cfg.tightPerState || 2 }, TIGHT_RUNS[k % TIGHT_RUNS.length]));
         if (cands.length && cands[0].ids.size === pool.length) break; // everything is on it
       }
@@ -314,7 +322,7 @@
         const key = found.placed.map((p) => p.t).sort((a, b) => a - b).join(',');
         const old = cands.findIndex((c) => c.key === key);
         if (old >= 0 ? !(score > cands[old].score) : cands.length >= 3 && !(score > cands[cands.length - 1].score)) continue;
-        const fixed = exact.fitSheet(found.placed, si, { counts, anyAngle: !!cfg.bigAngles });
+        const fixed = exact.fitSheet(found.placed, si, { counts, anyAngle: !!extra });
         if (!fixed) { stats.rejected++; continue; }
         if (old >= 0) cands.splice(old, 1);
         const list = found.placed;
@@ -457,6 +465,7 @@
     let done = false, spent = 0;
     return {
       stats,
+      mates,
       total,
       get best() { return best; },
       get done() { return done; },
