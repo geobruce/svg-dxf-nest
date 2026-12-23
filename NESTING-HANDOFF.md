@@ -141,3 +141,36 @@ Did not work (branch nesting/tight-sheets, not merged): a beam search that tries
 
 - Last sheet full (area), largest offcut with its sheet, a tooltip on material use, and a note when fewer workers are used than asked (js/app.js workerLimit, noteWorkers, remnant). Display only: search and worker limits are unchanged. Checked: 45 test files, ui-check at 8 widths, screenshots.
 - The team search (branch nesting/team, local) is not merged: with 8 workers it was not better than live. Its measurements are in the handover on that branch.
+## 2026-12-23 contact-scored beam filler for one sheet (Claude, branch nesting/tight-sheets, not merged, not pushed)
+
+Result: it fills single sheets clearly better than the order search, but whole jobs do not improve at equal time. cfg.tightFill is OFF (no UI control). Groups of 3-4 were not built.
+
+Put-back test (why this was tried): take a sheet of CutNest's staircase layout, remove a cluster of n neighbouring parts, let the engine put them back (8 sheets x 6 clusters = 48 cases, engine spacing 1.9 mm so that 0.03 mm rounding of the reference does not matter), 1000 random tries each:
+- n=3: angle and spot chosen as the engine does 19/48; true spot known, angle random 23; true angle known, engine's spot rule 45; true angle known, spot = extreme region vertex in a random direction 48; both known 48.
+- n=4: 11 / 17 / 38 / 48 / 48. n=6: 3 / 3 / 21 / 35 / 47.
+- So the corners of the feasible regions hold the right spots; the hard part is choosing the orientation. With exactly 2.0 mm the refills look impossible only because of the reference's rounding.
+
+What was built
+- js/tight-fill.js: a small beam (3 states) that tries every listed orientation of up to 20 part types at every region corner and judges a spot by the share of the outline that touches a neighbour or the sheet edge (probe points on a raster of 1200 cells along the sheet). Parts hard to place get a bonus. The engine exports `inner` {newSheet, addPlaced, placedFree, thick} for it. A child whose grown outline overlaps another by more than 8 microns mean depth is refused (the NFP can be that far off).
+- js/sheet-fill.js: cfg.tightFill adds 3 beam runs with different leanings per sheet. cfg.tightMode 'back' (default: only when sheets are filled again, so the first layout is unchanged), 'all', 'first'; cfg.tightShare (0.3) is the order search's part of a sheet's budget; tightRuns, tightWidth, tightPerState. TIGHT_CALLS = 140 regions count as one evaluation.
+- test/tight-fill.test.js (in npm test).
+
+Single sheets (measured)
+- Put-back with the beam (width 4-64, listed angles, about the time of the 1000 random tries): n=3 36/48, n=4 31-35, n=6 18-24. The n=3 misses checked were cases with an empty region at the true angle (reference rounding).
+- First three sheets from all 102 staircase parts, seeds 0 1 2: order search (with pairs) 78.5 / 78.0 / 77.6% full at about 4.5 s a sheet; beam without the bonus for hard parts 84-86%.
+
+Whole job: what was tried
+- Ranking by area + contact fills less than ranking by contact share alone.
+- Without a bonus for hard parts the beam takes the easy ones first: 11-12 sheets. With it: 10 sheets with a single run per sheet.
+- Five runs per sheet with some chance in the choices: nine sheets on 3 of 3 seeds in the first pass, last sheet 45-69% full, but 2 to 3 times the time of the order search.
+- Penalty for narrow gaps: worse. Wider beam: little gain for much time. Taking neighbouring parts off a sheet and refilling it: small gain, expensive, removed. Pairs from the sets engine as units in the beam: worse (10 sheets, last sheet 25-35% instead of 8%, first eight 71.3% against 73.2%); groups of 3-4 were therefore not built.
+- Staircase, about equal time (order search with 1600 evaluations): the last sheet was not reliably emptier with the beam.
+
+18 jobs (bench-suite, seeds 0 1 2), without -> with tightFill ('back')
+- Staircase sheets 9/9/9 -> 9/9/9; last sheet full 69/63/65% -> 68/64/58%; mean of the first eight 74.4/75.1/75.0 -> 74.5/75.0/75.9; time 72/72/83 s -> 83/78/118 s (under load); time to nine unchanged.
+- CutNest 01-17 sheets 55/56/56 -> 55/56/56; offcut areas 35.5/40.4/40.3 -> 34.9/39.2/40.9 m2; mean last-sheet fill 43/38/38% -> 46/40/39%. Fitness better in 13 runs, worse in 20, identical in 21 (of 54).
+- Chrome, staircase: 1 worker with geometrySeed, nine sheets in 8.7-9.3 s, same as the branch it started from (8.7-9.2 s, same layout). 8 workers: nine at 25.7 s with the flag on and off; memory peak 2.2 and 2.0 GB in these single runs.
+
+Rerun: node tools/bench-suite.js --cfg=sheetFill,tightFill --seed=0 --jobs=stairs --json=f.json (one process per job group and seed), then --report and tools/best-nestings.js --check (file names without commas).
+
+Ideas not tried: a faster region update for the beam (most of its time is Clipper and new no-fit polygons), letting one of the app's filling searches run tightMode 'all' for long runs.

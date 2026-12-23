@@ -288,10 +288,10 @@
 
     // finished sheets of the beam search join the candidates, under the same rules: several runs that lean differently
     function* tight(pool, si, cands) {
-      const values = data.types.map((t, i) => value(i)), hard = info.map((x) => x.hard), box = info.map((x) => x.box);
+      const values = data.types.map((t, i) => value(i)), hard = info.map((x) => x.hard);
       const runs = cfg.tightRuns || 3;
       for (let k = 0; k < runs; k++) {
-        yield* beamInto(pool, si, cands, Object.assign({ rnd: tightRandom, value: values, hard, box, width: cfg.tightWidth || 3,
+        yield* beamInto(pool, si, cands, Object.assign({ rnd: tightRandom, value: values, hard, width: cfg.tightWidth || 3,
           perState: cfg.tightPerState || 2 }, TIGHT_RUNS[k % TIGHT_RUNS.length]));
         if (cands.length && cands[0].ids.size === pool.length) break; // everything is on it
       }

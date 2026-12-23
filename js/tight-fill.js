@@ -8,8 +8,7 @@
  *   TightFill.create(Core, data, core) -> filler, or null when the job is not for it
  *   filler.fill(pool, si, opts) generator; pool [{id, t}]; yields after every extension; returns up to 8 finished sheets with
  *     different part sets, best first: {placed: [{id, t, angle, flip, x, y}], value}
- *     opts: {rnd, value [by type], hard [by type, 0..1], box [by type, mm2], width, perState, nextParts, rankHard, scoreHard,
- *            noise, anchor}
+ *     opts: {rnd, value [by type], hard [by type, 0..1], width, perState, nextParts, rankHard, scoreHard, noise}
  *   filler.calls  feasible regions looked at so far (the work, used by the caller to charge its budget)
  * The same arguments and random stream give the same result.
  */
@@ -154,10 +153,6 @@
             const rest = list.slice(nBig);
             for (let i = rest.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); const x = rest[i]; rest[i] = rest[j]; rest[j] = x; }
             list = list.slice(0, nBig).concat(rest);
-          }
-          if (o.anchor && !st.placed.length) { // the sheet starts with one of the parts that are hardest to place
-            const hardness = (t) => Math.pow(o.box[t], 0.7) * Math.pow(area(t), 0.3);
-            list = list.slice().sort((a, b) => hardness(b) - hardness(a) || a - b).slice(0, o.anchor);
           }
           const mine = [];
           let fit = 0;
