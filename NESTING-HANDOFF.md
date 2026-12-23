@@ -190,3 +190,4 @@ Measured, one node worker (fill per sheet)
 - Test 1: 1 sheet, 99% in 3 of 4 runs with partners; 2 sheets without, and 2 for CutNest. Test 2: 4 sheets (live 5). Test 3: 83% against 76%. Test 4: 4 or 5 sheets, no gain from partners.
 - Staircase, 3000 evaluations, 3 seeds: 9 sheets, last sheet 58-65% without partners; with a complete table 61-76%, and 10 sheets in 2 of 9 runs. No gain. The sheet search as in the app: 46-51% (7000 evaluations, 2 seeds, less time).
 - The table takes 60 s for the staircase on outlines at 5 mm tolerance.
+- CutNest jobs 01-17, one seed, 1500 evaluations, at most 50 s (10 and 11 fit one sheet by area and are declined): the same number of sheets on all 15 (53 in total). Fitness against the sheet search: beam from the start 5 better, 2 equal, 8 worse; with partners 5 better, 3 equal, 7 worse; gains at most 1.5%. Not worth merging as a general extra search; it is for puzzle-like jobs. The open problem is dividing the parts over all sheets.
