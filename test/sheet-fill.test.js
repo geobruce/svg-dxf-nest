@@ -71,16 +71,19 @@ console.log('mixed sheets, no-cut zone, grain');
 // the app's driver: slices per worker, at most the allowed number
 const posts = [], layout = { fitness: 1e12 };
 const driver = Fill.createDriver(data, { threads: 6, best: () => ({ layout }), post: (w, msg) => posts.push([w, msg]), offer: () => {}, seed: 0 });
-const ws = [0, 1, 2, 3, 4, 5].map(() => ({ busy: false }));
+const ws = [0, 1, 2, 3, 4, 5, 6, 7].map(() => ({ busy: false }));
 driver.pump(ws);
-assert.strictEqual(posts.length, 2);
-assert.notStrictEqual(posts[0][1].seed, posts[1][1].seed);
+assert.strictEqual(posts.length, 1, 'six threads: one keeps a search');
+const two = [], d8 = Fill.createDriver(data, { threads: 8, best: () => ({ layout }), post: (w, msg) => two.push(msg), offer: () => {}, seed: 0 });
+d8.pump(ws.map(() => ({ busy: false })));
+assert.strictEqual(two.length, 2);
+assert.notStrictEqual(two[0].seed, two[1].seed);
 driver.onMessage(ws[0], { type: 'filled', done: false });
 driver.pump(ws);
-assert.strictEqual(posts[2][0], posts[0][0]);
-assert.strictEqual(posts[2][1].fresh, false);
+assert.strictEqual(posts[1][0], posts[0][0]);
+assert.strictEqual(posts[1][1].fresh, false);
 assert.strictEqual(Fill.createDriver(job({}, { queue: [0] }), {}), null);
-console.log('driver: a third of the threads, a search stays with its worker');
+console.log('driver: a quarter of the threads keep a search, and it stays with its worker');
 console.log('sheet-fill: ok');
 
 // cfg.bigAngles: more angles for the big awkward parts, never against a grain or a part's own orientation limits

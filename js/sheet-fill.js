@@ -87,7 +87,8 @@
     // Pairs (the sets engine) help to fill one sheet; with parts in holes the set plan of every new pool would cost too much.
     const holes = cfg.partInPart !== false && data.types.some((t) => t.rings.length > 1);
     const one = input();
-    Object.assign(one.cfg, { pairSingles: true, snug: false, patterns: false });
+    // a smaller geometry cache than the main engine's: this one comes on top of it
+    Object.assign(one.cfg, { pairSingles: true, snug: false, patterns: false, nfpCacheVertices: cfg.sheetFillCacheVertices || 700000 });
     if (!holes) Object.assign(one.cfg, { sets: true, setLevels: 1, setBudget: 240, placement: 'box' });
     else one.cfg.sets = false;
 
@@ -416,7 +417,7 @@
    * can change hands in between. hooks: {best() -> {layout} | null, post(w, msg), offer(layout), seed (of the first search),
    * threads, cap() -> threads allowed now (null: the default policy), now(), pump()}.
    * Default policy: with 3 or more threads a third of them; with 1 or 2 one worker, and only half the time, so that the
-   * other search on that thread goes on. */
+   * other search on that thread goes on. At most a quarter of the threads (at least one) keep a search. */
   const SLICE = 40;
   function createDriver(job, hooks) {
     if (reason(job, job.queue)) return null;
@@ -431,6 +432,8 @@
       if (hooks.threads >= 3) return Math.max(1, Math.floor(ws.length / 3));
       return now() >= freeAt ? 1 : 0;
     };
+    // a search holds its own geometry (some hundred MB on a detailed drawing), so only a quarter of the threads ever hold one
+    const holders = Math.max(1, Math.floor((hooks.threads || 1) / 4));
     D.pump = (ws) => {
       const b = hooks.best();
       if (!b) return;
@@ -440,6 +443,7 @@
         if (D.active(ws) >= cap) break;
         if (w.busy || w.fill || w.sep || w.draining) continue;
         const fresh = w.fillSeed === undefined;
+        if (fresh && ws.filter((x) => x.fillSeed !== undefined).length >= holders) continue;
         if (fresh) w.fillSeed = (hooks.seed | 0) + 1 + seeds++;
         w.busy = w.fill = true; w.fillStart = now(); D.tasks++;
         hooks.post(w, { type: 'fill', seed: w.fillSeed, fresh, evals: SLICE, sheetQueue: job.queue, bestFitness: b.layout.fitness });
