@@ -88,7 +88,7 @@ P.reset();
   const a = NestCore.create(data(true)).evaluate(order, [0]);
   const snap = P.snapshot();
   for (const k of ['core.evaluate', 'core.placeOne', 'core.nfp', 'core.ifp', 'core.prepAt', 'core.finish', 'clipper.Execute']) check(snap[k] && snap[k].calls > 0, 'engine: ' + k + ' is measured', Object.keys(snap).join(' '));
-  check(snap['core.evaluate'].calls === 1 && snap['core.nfp'].calls >= snap['core.placeOne'].calls, 'engine: calls counted');
+  check(snap['core.evaluate'].calls === 1 && snap['core.nfp'].calls + snap['core.storedNfp'].calls >= snap['core.placeOne'].calls, 'engine: calls counted');
   P.disable();
   const b = NestCore.create(data(false)).evaluate(order, [0]);
   check(JSON.stringify(a.sheets.map((x) => x.placements.map((p) => [p.id, p.xi, p.yi, p.angle]))) === JSON.stringify(b.sheets.map((x) => x.placements.map((p) => [p.id, p.xi, p.yi, p.angle]))), 'engine: the same layout with and without the profiler');

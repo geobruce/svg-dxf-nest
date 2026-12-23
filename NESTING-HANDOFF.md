@@ -121,3 +121,18 @@ Open
 The sheet filling above is merged into nesting/four-way-compaction. The app now starts with Allocator.defaultWorkers (js/allocator.js): half the logical cores, at most 8; at most 4 where the browser does not report memory; 2 with less than 8 GB reported or a touch device. The cap for detailed drawings (workerCount in js/app.js) is unchanged.
 - Staircase in Chrome, 32 threads, geometrySeed off: 2 workers still 10 sheets after 170 s; 4 workers nine at 21 s (one run, peak 1.9 GB); 8 workers nine at 21-22 s (three runs), usually with a better final layout, peak 2.8-3.0 GB.
 - Nine examples, 40 s, one run each, 2 against 8 workers: same number of sheets everywhere; 8 has the better fitness on seven, chair is equal, jigsaw 0.4% worse.
+
+## 2026-12-23 longer filling searches, packed shapes, and what did not work (Claude, branch nesting/long-fill)
+
+Longer searches (js/sheet-fill.js, LONG): in the app the first filling search keeps 1200 evaluations, every later one gets 7000 (cfg.sheetFillEvals overrides both). The search spreads its budget over the sheets, so one long search beats many short ones.
+- Staircase, bench-suite, 5 seeds, sheetFillEvals=7000: 9 sheets, last sheet 46/51/42/63/45% full, first eight 75-78%, 134-157 s (1200: 69/63/65%, about 60-70 s).
+- CutNest 01-17, seed 0: 55 sheets both; offcut areas 35.6 -> 40.6 m2.
+- Chrome, 8 workers, 4-5 minutes, three side-by-side pairs against 4fae57f: nine sheets at the same time (24-26 s); last sheet used to 2170-2172 mm against 2299-2527 mm.
+
+Packed shapes (js/nest-core.js packPaths, unpackPaths, storedNfp): the no-fit polygon cache keeps one Int32Array per entry (about 8 bytes a point) instead of {X, Y} objects (85). Same entries, same eviction, identical layouts on the staircase and CutNest 17, same speed. placedFree moves the packed numbers directly.
+- Node: process 778 -> 410 MB (staircase), 779 -> 423 MB (job 17).
+- Chrome, staircase, 8 workers, 5 minutes side by side: peak 4222 -> 2026 MiB. The earlier 2.8-3.0 GB figures came from runs of 90 s or less.
+- It was not a leak: memory levels off after about 4 minutes and falls when workers end. A smaller cache (500000 vertices) also kept it below 3 GB, but one run took 84 s to nine sheets instead of 30.
+- Left to do if needed: do not store turned copies (they follow from the relative angle), share one store between workers (needs cross-origin isolation, which GitHub Pages does not offer directly).
+
+Did not work (branch nesting/tight-sheets, not merged): a beam search that tries every angle and picks the spot with the most contact fills single sheets better (first three 84-86% against 78%) but not whole jobs; with 7000 evaluations it is worse than the order search (last sheet 56-69%). Raising the priority of parts from badly filled sheets between passes: worse (56-84% against 51-66% without). Combining the best sheets of 12 runs: no gain.

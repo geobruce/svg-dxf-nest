@@ -30,6 +30,37 @@
   function toPath(pts) { return pts.map((p) => ({ X: Math.round(p[0] * SCALE), Y: Math.round(p[1] * SCALE) })); }
   function pathArea(p) { return CL.Clipper.Area(p); }
   function translatePath(p, dx, dy) { const o = new Array(p.length); for (let i = 0; i < p.length; i++) o[i] = { X: p[i].X + dx, Y: p[i].Y + dy }; return o; }
+  /* Stored no-fit polygons are packed: one Int32Array [paths, points of path 1, x, y, x, y, ..., points of path 2, ...] takes about 8
+   * bytes a point, a list of {X, Y} objects 85. Coordinates past 32 bits (over 2 km) or not whole keep the objects. */
+  function packPaths(paths, size) {
+    let n = 1;
+    for (const p of paths) n += 1 + 2 * p.length;
+    const data = new Int32Array(n);
+    let i = 0;
+    data[i++] = paths.length;
+    for (const p of paths) {
+      data[i++] = p.length;
+      for (const q of p) {
+        if ((q.X | 0) !== q.X || (q.Y | 0) !== q.Y) return { paths, bb: paths.bb, size };
+        data[i++] = q.X; data[i++] = q.Y;
+      }
+    }
+    return { data, bb: paths.bb, size };
+  }
+  // the paths of a packed entry, moved by dx, dy (added to out when given)
+  function unpackPaths(e, dx, dy, out) {
+    const res = out || [];
+    if (e.paths) { for (const p of e.paths) res.push(translatePath(p, dx, dy)); } else {
+      const d = e.data;
+      for (let i = 1, k = d[0]; k > 0; k--) {
+        const n = d[i++], p = new Array(n);
+        for (let j = 0; j < n; j++, i += 2) p[j] = { X: d[i] + dx, Y: d[i + 1] + dy };
+        res.push(p);
+      }
+    }
+    if (!out) res.bb = e.bb;
+    return res;
+  }
   function pathsBBox(paths) {
     let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
     for (const p of paths) for (const q of p) {
@@ -110,12 +141,14 @@
       const entries = new Map();
       let weight = 0;
       const cost = paths => paths.reduce((sum, path) => sum + path.length + 4, 16);
+      const raw = key => {
+        const value = entries.get(key);
+        if (value) { entries.delete(key); entries.set(key, value); }
+        return value;
+      };
       return {
-        get(key) {
-          const value = entries.get(key);
-          if (value) { entries.delete(key); entries.set(key, value); }
-          return value;
-        },
+        raw, // the packed entry {data, bb, size}, or {paths, bb, size} where the numbers do not fit; undefined when unknown
+        get(key) { const value = raw(key); return value && unpackPaths(value, 0, 0); },
         set(key, paths) {
           const size = cost(paths);
           if (size > limit || entries.has(key)) return;
@@ -123,12 +156,12 @@
             // Evict in batches to avoid repeatedly scanning Map tombstones.
             for (const [old, value] of entries) {
               entries.delete(old);
-              weight -= cost(value);
+              weight -= value.size;
               if (weight + size <= limit * 0.8) break;
             }
             stats.nfpEvict = (stats.nfpEvict || 0) + 1;
           }
-          entries.set(key, paths);
+          entries.set(key, packPaths(paths, size));
           weight += size;
         }
       };
@@ -572,6 +605,12 @@
 
     // Region of translations of B (in A's frame) where B overlaps A:
     // filled outline NFP minus "B sits in a hole of A" minus "A sits in a hole of B"
+    // the packed entry of nfp(A, B) when it is known (see packPaths), for a caller that only needs a moved copy
+    function storedNfp(A, B) {
+      const hit = nfpCache.raw(A.uid * 67108864 + B.uid);
+      if (hit) stats.nfpHits++;
+      return hit;
+    }
     function nfp(A, B) {
       const key = A.uid * 67108864 + B.uid; // uids < 2^26 (2^52 keys)
       let res = nfpCache.get(key);
@@ -870,10 +909,11 @@
           const add = [];
           for (let i = cache.n; i < ss.placed.length; i++) {
             const P = ss.placed[i];
-            const n = nfp(P.prep, B);
+            const hit = storedNfp(P.prep, B), n = hit || nfp(P.prep, B);
             const nb = { minX: n.bb.minX + P.x, minY: n.bb.minY + P.y, maxX: n.bb.maxX + P.x, maxY: n.bb.maxY + P.y };
             if (!bbOverlap(nb, cache.bb)) continue;
-            for (const p of n) add.push(translatePath(p, P.x, P.y));
+            if (hit) unpackPaths(hit, P.x, P.y, add);
+            else for (const p of n) add.push(translatePath(p, P.x, P.y));
           }
           if (add.length) { cache.paths = (data.labClip || clip)(cache.paths, add, CL.ClipType.ctDifference); cache.bb = pathsBBox(cache.paths); }
         }
@@ -4189,7 +4229,7 @@
         Prof.wrap(CL.Clipper, 'MinkowskiSum', 'clipper.MinkowskiSum');
         if (Mink) for (const k of Object.keys(Mink)) if (typeof Mink[k] === 'function') Mink[k] = F('minkowski.' + k, Mink[k]);
       }
-      evaluate = F('core.evaluate', evaluate); placeOne = F('core.placeOne', placeOne); nfp = F('core.nfp', nfp); outerNfp = F('core.outerNfp', outerNfp);
+      evaluate = F('core.evaluate', evaluate); placeOne = F('core.placeOne', placeOne); nfp = F('core.nfp', nfp); storedNfp = F('core.storedNfp', storedNfp); outerNfp = F('core.outerNfp', outerNfp);
       ifp = F('core.ifp', ifp); prepAt = F('core.prepAt', prepAt); prepSheet = F('core.prepSheet', prepSheet); outlineNfp = F('core.outlineNfp', outlineNfp);
       innerFit = F('core.innerFit', innerFit); placedFree = F('core.placedFree (free-region cache)', placedFree); bestIn = F('core.bestIn', bestIn);
       limitClip = F('core.limitClip', limitClip); trueFit = F('core.trueFit', trueFit); trueClear = F('core.trueClear', trueClear);
