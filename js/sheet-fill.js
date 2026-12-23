@@ -106,7 +106,11 @@
     let beta = BETAS[seed % BETAS.length];
     const extra = cfg.bigAngles ? bigAngles(data, info) : null;
     if (extra) one.extraAngles = extra.angles;
-    const engine = Core.create({ ...one, labCache: opts.cache, pairProposals: !holes });
+    // cfg.sheetFillTolerance: coarser outlines while filling. The engine only simplifies outward, and every sheet that is kept
+    // is checked on the true outlines, so this can cost room but not validity.
+    if (cfg.sheetFillTolerance) one.cfg.tolerance = cfg.sheetFillTolerance;
+    // opts.clip (cfg.clipper2): Clipper2 for the no-fit polygon unions of the filling engine
+    const engine = Core.create({ ...one, labCache: opts.clip ? undefined : opts.cache, labClip: opts.clip, labLevel: cfg.sheetFillTolerance || undefined, pairProposals: !holes });
     // another orientation gene for a part: mostly one of the usual ones, for the parts with more angles also one of those
     function turn(t) {
       const usual = exact.nOri[t], all = engine.nOri[t];

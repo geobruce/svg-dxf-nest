@@ -753,11 +753,12 @@
     }
     /* Sheet-by-sheet filling (cfg.sheetFill) on this one thread, after the paired search and with its result as the layout
      * to beat. The app's workers do not come here: with several of them SheetFill.createDriver gives it slices of its own. */
+    const fillClip = cfg.sheetFill && !data.workerCount && cfg.sheetFillClipper2 !== false ? await clipper().catch(() => undefined) : undefined;
     function filled(order, queue, partial, seed, pat, neighbors, pair, improve) {
       const first = evaluate(order, queue, partial, seed, pat, neighbors, pair, improve);
       const Fill = root.SheetFill || (typeof require === 'function' ? require('./sheet-fill') : null);
       if (!pair || !cfg.sheetFill || data.workerCount || !Fill) return first;
-      const search = Fill.create(Core, data, exact, queue, { incumbent: first, cache: shared });
+      const search = Fill.create(Core, data, exact, queue, { incumbent: first, cache: shared, clip: fillClip });
       if (!search) return first;
       search.run(Infinity, v => { v.by = 'fill'; if (improve) improve(v); });
       return search.best;
