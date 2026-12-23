@@ -6,6 +6,9 @@
    * edge margin from the sheet edge and the keepout gap from every no-cut zone. A full-width or full-height strip counts.
    * The layout's offcut is the best rectangle over all sheets. largestEmpty is the cheap form used by the fitness (boxes
    * only: it never claims space a part box covers); measureOffcut works on the real outlines and is what is reported. */
+  // Scratch buffers are reused: this runs for every evaluated layout and must not churn the heap.
+  let occBuf = new Uint8Array(4096), hgtBuf = new Float64Array(256), stSBuf = new Float64Array(257), stHBuf = new Float64Array(257);
+  const find = (arr, v) => { let lo = 0, hi = arr.length - 1; while (lo < hi) { const m = (lo + hi) >> 1; if (arr[m] < v) lo = m + 1; else hi = m; } return lo; };
   function largestEmpty(boxes, bx0, by0, bx1, by1) {
     // boxes: [minX, minY, maxX, maxY] obstacles. Returns {area, x, y, w, h} of the largest empty rectangle inside the bounds.
     const xs = [bx0, bx1], ys = [by0, by1];
@@ -16,14 +19,16 @@
     const ux = [...new Set(xs)].sort((a, b) => a - b), uy = [...new Set(ys)].sort((a, b) => a - b);
     const nx = ux.length - 1, ny = uy.length - 1;
     if (nx < 1 || ny < 1) return { area: 0, x: bx0, y: by0, w: 0, h: 0 };
-    const ix = new Map(ux.map((v, i) => [v, i])), iy = new Map(uy.map((v, i) => [v, i]));
-    const occ = new Uint8Array(nx * ny);
+    if (occBuf.length < nx * ny) occBuf = new Uint8Array(nx * ny * 2);
+    const occ = occBuf; occ.fill(0, 0, nx * ny);
     for (const b of boxes) {
       if (b[2] <= bx0 || b[0] >= bx1 || b[3] <= by0 || b[1] >= by1) continue;
-      const i0 = ix.get(Math.max(bx0, b[0])), i1 = ix.get(Math.min(bx1, b[2])), j0 = iy.get(Math.max(by0, b[1])), j1 = iy.get(Math.min(by1, b[3]));
+      const i0 = find(ux, Math.max(bx0, b[0])), i1 = find(ux, Math.min(bx1, b[2])), j0 = find(uy, Math.max(by0, b[1])), j1 = find(uy, Math.min(by1, b[3]));
       for (let j = j0; j < j1; j++) for (let i = i0; i < i1; i++) occ[j * nx + i] = 1;
     }
-    const hgt = new Float64Array(nx), stS = new Float64Array(nx + 1), stH = new Float64Array(nx + 1);
+    if (hgtBuf.length < nx + 1) { hgtBuf = new Float64Array(2 * nx + 2); stSBuf = new Float64Array(2 * nx + 3); stHBuf = new Float64Array(2 * nx + 3); }
+    const hgt = hgtBuf, stS = stSBuf, stH = stHBuf;
+    hgt.fill(0, 0, nx);
     let best = { area: 0, x: bx0, y: by0, w: 0, h: 0 };
     for (let j = 0; j < ny; j++) {
       const dy = uy[j + 1] - uy[j];
