@@ -12,6 +12,7 @@
  */
 (function (root) {
   'use strict';
+  const PUSH_STEPS = 1500, PUSH_COST = 25; // one push: its budget, and what it counts as in evaluations
   const SAFE = 3, EVALS = 1200; // evaluations of one search unless opts.evals or opts.ms say otherwise
   // b in the value of a part, area x (1 + b x (1 - area / smallest box)): measured on the staircase, 0 and 1 found nine sheets
   // in 10 of 10 seeds; larger b and a forced big anchor part in the first run did worse, so anchors are used on restarts only.
@@ -126,7 +127,66 @@
     const expected = Math.max(2, Math.ceil(areaOf(parts) / (stockOf(queue[0]) * 0.75)));
 
     let used = 0, best = opts.incumbent || null, improve = null, deadline = 0;
-    const stats = { evals: 0, sheets: 0, reopened: 0, gains: 0, offered: 0, rejected: 0 };
+    /* cfg.fillPush: parts that did not fit the fullest sheet are tried again by letting them overlap and pushing the parts
+     * apart (js/separate.js, a fill task). Its budget is counted in looks at the clock, not in time, so a run repeats. */
+    let pusher = null;
+    const Sep = cfg.fillPush ? root.Separate || (typeof require === 'function' ? require('./separate.js') : null) : null;
+    function pushCore() {
+      if (pusher) return pusher;
+      const c = input();
+      Object.assign(c.cfg, { sets: false, sepFine: false, sepSets: false, patterns: false, snug: false });
+      const instances = [];
+      counts.forEach((n, t) => { for (let k = 0; k < n; k++) instances.push({ id: instances.length, t }); });
+      return (pusher = { core: Core.create(c), job: { types: data.types, sheets: data.sheets, cfg: c.cfg, instances, queue } });
+    }
+    function push(cand, extras) {
+      const P = pushCore();
+      if (Sep.usable(P.job)) return null;
+      const on = new Set(cand.placements.map((p) => p.id));
+      const layout = P.core.adoptLayout([{ si: cand.si, placements: cand.placements }], parts.filter((p) => !on.has(p.id)).map((p) => p.id), queue,
+        { counts, anyAngle: !!cfg.bigAngles });
+      if (!layout) return null;
+      let ticks = 0, result = null;
+      const start = Date.now(), steps = cfg.fillPushSteps || PUSH_STEPS;
+      const clock = () => (Date.now() - start > SAFE * 4000 ? 1e15 : ticks++);
+      const task = { kind: 'fill', k: 0, si: cand.si, extras: extras.map((p) => p.id), key: 'push', ms: steps };
+      Sep.run(P.core, P.job, { type: 'separate', job: 0, layout, task, sheetQueue: queue, ms: steps, seed: Math.floor(random() * 1e9), bestFitness: layout.fitness },
+        (m) => { if (m.result) result = m.result; }, clock);
+      stats.pushTicks += ticks; stats.pushMs += Date.now() - start; stats.pushes++;
+      used += Math.round((cfg.fillPushCost || PUSH_COST) * steps / PUSH_STEPS); // it takes its share of the planned work
+      const sheet = result && result.sheets[0];
+      if (!sheet || !extras.every((p) => sheet.placements.some((q) => q.id === p.id))) return null;
+      const fixed = exact.fitSheet(flat(sheet), cand.si, { counts, anyAngle: !!cfg.bigAngles });
+      if (!fixed) return null;
+      stats.pushed++;
+      const ids = new Set(fixed.map((p) => p.id));
+      const list = parts.filter((p) => ids.has(p.id));
+      return { si: cand.si, placements: fixed, score: list.reduce((n, p) => n + value(p.t), 0), key: list.map((p) => p.t).sort((a, b) => a - b).join(','), fill: areaOf(list) / stockOf(cand.si), ids };
+    }
+    // when a sheet is nearly full: the one or two parts left over that would gain the most, if their area still fits
+    function* pushed(cands, pool) {
+      let cur = cands[0];
+      if (!Sep || !cur || cur.fill < 0.55) return cands;
+      for (let round = 0; round < (cfg.fillPushRounds || 2); round++) {
+        const room = (0.93 - cur.fill) * stockOf(cur.si);
+        const left = pool.filter((p) => !cur.ids.has(p.id) && info[p.t].area <= room).sort((a, b) => value(b.t) - value(a.t) || a.id - b.id);
+        if (!left.length) break;
+        const types = [...new Set(left.map((p) => p.t))];
+        const first = left.find((p) => p.t === types[round % types.length]);
+        const next = withSecond(first, left, room);
+        const got = push(cur, next);
+        yield;
+        if (got) { cur = got; cands.unshift(got); }
+      }
+      return cands;
+    }
+    // the first part, and a second one (half of the tries) while their areas fit together
+    function withSecond(first, left, room) {
+      const second = random() < 0.5 && left.find((p) => p !== first && info[p.t].area <= room - info[first.t].area);
+      return second ? [first, second] : [first];
+    }
+
+    const stats = { pushes: 0, pushed: 0, pushTicks: 0, pushMs: 0, evals: 0, sheets: 0, reopened: 0, gains: 0, offered: 0, rejected: 0 };
 
     const offer = (v) => {
       if (!v || v.unplaced.length || (best && !(v.fitness < best.fitness - 1e-9))) return false;
@@ -194,7 +254,7 @@
         yield;
         if (i - last > Math.max(24, budget * 0.6) && cands.length) break; // nothing better for a long while
       }
-      return cands;
+      return yield* pushed(cands, pool);
     }
 
     // Fill sheets (kinds from sis) until the pool is empty. null: does not fit on these sheets.

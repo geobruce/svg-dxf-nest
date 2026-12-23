@@ -94,3 +94,12 @@ console.log('sheet-fill: ok');
   assert.strictEqual(Core.create(structuredClone(d)).adoptLayout(r.best.sheets.map((s) => ({ si: s.si, placements: s.placements.map((p) => ({ ...p, angle: p.t === 1 ? p.angle + 45 : p.angle, x: p.xi, y: p.yi })) })), [], d.queue), null);
   console.log('big angles: valid, limits kept');
 }
+
+// cfg.fillPush: the push step while filling only adds checked sheets
+{
+  const d = job({ fillPush: true });
+  const r = solve(d, { seed: 2, evals: 200 });
+  valid(d, r.best);
+  assert.strictEqual(poses(solve(d, { seed: 2, evals: 200 }).best), poses(r.best));
+  console.log('push while filling: valid and repeatable,', r.search.stats.pushed, 'sheets gained a part');
+}
