@@ -78,6 +78,7 @@ const two = [], d8 = Fill.createDriver(data, { threads: 8, best: () => ({ layout
 d8.pump(ws.map(() => ({ busy: false })));
 assert.strictEqual(two.length, 2);
 assert.notStrictEqual(two[0].seed, two[1].seed);
+assert.ok(!two[0].total && two[1].total > 1200, 'the first search is short, the next ones are long');
 driver.onMessage(ws[0], { type: 'filled', done: false });
 driver.pump(ws);
 assert.strictEqual(posts[1][0], posts[0][0]);

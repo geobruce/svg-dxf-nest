@@ -13,7 +13,7 @@
  *   plan is made (only from the worker that has init's tellHoles), 'empty', 'room', 'squeeze' (+ sheet) while compact runs.
  * separate {job, layout, task, sheetQueue, ms, seed, bestFitness} -> improve {job, result} for every better layout (result.by = 'separate'), then
  *   separated {job, ok, info}: one task of the overlap-and-separate step (js/separate.js), synchronous, at most ms.
- * fill {seed, fresh, evals, sheetQueue, bestFitness} -> fillImproved {result} for every better layout (result.by = 'fill'), then
+ * fill {seed, fresh, evals, total (evaluations of the whole search, 0 = normal), sheetQueue, bestFitness} -> fillImproved {result} for every better layout (result.by = 'fill'), then
  *   filled {done, error?}: one slice of the sheet-by-sheet filling (js/sheet-fill.js, scheduled by SheetFill.createDriver).
  * profile {data} (debug mode, init's data.debug): the numbers of js/profiler.js of this worker so far, sent about every 2 s after a message was handled.
  * check -> {type: 'checked', result: {fits: [bool per type], why: [string per type]}, nOri}
@@ -134,7 +134,7 @@ async function handle(e) {
     try {
       // Clipper2 (WebAssembly) for the filling engine: the same layouts, sooner. Without it the old library does the work.
       if (fillClip === null) fillClip = initData.cfg.sheetFillClipper2 === false ? undefined : await SearchLab.clipper().catch(() => undefined);
-      if (m.fresh || !filling) filling = SheetFill.create(NestCore, initData, core, m.sheetQueue, { seed: m.seed, clip: fillClip });
+      if (m.fresh || !filling) filling = SheetFill.create(NestCore, initData, core, m.sheetQueue, { seed: m.seed, clip: fillClip, evals: initData.cfg.sheetFillEvals || m.total });
       if (!filling) { self.postMessage({ type: 'filled', done: true, error: SheetFill.reason(initData, m.sheetQueue) }); return; }
       filling.incumbent = { fitness: m.bestFitness };
       const done = filling.run(m.evals, (r) => { r.by = 'fill'; self.postMessage({ type: 'fillImproved', result: r }); });

@@ -14,6 +14,9 @@
   'use strict';
   const PUSH_STEPS = 1500, PUSH_COST = 25; // one push: its budget, and what it counts as in evaluations
   const SAFE = 3, EVALS = 1200; // evaluations of one search unless opts.evals or opts.ms say otherwise
+  // The app: the first search is a normal one (EVALS), for an early gain; all others get LONG. Staircase, 5 seeds: one long search
+  // leaves the last sheet 42-63% full (1200: 63-69%), because every sheet gets more tries.
+  const LONG = 7000;
   // b in the value of a part, area x (1 + b x (1 - area / smallest box)): measured on the staircase, 0 and 1 found nine sheets
   // in 10 of 10 seeds; larger b and a forced big anchor part in the first run did worse, so anchors are used on restarts only.
   const BETAS = [0, 1];
@@ -444,9 +447,9 @@
         if (w.busy || w.fill || w.sep || w.draining) continue;
         const fresh = w.fillSeed === undefined;
         if (fresh && ws.filter((x) => x.fillSeed !== undefined).length >= holders) continue;
-        if (fresh) w.fillSeed = (hooks.seed | 0) + 1 + seeds++;
+        if (fresh) { w.fillTotal = seeds ? LONG : 0; w.fillSeed = (hooks.seed | 0) + 1 + seeds++; }
         w.busy = w.fill = true; w.fillStart = now(); D.tasks++;
-        hooks.post(w, { type: 'fill', seed: w.fillSeed, fresh, evals: SLICE, sheetQueue: job.queue, bestFitness: b.layout.fitness });
+        hooks.post(w, { type: 'fill', seed: w.fillSeed, fresh, evals: SLICE, total: w.fillTotal, sheetQueue: job.queue, bestFitness: b.layout.fitness });
       }
     };
     D.onMessage = (w, m) => {
