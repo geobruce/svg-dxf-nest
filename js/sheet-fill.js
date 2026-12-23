@@ -245,7 +245,7 @@
 
     /* The fullest sheet of kind si that can be made from the pool. Returns up to 3 candidates with different part sets,
      * best first: {si, placements, score, fill, ids}. */
-    function* fillSheet(pool, si, budget, anchor) {
+    function* fillSheet(pool, si, budget, anchor, dense) {
       let cur = pool.slice().sort((a, b) => weight(b.t) - weight(a.t) || a.id - b.id);
       if (anchor !== undefined) {
         const big = cur.slice(0, Math.min(cur.length, 8));
@@ -255,7 +255,7 @@
       let curScore = -1, last = 0;
       const cands = [];
       const all = pool.reduce((n, p) => n + value(p.t), 0);
-      const beam = filler && (mode === 'all' || (mode === 'back') === looking);
+      const beam = filler && (mode === 'small' ? dense : mode === 'all' || (mode === 'back') === looking);
       const orders = beam ? Math.max(1, Math.round(budget * share())) : budget;
       for (let i = 0; i < orders; i++) {
         const trial = i ? mutate(cur) : cur;
@@ -341,7 +341,12 @@
         const need = Math.max(1, Math.ceil(areaOf(left) / (stockOf(sis[sheets.length]) * 0.75)));
         // the last sheets need few tries: there is little to choose from
         const budget = need <= 1 ? Math.max(8, perSheet >> 2) : perSheet;
-        const cands = yield* fillSheet(left, sis[sheets.length], budget, anchor === undefined || sheets.length ? undefined : anchor);
+        /* cfg.smallSheets: the first sheets of a full pass take small parts only (under cfg.smallPart of a sheet, 0.06), while
+         * there is plenty of them: small parts together fill a sheet best, as CutNest does on the staircase. */
+        const stock = stockOf(sis[sheets.length]);
+        const little = keep && sheets.length < (cfg.smallSheets || 0) ? left.filter((p) => info[p.t].area < (cfg.smallPart || 0.06) * stock) : [];
+        const dense = areaOf(little) > 1.3 * stock;
+        const cands = yield* fillSheet(dense ? little : left, sis[sheets.length], budget, anchor === undefined || sheets.length ? undefined : anchor, dense);
         if (!cands.length) return null;
         sheets.push(cands[0]);
         if (keep) alternates.push(cands.slice(1));

@@ -198,3 +198,9 @@ Papers and what they gave (staircase, one node worker)
 - Jostle (Abeysooriya et al. 2018), all sheets open, refilled from the other end: first prototype 10 sheets, but only 8-9 passes in 95 s (paper: 500 cycles), so inconclusive. debug/prototypes/exact-tight/jostle.js.
 - MergeDJD (Liu et al. 2026, arXiv 2603.00484): joins matching pairs first; helps much on puzzles, little on ordinary parts, like cfg.partners here.
 - Not tried: LS2.
+
+Three CutNest runs of the staircase (private files), fill per sheet and offcut length
+- 10 s: 96 87 82 73 72 66 66 63 58, 931 mm. 300 s: 96 84 84 82 74 73 70 69 31, 1967 mm. 300 s: 91 78 77 74 73 72 72 70 58, 1175 mm. So it varies a lot; the older 10% result is not typical. Ours, one node worker, 7000 evaluations: 46/51/42% on the last sheet.
+- Its first sheet holds 23-25 small parts (almost all under 6% of a sheet), the large awkward ones follow.
+- Given its sets for the 300 s run (31%), the order search fits 2 of the 8 full sheets completely and misses one part on the other 6 (30 s each); the beam is better only when it may choose from all small parts (89% against 79%).
+- cfg.smallSheets, cfg.smallPart, tightMode 'small' (off): one or two sheets of small parts first, with the beam, then the order search. 9 runs: 10 sheets in 6 of them, last sheet 50-65% in the others. Worse: our small sheet reaches about 87%, not 96%, and then uses up the small parts for nothing.
