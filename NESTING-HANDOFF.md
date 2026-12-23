@@ -71,3 +71,17 @@ Known gaps and notes
 - compact is step-bounded in its loops, but the phases still have time slices (fourWay sweeps, exchange, emptying) that are wall-clock stops; they end earlier on a slow machine.
 - Some seeds give a 3 micron spacing shortfall (1.997 mm at tolerance 0) from the engine's micron rounding (also without the new steps); all pass at 0.01 mm.
 - The lab portfolio is slower than before for expensive jobs because it now runs its planned steps (staircase about 20-26 s in node, CutNest 17 about 9 s).
+
+
+## 2026-12-23 analysis: how to nest tighter (Claude, no engine changes yet)
+
+nesting/offcut was merged into nesting/four-way-compaction (fast-forward to 909b876), not pushed. Measurements below use the private staircase and CutNest's nine sheet DXFs; prototypes were throwaway scripts.
+
+- Fill per sheet. CutNest 94 86 84 81 79 79 77 74 10%. Ours (seed 0) 85 72 63 73 68 60 70 82 92%. First eight sheets: 81.8% against 71.5%. CutNest puts plain rectangles beside the big awkward parts on every sheet; we keep them for sheets 8 and 9.
+- Cause 1, selection. refinePairs ranks whole layouts by the last sheet (area, later fitness), so a badly filled middle sheet costs almost nothing, and every step re-nests all sheets.
+- Prototype: fill one sheet with many orders, keep the fullest, freeze it, go on with the rest. 16 runs of about 55 s, one core each, 3 seeds, all valid at 0.01 mm. With pairs (sets engine) 10 of 10 runs reach nine sheets, last sheet 48-71% full (median 58%). Without pairs 4 of 6. The current search: 1 of 3 seeds in 20-26 s (different time budget). Offcut rectangles are still small, because the last sheet was not pushed to one side and no offcut goal was used.
+- Cause 2, placement. Given exactly the parts of one CutNest sheet, our placer never fits them all (8 sheets, edge alignment on and off, 36 s): 5 to 13 points short. After a 6 s greedy start, Separate and sparrow recover up to 14 points in 36-45 s, but complete none of the eight.
+- Cause 3, angles. 11 of 102 CutNest poses are not in our default list, 3 not with edgeAlign either: parts 1, 2 and 88 at 345, 250 and 130 degrees. Those three are multiples of 5 degrees. edgeAlign alone was no clear win in the prototype (slower evaluations).
+- Speed. About 400 to 1500 one-sheet evaluations per minute per core. Some 60% of the time is the old Clipper JavaScript library.
+- Suggested order: (1) sheet-by-sheet fill as its own search strategy, workers on different anchors, with look-back (reopen the worst sheet) and the offcut goal on the final sheets; (2) contact angles plus a 5 degree grid, for large parts only; (3) push step inside the sheet fill: accept a slightly overfull sheet and separate it; (4) outward-simplified outlines and Clipper2 for speed.
+- solveSheet in js/sparrow-bridge.js takes only the fixed durations (10, 30, 60, ...); others return "Invalid duration".
