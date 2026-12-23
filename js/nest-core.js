@@ -2965,7 +2965,7 @@
 
     /* Weights of the terms after the sheet count (together below one smallest sheet): the largest offcut first, then the
      * extent of the last sheet, then how full the earlier sheets are. */
-    const ROOM_PER_MS = 0.05, SQUEEZE_PER_MS = 0.05; // tries per millisecond of the planned budget (calibrated, see NESTING-HANDOFF.md)
+    const ROOM_PER_MS = 0.3, SQUEEZE_PER_MS = 0.1; // tries per millisecond of the planned budget (calibrated, see NESTING-HANDOFF.md)
     const W_OFF = 0.4, W_EXT = 0.25, W_FREE = 0.15;
     // The largest empty rectangle of a sheet as a share of its area, from the part boxes only (cheap, never claims covered space).
     function ocOf(ss) {

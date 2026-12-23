@@ -25,3 +25,23 @@ assert.equal(o.sheet, 1);
 const e = Core.largestEmpty([[0, 0, 10, 10], [20, 0, 30, 10]], 0, 0, 30, 10);
 assert.equal(e.area, 100);
 console.log('offcut tests passed');
+
+// Emptying step: the one part on sheet 2 fits into the gap on sheet 1, so the layout needs one sheet and keeps a big offcut.
+{
+  const types = [{ rings: [sq(100, 100)], area: 10000, orient: { flip: false } }];
+  const stock = { bbW: 1000, bbH: 500, area: 500000, rings: [sq(1000, 500)] };
+  const cfg = { spacing: 2, margin: 5, rotations: 4, trueShape: true, placement: 'gravity', sets: false, partInPart: false, patterns: false };
+  const job = { cfg, types, sheets: [stock], counts: [4], queue: [0, 0], instances: [0, 1, 2, 3].map((id) => ({ id, t: 0, area: 10000 })) };
+  const core = Core.create(job);
+  const at = (id, mm) => ({ id, t: 0, angle: 0, flip: false, x: mm * 1000, y: 5000 });
+  const layout = core.adoptLayout([{ si: 0, placements: [at(0, 5), at(1, 110), at(2, 215)] }, { si: 0, placements: [at(3, 5)] }], [], job.queue);
+  assert.ok(layout, 'hand-made two sheet layout is valid: ' + core.adoptWhy?.());
+  assert.equal(layout.sheets.length, 2);
+  const better = core.emptyOffcut(layout, job.queue, 2000);
+  assert.ok(better, 'a part moved');
+  assert.equal(better.sheets.length, 1);
+  assert.ok(better.fitness < layout.fitness);
+  const o = Core.measureOffcut(job, better);
+  assert.ok(o.area > 0.4 * 990 * 490, 'offcut after emptying: ' + o.area);
+}
+console.log('emptying test passed');

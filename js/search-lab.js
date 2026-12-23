@@ -4,8 +4,14 @@
   const slots = 65536, words = 8192;
   // Decisions are made in steps (evaluations, attempts) and seeded by cfg.seed, so the same job and seed give the same
   // layout on a fast or a loaded machine. The clock only stops a search that runs SAFE times longer than planned.
-  const SAFE = 3, MS_PER_EVAL = 150, RECT_PER_MS = 30;
+  const SAFE = 3, RECT_PER_MS = 30;
   const stats = { rectSteps:0, refineSteps:0, rectMs:0 };
+  // Planned cost of one evaluation in ms, from the job only (never the clock): about 0.0003 ms per outline vertex and part.
+  const evalMs = data => {
+    const n = data.counts || data.types.map(() => 1);
+    const verts = data.types.reduce((s,t,i) => s + t.rings[0].length*(n[i] ?? 1), 0);
+    return Math.max(1, 0.0003*verts*n.reduce((a,b) => a+b, 0));
+  };
   const seedOf = (cfg, base) => base + 7919 * ((cfg && cfg.seed) | 0);
   function allocate() {
     if (typeof SharedArrayBuffer !== 'function') return null;
@@ -468,7 +474,7 @@
   function refinePairs(core,exact,data,order,queue,improve,meter) {
     // Budget: iterations (meter.left is shared by the phases of one search), the clock only stops it SAFE times later.
     const start = Date.now(), limit = (data.cfg.pairTimeMs ?? 19000)*SAFE;
-    const maxSteps = Math.min(256, meter ? meter.left : Math.round((data.cfg.pairTimeMs ?? 19000)/MS_PER_EVAL));
+    const maxSteps = Math.min(256, meter ? meter.left : Math.round((data.cfg.pairTimeMs ?? 19000)/evalMs(data)));
     let seed = seedOf(data.cfg,341), used = 0, lateSet = false;
     const random = () => (seed = (Math.imul(seed,1664525)+1013904223)>>>0)/4294967296;
     const weights = order.map(p => {
@@ -666,7 +672,7 @@
         const input = structuredClone({ types:data.types, sheets:data.sheets, cfg, counts:data.counts });
         Object.assign(input.cfg, { sets:true, setLevels:1, pairSingles:true, setBudget:240, placement:'box' });
         const paired = Core.create({ ...input, labCache:shared, pairProposals:true });
-        const deadline = Date.now()+(cfg.pairTimeMs ?? 19000)*SAFE, meter = {left:Math.round((cfg.pairTimeMs ?? 19000)/MS_PER_EVAL)};
+        const deadline = Date.now()+(cfg.pairTimeMs ?? 19000)*SAFE, meter = {left:Math.round((cfg.pairTimeMs ?? 19000)/evalMs(data))};
         if (cfg.pairPortfolio!==false && cfg.placement==='gravity') {
           const pockets=data.types.some(t=>t.rings[0].length>4);
           const stop=Math.min(deadline,Date.now()+(pockets?16000:9000)*SAFE);
