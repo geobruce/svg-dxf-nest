@@ -152,6 +152,12 @@
       const o = types[t].orient || {};
       const n = o.rotations ? Math.max(1, o.rotations | 0) : nRot;
       const list = GAh.orientationList(types[t].rings, o, nRot, !!cfg.edgeAlign, GAh.symmetryOpts(cfg)).map((x) => ({ angle: x.angle, flip: x.flip, edge: !!x.edge, extra: !!(x.sym || x.fill) }));
+      // data.extraAngles {type: [deg]} (js/sheet-fill.js, cfg.bigAngles): more angles for parts that may turn freely, as
+      // "extra" entries: used through the genes only
+      if (data.extraAngles && data.extraAngles[t] && nRot >= 4 && GAh.freeTurn(types[t].orient)) {
+        const flips = o.flip ? [false, true] : [false];
+        for (const angle of data.extraAngles[t]) for (const flip of flips) list.push({ angle, flip, edge: false, extra: true });
+      }
       typeRot.push(n); canonSteps.push(GAh.rotationSteps(types[t].rings, o, nRot, GAh.symmetryOpts(cfg))); oris.push(list); nOri.push(list.length);
     }
     const mod180 = (a) => ((a % 180) + 180) % 180;
@@ -3823,7 +3829,7 @@
         // good when the part's symmetry maps it onto a listed one; edge-matched angles (cfg.edgeMatch) are not in the list
         // contents of a hole (p.member) turn with their host: a part that turns freely may sit at any angle there, as in a set
         // (anyAngle: the overlap-and-separate step turns parts that may turn freely by any angle: fine turns, sets)
-        const free = (anyAngle || (p.member && setsOn)) && GAh.freeTurn(ty.orient) && (!flip || !!(ty.orient && ty.orient.flip));
+        const free = (anyAngle || (cfg.bigAngles && nRot >= 4) || (p.member && setsOn)) && GAh.freeTurn(ty.orient) && (!flip || !!(ty.orient && ty.orient.flip));
         if (!free && !GAh.orientAllowed(oris[p.t], ty.rings, ty.orient, symOpts, p.angle, flip) && !(cfg.edgeMatch && typeRot[p.t] > 1 && (!flip || (ty.orient && ty.orient.flip)))) return 'part ' + p.id + ': orientation ' + p.angle + (flip ? ' mirrored' : '') + ' not allowed';
         const r = oris[p.t].findIndex((o) => !!o.flip === flip && Math.abs(canonAngle(p.t, o.angle) - canonAngle(p.t, p.angle)) < 1e-6);
         const B = r >= 0 ? prep(p.t, r) : prepAt(p.t, p.angle, flip);
@@ -4046,7 +4052,7 @@
       try {
         if (!Array.isArray(placements) || !placements.length) return no('no placements');
         const counts = opts.counts || patCounts, R = idRanges(counts);
-        const list = vetPlacements(placements, si, R.start, counts, R.total, new Uint8Array(R.total));
+        const list = vetPlacements(placements, si, R.start, counts, R.total, new Uint8Array(R.total), !!opts.anyAngle);
         if (typeof list === 'string') return no(list);
         const fit = trueFit(list, si);
         if (!fit) return no(trueWhy || 'not clear');

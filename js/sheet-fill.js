@@ -22,6 +22,42 @@
     return Math.max(2, 8 + 0.4 * parts + 0.004 * verts);
   };
 
+  /* cfg.bigAngles: more angles for the largest awkward parts that may turn freely (about one part in eight by area times the
+   * empty share of its smallest box): angles that lay a long side of the part's hull along a sheet edge or against a long side
+   * of another such part, then a 5 degree grid. {type: [deg], contact: {type: n of them that are contact angles}} */
+  function bigAngles(data, info) {
+    const counts = countsOf(data), parts = counts.reduce((a, b) => a + b, 0);
+    const GA = root.GA || (typeof require === 'function' ? require('./ga.js') : null);
+    const big = data.types.map((t, i) => i).filter((i) => counts[i] && info[i].hard > 0.15 && GA.freeTurn(data.types[i].orient))
+      .sort((a, b) => info[b].area * info[b].hard - info[a].area * info[a].hard || a - b);
+    const chosen = [];
+    for (let k = 0, n = 0; k < big.length && n < parts * 0.12; n += counts[big[k]], k++) chosen.push(big[k]);
+    // long sides of the hull: direction in degrees
+    const sides = chosen.map((t) => {
+      const h = GA.hull(data.types[t].rings[0]);
+      const e = h.map((p, i) => { const q = h[(i + 1) % h.length]; return { len: Math.hypot(q[0] - p[0], q[1] - p[1]), dir: Math.atan2(q[1] - p[1], q[0] - p[0]) * 180 / Math.PI }; });
+      const longest = Math.max(...e.map((x) => x.len));
+      return e.filter((x) => x.len > 0.35 * longest).sort((a, b) => b.len - a.len).slice(0, 4).map((x) => x.dir);
+    });
+    const angles = {}, contact = {};
+    chosen.forEach((t, k) => {
+      const list = [];
+      const add = (a) => {
+        a = Math.round(((a % 360) + 360) % 360 * 100) / 100 % 360;
+        if (a % 90 === 0 || list.some((b) => Math.abs(((a - b + 540) % 360) - 180) < 0.2)) return false;
+        list.push(a);
+        return true;
+      };
+      for (const d of sides[k]) for (let q = 0; q < 4; q++) add(q * 90 - d); // along a sheet edge
+      for (let j = 0; j < chosen.length && list.length < 40; j++)
+        for (const d of sides[k]) for (const e of sides[j].slice(0, 2)) add(e - d + 180); // against a neighbour as drawn
+      contact[t] = list.length;
+      for (let a = 5; a < 360; a += 5) add(a);
+      angles[t] = list;
+    });
+    return { angles, contact };
+  }
+
   function countsOf(data) { return data.counts || data.types.map(() => 1); }
 
   // why this search is not used on a job ('' = it is)
@@ -53,7 +89,6 @@
     Object.assign(one.cfg, { pairSingles: true, snug: false, patterns: false });
     if (!holes) Object.assign(one.cfg, { sets: true, setLevels: 1, setBudget: 240, placement: 'box' });
     else one.cfg.sets = false;
-    const engine = Core.create({ ...one, labCache: opts.cache, pairProposals: !holes });
 
     const seed = (opts.seed === undefined ? cfg.seed : opts.seed) | 0;
     let state = (Math.imul(seed + 1, 2654435761) + 12345) >>> 0;
@@ -68,6 +103,16 @@
       return { area: t.area, box, hard: Math.max(0, Math.min(0.9, 1 - t.area / box)) };
     });
     let beta = BETAS[seed % BETAS.length];
+    const extra = cfg.bigAngles ? bigAngles(data, info) : null;
+    if (extra) one.extraAngles = extra.angles;
+    const engine = Core.create({ ...one, labCache: opts.cache, pairProposals: !holes });
+    // another orientation gene for a part: mostly one of the usual ones, for the parts with more angles also one of those
+    function turn(t) {
+      const usual = exact.nOri[t], all = engine.nOri[t];
+      if (all <= usual || random() < 0.85) return Math.floor(random() * usual);
+      const flips = data.types[t].orient && data.types[t].orient.flip ? 2 : 1, near = extra.contact[t] * flips;
+      return usual + Math.floor(random() * (near || all - usual));
+    }
     const value = (t) => info[t].area * (1 + beta * info[t].hard);
     const weight = (t) => Math.pow(info[t].box, 0.7) * Math.pow(info[t].area, 0.3);
 
@@ -103,7 +148,7 @@
         const q = random(), focus = Math.min(out.length, 14);
         const j = Math.floor(random() * (q < 0.4 ? out.length : focus));
         if (q < 0.75) { const [p] = out.splice(j, 1); out.splice(Math.floor(random() * focus), 0, p); }
-        else out[j] = { ...out[j], r: Math.floor(random() * exact.nOri[out[j].t]) };
+        else out[j] = { ...out[j], r: turn(out[j].t) };
       }
       return out;
     }
@@ -133,7 +178,7 @@
           if (old >= 0 ? score > cands[old].score : cands.length < 3 || score > cands[cands.length - 1].score) {
             // checked on its own before it can be kept, so that a frozen sheet is never invalid (a set can graze the spacing
             // by a few microns)
-            const fixed = exact.fitSheet(flat(sheet), si, { counts });
+            const fixed = exact.fitSheet(flat(sheet), si, { counts, anyAngle: !!cfg.bigAngles });
             ok = !!fixed;
             if (fixed) {
               if (old >= 0) cands.splice(old, 1);

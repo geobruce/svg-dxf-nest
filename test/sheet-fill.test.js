@@ -82,3 +82,15 @@ assert.strictEqual(posts[2][1].fresh, false);
 assert.strictEqual(Fill.createDriver(job({}, { queue: [0] }), {}), null);
 console.log('driver: a third of the threads, a search stays with its worker');
 console.log('sheet-fill: ok');
+
+// cfg.bigAngles: more angles for the big awkward parts, never against a grain or a part's own orientation limits
+{
+  const d = job({ bigAngles: true });
+  d.types[1].orient = { grain: 0, flip: false };
+  const r = solve(d, { seed: 3, evals: 200 });
+  valid(d, r.best);
+  const angles = (t) => r.best.sheets.flatMap((s) => s.placements).filter((p) => p.t === t).map((p) => p.angle % 90);
+  assert.ok(angles(1).every((a) => a === 0), 'grain part keeps its angles');
+  assert.strictEqual(Core.create(structuredClone(d)).adoptLayout(r.best.sheets.map((s) => ({ si: s.si, placements: s.placements.map((p) => ({ ...p, angle: p.t === 1 ? p.angle + 45 : p.angle, x: p.xi, y: p.yi })) })), [], d.queue), null);
+  console.log('big angles: valid, limits kept');
+}
