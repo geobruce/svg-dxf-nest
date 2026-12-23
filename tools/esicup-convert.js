@@ -73,8 +73,8 @@ function appDefaults() {
   const t = fs.readFileSync(path.join(ROOT, 'js/app.js'), 'utf8');
   const m = /const DEFAULTS = (\{[\s\S]*?\n  \});/.exec(t);
   if (!m) throw new Error('DEFAULTS not found in js/app.js');
-  const cores = 8;
-  return new Function('cores', 'return ' + m[1])(cores);
+  // the number of workers depends on the device: a fixed one here (8 cores, 4 GB: 2 workers)
+  return new Function('cores', 'navigator', 'matchMedia', 'Allocator', 'return ' + m[1])(8, { deviceMemory: 4 }, () => ({ matches: false }), require('../js/allocator'));
 }
 
 /* The settings of a set. Everything else is the app's DEFAULTS. Angles: the benchmark allows only the listed

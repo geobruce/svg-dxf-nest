@@ -5,6 +5,13 @@ let bad = 0;
 const check = (ok, ...a) => { if (!ok) { bad++; console.log('FAIL', ...a); } return ok; };
 const sum = (t) => Object.values(t).reduce((a, b) => a + b, 0);
 {
+  const d = Allocator.defaultWorkers;
+  for (const [cores, memory, touch, want] of [[32, 32, false, 8], [16, 8, false, 8], [12, 8, false, 6], [8, 8, false, 4], [4, 8, false, 2], [2, 8, false, 1], [1, 8, false, 1],
+    [32, undefined, false, 4], [4, undefined, false, 2], [16, 4, false, 2], [8, 8, true, 2], [6, undefined, true, 2]]) {
+    check(d(cores, memory, touch) === want, 'default workers', cores, memory, touch, d(cores, memory, touch), 'not', want);
+  }
+}
+{
   const budget = Allocator.phaseBudget;
   check(budget(8, { preparing: true, stalled: true }) === 1, 'preparing uses one worker');
   check(budget(8, { paired: true, stalled: true }) === 1, 'paired work uses one worker');

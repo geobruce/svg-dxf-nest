@@ -176,7 +176,14 @@
     if (p.previous != null && target > p.previous) target = p.previous + 1;
     return Math.max(1, Math.min(max, target));
   }
-  const Allocator = { capSparrow, create, maxRun, phaseBudget, HALF_LIFE, STALL, WARM, STEP_MS };
+  /* The number of workers a visit starts with: half the logical cores, at most 8 (on a 32-thread PC the 102-part staircase took 22 s to
+   * nine sheets with 8 and stayed at ten with 2; 16 only used more memory). memory: navigator.deviceMemory in GB, undefined where the
+   * browser does not tell (Firefox, Safari): at most 4. Little memory or a touch device (phone, tablet): 2, as before. */
+  function defaultWorkers(cores, memory, touch) {
+    const most = touch || memory < 8 ? 2 : memory >= 8 ? 8 : 4;
+    return Math.max(1, Math.min(most, Math.max(Math.min(2, cores - 1), Math.floor(cores / 2))));
+  }
+  const Allocator = { capSparrow, create, defaultWorkers, maxRun, phaseBudget, HALF_LIFE, STALL, WARM, STEP_MS };
   root.Allocator = Allocator;
   if (typeof module !== 'undefined' && module.exports) module.exports = Allocator;
 })(typeof self !== 'undefined' ? self : globalThis);

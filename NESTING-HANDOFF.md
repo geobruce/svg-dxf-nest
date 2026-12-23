@@ -115,3 +115,9 @@ Open
 - Job 11 (two sheets where one is possible): the sheet fill declines jobs whose area is below one sheet.
 - Some runs report exact-at-0-mm failures (micron rounding, as before); all pass at 0.01 mm.
 - Memory with 8 workers on detailed drawings can pass 3 GB; a lower cap than 8 would fix that.
+
+## 2026-12-23 default number of workers (Claude)
+
+The sheet filling above is merged into nesting/four-way-compaction. The app now starts with Allocator.defaultWorkers (js/allocator.js): half the logical cores, at most 8; at most 4 where the browser does not report memory; 2 with less than 8 GB reported or a touch device. The cap for detailed drawings (workerCount in js/app.js) is unchanged.
+- Staircase in Chrome, 32 threads, geometrySeed off: 2 workers still 10 sheets after 170 s; 4 workers nine at 21 s (one run, peak 1.9 GB); 8 workers nine at 21-22 s (three runs), usually with a better final layout, peak 2.8-3.0 GB.
+- Nine examples, 40 s, one run each, 2 against 8 workers: same number of sheets everywhere; 8 has the better fitness on seven, chair is equal, jigsaw 0.4% worse.
