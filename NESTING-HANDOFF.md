@@ -85,3 +85,33 @@ nesting/offcut was merged into nesting/four-way-compaction (fast-forward to 909b
 - Speed. About 400 to 1500 one-sheet evaluations per minute per core. Some 60% of the time is the old Clipper JavaScript library.
 - Suggested order: (1) sheet-by-sheet fill as its own search strategy, workers on different anchors, with look-back (reopen the worst sheet) and the offcut goal on the final sheets; (2) contact angles plus a 5 degree grid, for large parts only; (3) push step inside the sheet fill: accept a slightly overfull sheet and separate it; (4) outward-simplified outlines and Clipper2 for speed.
 - solveSheet in js/sparrow-bridge.js takes only the fixed durations (10, 30, 60, ...); others return "Invalid duration".
+
+## 2026-12-23 sheet-by-sheet filling and three follow-ups (Claude, branch nesting/sheet-fill, not merged, not pushed)
+
+Condition from the user: keep protecting the best nestings. New searches only propose: every layout goes through core.adoptLayout and offerBest / fitness, the existing searches run as before, the objective is unchanged.
+
+Saved best layouts: tools/best-nestings.js keeps the best validated layout per job in debug/best-nestings/<job>.json (private, git-ignored). Run from the folder with debug/: `--record=a.json,..` (bench-suite --json files), `--check=a.json,..` (better / equal / worse), no option lists and re-validates them. It stops when a stored fitness no longer matches (the objective changed). First filled from commit 62685c7.
+
+Steps and flags
+- cfg.sheetFill (js/sheet-fill.js). ON by default in the app (checkbox "Fill one sheet at a time"), off in the engine and tools unless set. Fill one sheet with many orders, freeze the fullest, go on; reopen the worst sheets with the last; finish with the largest-offcut objective. Workers get it in slices of 40 evaluations (message 'fill', SheetFill.createDriver; the allocator has a technique 'fill'); 1-2 threads: one worker, half the time; at most a quarter of the threads hold a search. In node, the lab runs it after the paired search. 1200 evaluations per search (cfg.sheetFillEvals). Declines jobs that fit one sheet, box nesting, one sheet in the queue. Found in tuning: the value of a part is area x (1 + b x empty share of its box) with b 0 or 1; larger b and a forced big anchor part in the first run did worse (8 of 10 seeds reach nine sheets against 10 of 10), so anchors are used on restarts only.
+- cfg.sheetFillClipper2 (default on with sheetFill): Clipper2 for the filling engine. Same layouts on the staircase and CutNest 01 and 17, about 30% faster alone (73 to 50 ms per evaluation), more under load.
+- cfg.sheetFillTolerance (off): coarser outward-only outlines while filling. 1.5 mm: a further 0-15% faster, but 8 of 10 seeds instead of 10 of 10.
+- cfg.bigAngles (off): contact angles and a 5 degree grid for the largest awkward free parts, through genes. Staircase 8 of 10 seeds with nine sheets (10 of 10 without), 35% slower.
+- cfg.fillPush (off): separate.js pushes left-over parts into a nearly full sheet, budget counted in clock reads so it repeats. 4 of 10 (large budget) and 7 of 10 (small) seeds reach nine sheets, 2.5 times slower; few pushes succeed.
+
+Rerun: node tools/bench-suite.js --cfg=sheetFill --seed=0 --jobs=stairs --json=f.json (one process per job and seed, up to about 10 in parallel), then --report=f1.json,... and node tools/best-nestings.js --check=...
+
+Numbers (bench-suite, seeds 0 1 2, pairTimeMs 2000 / staircase 19000 for "before" and "with sheet fill"; "long" = before with 19000 / 75000, about the same time)
+- Staircase per seed, sheets / last sheet full / largest offcut mm: before 9/92%/475x422, 10/11%/2418x1521, 10/15%/2256x1521 (20-23 s); long 9/86%/317x1521, 9/93%/475x422, 10/15%/2274x1521 (72-92 s); with sheet fill 9/69%/1871x251, 9/63%/182x1521, 9/65%/370x502 (74 s, three processes among 9).
+- CutNest 01-17, median over seeds: sheets before 56, long 55, with sheet fill 56; offcut areas 36.86 / 36.53 / 39.63 m2; mean last-sheet fill 43 / 44 / 38%; mean time 6 / 33 / 29 s. All strict at 0.01 mm. The one sheet of "long" is job 11 (one sheet in 2 of 3 long runs); the sheet fill declines that job.
+- Saved bests: final run against them 10 jobs better, 8 equal, 0 worse (best seed per job); CutNest total of the records 55 sheets.
+- Chrome, staircase, 1 worker: nine sheets in 8.9-9.2 s, 3/3 and 5/5 strict (74627b8 on the same day: 8.8-9.2 s).
+- Chrome, 8 workers, 120 s, default settings (geometrySeed off): 74627b8 still had 10 sheets; now nine after 22-26 s. With geometrySeed on: nine at 9.2 s both, last-sheet offcut 475x422 without sheet fill, about 720x1521 with it, before sparrow took over.
+- Memory peak, 8 workers: 2.7-3.5 GB without sheet filling (74627b8: 2.7), 2.9-3.2 GB with it; goes up and down, no steady growth. Slightly above the 3 GB target in some runs.
+- npm test passes (46 files, includes test/sheet-fill.test.js).
+
+Open
+- CutNest staircase is still far ahead: 9 sheets with the last 10% full; ours 63-69%. Sheets 1-8 average about 75% against 82%.
+- Job 11 (two sheets where one is possible): the sheet fill declines jobs whose area is below one sheet.
+- Some runs report exact-at-0-mm failures (micron rounding, as before); all pass at 0.01 mm.
+- Memory with 8 workers on detailed drawings can pass 3 GB; a lower cap than 8 would fix that.
