@@ -1294,14 +1294,30 @@
 
   // Every search worker owns geometry caches. Detailed outlines can exhaust
   // a renderer well before a high-core-count machine runs out of CPU.
-  function workerCount(job) {
+  function workerLimit(job) {
     const requested = Math.max(1, Math.min(64, settings.workers | 0));
     const vertices = job.types.reduce((n,t) => n + t.rings.reduce((m,r) => m + r.length, 0), 0);
     // Detailed drawings: each worker holds its own geometry, about 300 MB on the 102-part staircase. 8 workers peaked at 2.4 GB
     // and gave the best offcut in a 90 s test; 16 reached 4.7 GB (near a tab's limit) without a better result. Browsers that report
     // less memory (navigator.deviceMemory, or none, as in Firefox) keep 4.
     const memoryLimit = vertices >= 10000 ? ((navigator.deviceMemory || 0) >= 8 ? 8 : 4) : 64;
-    return Math.min(requested, memoryLimit, cores);
+    const n = Math.min(requested, memoryLimit, cores);
+    return { n, why: n >= requested ? '' : memoryLimit < cores ? 'memory' : 'cores' };
+  }
+  const workerCount = (job) => workerLimit(job).n;
+  // fewer workers than asked: said once when nesting starts, and kept under the worker count
+  function noteWorkers(job) {
+    const l = workerLimit(job);
+    workersCapped = l.why ? { n: l.n, asked: Math.max(1, Math.min(64, settings.workers | 0)), why: l.why } : null;
+    paintWorkerNote();
+    if (workersCapped) toast(T('toast.workers.' + l.why, workersCapped));
+  }
+  let workersCapped = null;
+  function paintWorkerNote() {
+    const el = $('stWorkersNote'), c = workersCapped;
+    el.hidden = !c;
+    el.textContent = c ? T('stats.asked.' + c.why, c) : '';
+    el.title = c ? T('toast.workers.' + c.why, c) : '';
   }
   function start(initial, checkedJob) {
     closeEditor();
@@ -1338,6 +1354,7 @@
     });
     exportedOnce = false; // the new result has not been exported yet
     spawnWorkers(nWorkers);
+    noteWorkers(job);
     // start view: empty sheets and all parts; with sets, ask the first worker for them (it answers
     // before its first layout: messages are handled in order)
     if (initial) {
@@ -1589,6 +1606,7 @@
     run.pending = new Map(); run.compacting = false; run.quietAt = run.bestAt = run.searchAt = performance.now(); run.promotedAt = 0;
     const nWorkers = workerCount(run.job);
     spawnWorkers(nWorkers);
+    noteWorkers(run.job);
     if (run.waitPat) askPatterns(); // paused before the pattern answer came: the new workers are asked again
     setRunUI(true);
     updateDistribute();
@@ -2419,8 +2437,33 @@
       $('stSheets').textContent = best.layout.sheets.length;
       $('stUtil').textContent = utilisation(best.layout);
     }
+    paintRemnant();
+    paintWorkerNote();
     paintFoundBy();
     drawChart();
+  }
+  /* What material use does not show on several sheets: how full the last sheet is (area) and the largest offcut. The offcut is
+   * measured once per layout (offcutFor) and, while nesting, not more often than every 2 s: until then the last one is shown. */
+  let remnantAt = 0, remnantOffcut = null;
+  function remnant() {
+    const b = best;
+    if (!b || !b.job || b.layout.sheets.length < 2 || b.layout.unplaced.length) return null;
+    const s = b.layout.sheets[b.layout.sheets.length - 1];
+    const full = s.placements.reduce((n, p) => n + b.lookup.part(p.t).area, 0) / b.lookup.sheet(s.si).area;
+    if (offcutCache.has(b.layout) || !run || !remnantOffcut || remnantOffcut.job !== b.job || performance.now() - remnantAt >= 2000) {
+      if (!offcutCache.has(b.layout)) remnantAt = performance.now();
+      const o = offcutFor(b.layout, b);
+      remnantOffcut = { job: b.job, o: o && o.area > 0 ? { w: o.w, h: o.h, i: o.sheet + 1 } : null };
+    }
+    return { full: (100 * full).toFixed(1) + '%', offcut: remnantOffcut.o };
+  }
+  const remnantText = (o) => T('stats.offcut.v', { size: Units.size(o.w, o.h, { digits: Units.isInch() ? 1 : 0 }), i: o.i });
+  function paintRemnant() {
+    const r = remnant();
+    $('stLastBox').hidden = !r;
+    $('stOffcutBox').hidden = !(r && r.offcut);
+    if (r) $('stLast').textContent = r.full;
+    if (r && r.offcut) $('stOffcut').textContent = remnantText(r.offcut);
   }
   const fmtTime = (s) => (s < 60 ? Math.floor(s) + 's' : Math.floor(s / 60) + 'm ' + String(Math.floor(s % 60)).padStart(2, '0') + 's');
 
@@ -3177,6 +3220,8 @@
       const total = best.job.instances.length, left = (best.layout.unplaced || []).length;
       sum.textContent = T('nest.sum', { placed: total - left, total, sheets: T('n.sheets', { n: best.layout.sheets.length }), util: utilisation(best.layout, best.lookup, best.job.cfg.placement) });
     } else sum.textContent = run ? T('nest.searching') : '';
+    const rem = remnant();
+    $('nestRemnant').textContent = rem ? T('nest.remnant', { pct: rem.full }) + (rem.offcut ? ' · ' + T('nest.remnant.offcut', { offcut: remnantText(rem.offcut) }) : '') : '';
     const pr = run || (paused && paused.run); // a paused search keeps its counters
     live.textContent = pr ? T('nest.live', { p: run ? '' : T('nest.live.paused'), g: pr.ga.generation + 1, e: pr.evaluated, time: fmtTime((run ? performance.now() - pr.t0 : pr.elapsed) / 1000) }) : '';
     const st = stepState();

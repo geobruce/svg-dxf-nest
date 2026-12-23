@@ -136,3 +136,8 @@ Packed shapes (js/nest-core.js packPaths, unpackPaths, storedNfp): the no-fit po
 - Left to do if needed: do not store turned copies (they follow from the relative angle), share one store between workers (needs cross-origin isolation, which GitHub Pages does not offer directly).
 
 Did not work (branch nesting/tight-sheets, not merged): a beam search that tries every angle and picks the spot with the most contact fills single sheets better (first three 84-86% against 78%) but not whole jobs; with 7000 evaluations it is worse than the order search (last sheet 56-69%). Raising the priority of parts from badly filled sheets between passes: worse (56-84% against 51-66% without). Combining the best sheets of 12 runs: no gain.
+
+## 2026-12-23 clearer numbers in the results panel (Claude, live)
+
+- Last sheet full (area), largest offcut with its sheet, a tooltip on material use, and a note when fewer workers are used than asked (js/app.js workerLimit, noteWorkers, remnant). Display only: search and worker limits are unchanged. Checked: 45 test files, ui-check at 8 widths, screenshots.
+- The team search (branch nesting/team, local) is not merged: with 8 workers it was not better than live. Its measurements are in the handover on that branch.

@@ -65,7 +65,7 @@ body { display: flex; flex-direction: column; }
   .screen-foot .big-next { flex: 1; }
 
   /* the stats box: one scrollable line, smaller */
-  .stats { right: 8px; left: 8px; top: 8px; flex-wrap: nowrap; overflow-x: auto; padding: 4px; scrollbar-width: none; }
+  .stats { right: 8px; left: 8px; top: 8px; max-width: none; flex-wrap: nowrap; overflow-x: auto; padding: 4px; scrollbar-width: none; }
   .stats::-webkit-scrollbar { display: none; }
   .stats div { flex: none; padding: 1px 8px; }
   .stats b { font-size: 14px; }

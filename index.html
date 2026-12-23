@@ -154,11 +154,13 @@
         <svg id="view" xmlns="http://www.w3.org/2000/svg"><defs id="defs"></defs><g id="scene"></g></svg>
         <div id="stats" class="stats" hidden>
           <div><span data-i18n="stats.gen">Generation</span><b id="stGen">0</b></div>
-          <div><span data-i18n="stats.workers">Active / limit</span><b id="stWorkers">0</b></div>
+          <div><span data-i18n="stats.workers">Active / limit</span><b id="stWorkers">0</b><small id="stWorkersNote" hidden></small></div>
           <div><span data-i18n="stats.eval">Layouts tried</span><b id="stEval">0</b></div>
           <div><span data-i18n="stats.placed">Parts placed</span><b id="stPlaced">–</b></div>
           <div><span data-i18n="stats.sheets">Sheets used</span><b id="stSheets">–</b></div>
-          <div><span data-i18n="stats.util">Material use</span><b id="stUtil">–</b></div>
+          <div title="Part area divided by the sheet area used. On the last sheet only the used length counts, so this does not show what is left of that sheet: see Last sheet full and Largest offcut." data-i18n-title="stats.util.title"><span data-i18n="stats.util">Material use</span><b id="stUtil">–</b></div>
+          <div id="stLastBox" title="Area of the parts on the last sheet divided by the area of that sheet." data-i18n-title="stats.lastSheet.title" hidden><span data-i18n="stats.lastSheet">Last sheet full</span><b id="stLast">–</b></div>
+          <div id="stOffcutBox" title="The largest empty rectangle left on any sheet." data-i18n-title="stats.offcut.title" hidden><span data-i18n="stats.offcut">Largest offcut</span><b id="stOffcut">–</b></div>
           <div id="stBy" hidden><span data-i18n="stats.foundBy">Best found by</span><b data-i18n="stats.foundBy.v">sparrow</b></div>
           <div><span data-i18n="stats.time">Time</span><b id="stTime">0s</b></div>
         </div>
@@ -218,6 +220,7 @@
           </div>
           <div class="nest-bar" id="nestProg"><div></div></div>
           <div id="nestSummary" class="nest-summary"></div>
+          <div id="nestRemnant" class="hint"></div>
           <div id="nestLive" class="hint nest-live"></div>
           <div class="row wrap nest-extra">
             <button id="btnNewRun2" class="ghost small" hidden title="Throw the paused search away and start again from scratch" data-i18n="btn.newRun" data-i18n-title="btn.newRun.title">↺ New run</button>
