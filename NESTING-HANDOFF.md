@@ -201,6 +201,15 @@ Papers and what they gave (staircase, one node worker)
 
 Three CutNest runs of the staircase (private files), fill per sheet and offcut length
 - 10 s: 96 87 82 73 72 66 66 63 58, 931 mm. 300 s: 96 84 84 82 74 73 70 69 31, 1967 mm. 300 s: 91 78 77 74 73 72 72 70 58, 1175 mm. So it varies a lot; the older 10% result is not typical. Ours, one node worker, 7000 evaluations: 46/51/42% on the last sheet.
-- Its first sheet holds 23-25 small parts (almost all under 6% of a sheet), the large awkward ones follow.
+- One sheet holds 23-25 small parts (almost all under 6% of a sheet) at 91-96%. The exported sheets are in order of fill (the user noticed), so the files do NOT show in which order CutNest fills them; that sheet may have been made last.
 - Given its sets for the 300 s run (31%), the order search fits 2 of the 8 full sheets completely and misses one part on the other 6 (30 s each); the beam is better only when it may choose from all small parts (89% against 79%).
 - cfg.smallSheets, cfg.smallPart, tightMode 'small' (off): one or two sheets of small parts first, with the beam, then the order search. 9 runs: 10 sheets in 6 of them, last sheet 50-65% in the others. Worse: our small sheet reaches about 87%, not 96%, and then uses up the small parts for nothing.
+
+## 2026-12-24 tight search for small jobs, in the app (Claude, branch nesting/exact-tight, not merged, not pushed)
+
+- SheetFill.createTight: jobs of 4 to 50 parts (SMALL_JOB) get, as the first and then every second filling search, the beam filler with cfg.partners, tightGrow, edgeAlign and sizeExp 0.7, on an engine of its own. From 6 threads on it runs next to the normal filling search. Every layout goes through the main engine's adoptLayout and then offerBest. Extra angles only with 4 or more rotations. cfg.tightSmall === false switches it off. Larger jobs are scheduled as before.
+- js/partners.js now also rewards two straight sides laid together (FLUSH 0.3 of the smaller part); without that, parts without hollows never counted as partners. Two leanings in turn (seed): with these and the partner angles, or hollows only.
+- Node, 3 seeds, 1500 evaluations: test 1 on one sheet in 18 of 18 runs, test 3 in 1 of 3 (only with FLUSH 0.3 and partner angles).
+- Chrome, 8 workers: tests 1 and 3 on one sheet (99%) after 30 and 20 s, live two sheets; test 2 four sheets after 55 s, live after 85 s (90 s runs, one each).
+- Chrome, 13 CutNest jobs, 45 s, 8 workers, one run each: the same number of sheets everywhere; fitness 7 better (up to 2.5%), 4 within 0.1%, 2 worse (03 by 0.5%, 08 by 1.1%).
+- 48 test commands pass (new: test/tight-small.test.js).

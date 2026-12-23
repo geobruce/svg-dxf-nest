@@ -19,7 +19,7 @@
  * check -> {type: 'checked', result: {fits: [bool per type], why: [string per type]}, nOri}
  * Placements carry angle and flip as the truth; r is the index into the type's orientation list,
  * or -1 for an angle found by edge matching (cfg.edgeMatch) that is not in the list. */
-importScripts('profiler.js', '../lib/clipper.js', 'geometry.js', 'minkowski.js', 'ga.js', 'polyomino.js', 'ring-pattern.js', 'offcut.js', 'nest-core.js', 'sparrow-bridge.js', 'separate.js', 'tight-fill.js', 'sheet-fill.js');
+importScripts('profiler.js', '../lib/clipper.js', 'geometry.js', 'minkowski.js', 'ga.js', 'polyomino.js', 'ring-pattern.js', 'offcut.js', 'nest-core.js', 'sparrow-bridge.js', 'separate.js', 'tight-fill.js', 'partners.js', 'sheet-fill.js');
 try { importScripts('nearest.js'); } catch (_) { /* JS distance fallback */ }
 importScripts('search-lab.js');
 let core = null, initData = null, sepJob = null, lab = null, filling = null, fillClip = null;
@@ -134,7 +134,7 @@ async function handle(e) {
     try {
       // Clipper2 (WebAssembly) for the filling engine: the same layouts, sooner. Without it the old library does the work.
       if (fillClip === null) fillClip = initData.cfg.sheetFillClipper2 === false ? undefined : await SearchLab.clipper().catch(() => undefined);
-      if (m.fresh || !filling) filling = SheetFill.create(NestCore, initData, core, m.sheetQueue, { seed: m.seed, clip: fillClip, evals: initData.cfg.sheetFillEvals || m.total });
+      if (m.fresh || !filling) filling = (m.tight ? SheetFill.createTight : SheetFill.create)(NestCore, initData, core, m.sheetQueue, { seed: m.seed, clip: fillClip, evals: initData.cfg.sheetFillEvals || m.total });
       if (!filling) { self.postMessage({ type: 'filled', done: true, error: SheetFill.reason(initData, m.sheetQueue) }); return; }
       filling.incumbent = { fitness: m.bestFitness };
       const done = filling.run(m.evals, (r) => { r.by = 'fill'; self.postMessage({ type: 'fillImproved', result: r }); });

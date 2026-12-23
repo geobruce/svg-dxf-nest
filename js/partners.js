@@ -12,6 +12,7 @@
   'use strict';
   const GA = root.GA || (typeof require === 'function' ? require('./ga.js') : null);
   const SC = 1000;
+  const FLUSH = 0.3; // two parts without hollows save nothing at best, along a full parallel side: that counts as this share of the smaller part
   const norm = (a) => ((Math.round(a * 100) / 100) % 360 + 360) % 360;
   function hullArea(pts) {
     const h = GA.hull(pts);
@@ -34,12 +35,13 @@
     const shape = (t, a, f) => core.prepAt(t, a, f);
     const S = [false, true].map((f) => data.types.map((t, i) => (f && !(t.orient && t.orient.flip) ? null : sides(shape(i, 0, f).rings[0], most))));
     const pts = data.types.map((t, i) => GA.hull(shape(i, 0, false).rings[0].map((p) => [p.X, p.Y])));
-    const empty = pts.map((h) => hullArea(h));
+    const empty = pts.map((h) => hullArea(h)), solid = data.types.map((t) => t.area * SC * SC);
     for (let a = 0; a < n; a++) for (let b = a; b < n; b++) {
       if (a === b && counts[a] < 2) continue;
       if (Date.now() > end) { T.done = false; return T; }
       const A = shape(a, 0, false);
-      let best = 0, pose = null;
+      const flush = (o.flush === undefined ? FLUSH : o.flush) * Math.min(solid[a], solid[b]);
+      let best = -flush, pose = null;
       for (const flip of [false, true]) {
         if (!S[+flip][b]) continue;
         const list = new Set();
@@ -54,7 +56,7 @@
         }
       }
       if (!pose) continue;
-      T.gain[a * n + b] = T.gain[b * n + a] = best / (SC * SC);
+      T.gain[a * n + b] = T.gain[b * n + a] = (best + flush) / (SC * SC);
       T.pose.set(a * n + b, pose);
       // the same pair seen from b: turn both back (a mirrored pair is mirrored as a whole)
       T.pose.set(b * n + a, pose.flip ? { angle: pose.angle, flip: true } : { angle: norm(-pose.angle), flip: false });

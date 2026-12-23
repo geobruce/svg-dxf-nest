@@ -70,11 +70,12 @@ console.log('mixed sheets, no-cut zone, grain');
 
 // the app's driver: slices per worker, at most the allowed number
 const posts = [], layout = { fitness: 1e12 };
-const driver = Fill.createDriver(data, { threads: 6, best: () => ({ layout }), post: (w, msg) => posts.push([w, msg]), offer: () => {}, seed: 0 });
+const large = { ...data, cfg: { ...data.cfg, tightSmall: false } }; // the rule for large jobs (small ones: test/tight-small.test.js)
+const driver = Fill.createDriver(large, { threads: 6, best: () => ({ layout }), post: (w, msg) => posts.push([w, msg]), offer: () => {}, seed: 0 });
 const ws = [0, 1, 2, 3, 4, 5, 6, 7].map(() => ({ busy: false }));
 driver.pump(ws);
 assert.strictEqual(posts.length, 1, 'six threads: one keeps a search');
-const two = [], d8 = Fill.createDriver(data, { threads: 8, best: () => ({ layout }), post: (w, msg) => two.push(msg), offer: () => {}, seed: 0 });
+const two = [], d8 = Fill.createDriver(large, { threads: 8, best: () => ({ layout }), post: (w, msg) => two.push(msg), offer: () => {}, seed: 0 });
 d8.pump(ws.map(() => ({ busy: false })));
 assert.strictEqual(two.length, 2);
 assert.notStrictEqual(two[0].seed, two[1].seed);

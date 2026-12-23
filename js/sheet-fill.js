@@ -117,7 +117,7 @@
     const Mates = cfg.partners && cfg.tightFill ? root.Partners || (typeof require === 'function' ? require('./partners.js') : null) : null;
     // on rough outlines (they only choose; every sheet is checked on the true ones); opts.mates: a table made before
     const rough = () => { const c = input(); Object.assign(c.cfg, { tolerance: Math.max(5, cfg.tolerance || 0), sets: false, patterns: false, snug: false }); return Core.create(c); };
-    const mates = Mates ? opts.mates || Mates.table(rough(), data, { ms: cfg.partnerMs }) : null;
+    const mates = Mates ? opts.mates || Mates.table(rough(), data, { ms: cfg.partnerMs, flush: cfg.partnerFlush }) : null;
     const extra = cfg.bigAngles ? bigAngles(data, info) : mates && cfg.partnerAngles !== false ? { contact: {}, angles: Mates.angles(mates, data,
       (t) => Array.from({ length: exact.nOri[t] }, (x, o) => { const p = exact.prep(t, o); return { angle: p.angle, flip: !!p.flip }; }), cfg.partnerAngles || 8) } : null;
     if (extra) one.extraAngles = extra.angles;
@@ -490,6 +490,41 @@
     };
   }
 
+  /* The tight search for small jobs (4 to SMALL_JOB parts): the same search with the beam filler (js/tight-fill.js), the partner
+   * table (js/partners.js), exact spacing on straight sides and more weight for large parts. It finds close fits, as in a
+   * puzzle, that the order search misses; on large jobs it gained nothing. It works on an engine of its own, and everything it
+   * finds is checked by the main engine (core) before it is reported. Extra angles only when 4 or more rotations are allowed;
+   * a part with its own rotation limit or a grain keeps that. Same interface as create. */
+  const SMALL_JOB = 50, TIGHT_EVALS = 1500, PARTNER_MS = 15000;
+  const partCount = (data) => (data.instances ? data.instances.length : countsOf(data).reduce((a, b) => a + b, 0));
+  const smallJob = (data) => data.cfg.tightSmall !== false && partCount(data) <= SMALL_JOB;
+  function createTight(Core, data, core, queue, opts) {
+    if (reason(data, queue)) return null;
+    // two leanings in turn: parts lined up along their long sides, or only parts that fill each other's hollows
+    const lined = (opts.seed & 3) < 2, angles = (data.cfg.rotations | 0) >= 4, counts = countsOf(data);
+    const own = structuredClone({ types: data.types, sheets: data.sheets, counts, cfg: data.cfg });
+    for (const t of own.types) delete t._base; // outlines grown the other way
+    Object.assign(own.cfg, { tightGrow: true, tightFill: true, tightMode: 'all', tightShare: 0.1, sizeExp: 0.7, partners: true, partnerMs: PARTNER_MS,
+      edgeAlign: data.cfg.edgeAlign || angles, partnerAngles: angles && lined ? 8 : false, partnerFlush: lined ? undefined : 0, allRotations: false, patterns: false, snug: false });
+    const search = create(Core, own, Core.create(own), queue, { seed: opts.seed, clip: opts.clip, evals: opts.evals || TIGHT_EVALS });
+    if (!search) return null;
+    let limit = Infinity;
+    return {
+      stats: search.stats,
+      get done() { return search.done; },
+      set incumbent(v) { limit = Math.min(limit, v.fitness); search.incumbent = v; },
+      run(n, callback) {
+        return search.run(n, (v) => {
+          const sheets = v.sheets.map((s) => ({ si: s.si, placements: s.placements.map((p) => ({ id: p.id, t: p.t, angle: p.angle, flip: p.flip, x: p.xi, y: p.yi })) }));
+          const checked = core.adoptLayout(sheets, [], queue, { counts, anyAngle: angles });
+          if (!checked || checked.unplaced.length || !(checked.fitness < limit)) return;
+          limit = checked.fitness;
+          if (callback) callback(checked);
+        });
+      },
+    };
+  }
+
   /* The app's side: which workers fill sheets. A search stays with its worker (w.fillSeed) and runs in slices, so the thread
    * can change hands in between. hooks: {best() -> {layout} | null, post(w, msg), offer(layout), seed (of the first search),
    * threads, cap() -> threads allowed now (null: the default policy), now(), pump()}.
@@ -499,18 +534,20 @@
   function createDriver(job, hooks) {
     if (reason(job, job.queue)) return null;
     const now = hooks.now || Date.now;
+    // small jobs with 6 threads or more: the tight search and the normal one side by side (they need little memory)
+    const small = smallJob(job), side = small && (hooks.threads || 1) >= 6;
     let seeds = 0, freeAt = 0;
     const D = { tasks: 0 };
     D.active = (ws) => ws.filter((w) => w.fill).length;
     D.hasWork = () => !!hooks.best();
     const capNow = (ws) => {
       const c = hooks.cap ? hooks.cap() : null;
-      if (c !== null && c !== undefined) return c;
+      if (c !== null && c !== undefined) return side && c > 0 ? Math.max(2, c) : c;
       if (hooks.threads >= 3) return Math.max(1, Math.floor(ws.length / 3));
       return now() >= freeAt ? 1 : 0;
     };
     // a search holds its own geometry (some hundred MB on a detailed drawing), so only a quarter of the threads ever hold one
-    const holders = Math.max(1, Math.floor((hooks.threads || 1) / 4));
+    const holders = Math.max(side ? 2 : 1, Math.floor((hooks.threads || 1) / 4));
     D.pump = (ws) => {
       const b = hooks.best();
       if (!b) return;
@@ -521,9 +558,12 @@
         if (w.busy || w.fill || w.sep || w.draining) continue;
         const fresh = w.fillSeed === undefined;
         if (fresh && ws.filter((x) => x.fillSeed !== undefined).length >= holders) continue;
-        if (fresh) { w.fillTotal = seeds ? LONG : 0; w.fillSeed = (hooks.seed | 0) + 1 + seeds++; }
+        if (fresh) { // small jobs: the first and then every second search is the tight one
+          w.fillTight = small && seeds % 2 === 0;
+          w.fillTotal = w.fillTight ? TIGHT_EVALS : seeds ? LONG : 0; w.fillSeed = (hooks.seed | 0) + 1 + seeds++;
+        }
         w.busy = w.fill = true; w.fillStart = now(); D.tasks++;
-        hooks.post(w, { type: 'fill', seed: w.fillSeed, fresh, evals: SLICE, total: w.fillTotal, sheetQueue: job.queue, bestFitness: b.layout.fitness });
+        hooks.post(w, { type: 'fill', seed: w.fillSeed, fresh, evals: SLICE, total: w.fillTotal, tight: w.fillTight || undefined, sheetQueue: job.queue, bestFitness: b.layout.fitness });
       }
     };
     D.onMessage = (w, m) => {
@@ -537,7 +577,7 @@
     return D;
   }
 
-  const SheetFill = { create, createDriver, reason, sheetMs };
+  const SheetFill = { create, createTight, createDriver, reason, sheetMs };
   root.SheetFill = SheetFill;
   if (typeof module !== 'undefined' && module.exports) module.exports = SheetFill;
 })(typeof self !== 'undefined' ? self : globalThis);
