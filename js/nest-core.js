@@ -4243,7 +4243,12 @@
         try { return compact0(layout, sheetQueue, budgetMs, onImprove, (p) => { flush(); cur = p.phase; ts = Date.now(); if (onPhase) onPhase(p); }); } finally { flush(); }
       });
     }
-    return { holeTrees, setHoleTrees, evaluate, compact, emptyOffcut: emptyLayout, distribute, check, adopt, adoptSheet, fillGaps, adoptLayout, refillPlan, transferChain, fitSheet, adoptWhy, patterns, setPatterns, prep, prepAt, prepOf, nfp, outerNfp, ifp, prepSheet, allowedOn, pickOri, freeEdges, stats, angles, oris, nOri, cfg, setTypes, setPlan, nT0 };
+    // For the beam filler (js/tight-fill.js), which builds sheets part by part on this engine's own states: newSheet(si) a fresh
+    // state, addPlaced(state, id, t, shape, x, y) puts a prepared shape on it, placedFree(state, shape, ifp) the regions where
+    // the shape still fits (cached in the state), thick(ring) false for the numerical needles among them.
+    const inner = { newSheet, addPlaced, placedFree, thick };
+
+    return { inner, holeTrees, setHoleTrees, evaluate, compact, emptyOffcut: emptyLayout, distribute, check, adopt, adoptSheet, fillGaps, adoptLayout, refillPlan, transferChain, fitSheet, adoptWhy, patterns, setPatterns, prep, prepAt, prepOf, nfp, outerNfp, ifp, prepSheet, allowedOn, pickOri, freeEdges, stats, angles, oris, nOri, cfg, setTypes, setPlan, nT0 };
   }
 
   const NestCore = { create, SCALE, measureOffcut: Off.measureOffcut, largestEmpty: Off.largestEmpty };

@@ -12,6 +12,11 @@
  */
 (function (root) {
   'use strict';
+  const TIGHT_CALLS = 140; // feasible regions of the beam filler that count as one evaluation (measured, with Clipper2)
+  // one run of the beam filler each: how much it favours the parts that are hard to place, and how much chance goes into its
+  // choices (measured on the staircase: the mix fills more than any one of them repeated)
+  const TIGHT_RUNS = [{ rankHard: 2, scoreHard: 4 }, { rankHard: 2, scoreHard: 4, noise: 0.1 }, { rankHard: 1, scoreHard: 1 },
+    { rankHard: 1, scoreHard: 4, noise: 0.05 }, { rankHard: 2, scoreHard: 4, noise: 0.25 }];
   const PUSH_STEPS = 1500, PUSH_COST = 25; // one push: its budget, and what it counts as in evaluations
   const SAFE = 3, EVALS = 1200; // evaluations of one search unless opts.evals or opts.ms say otherwise
   // The app: the first search is a normal one (EVALS), for an early gain; all others get LONG. Staircase, 5 seeds: one long search
@@ -115,6 +120,15 @@
     if (cfg.sheetFillTolerance) one.cfg.tolerance = cfg.sheetFillTolerance;
     // opts.clip (cfg.clipper2): Clipper2 for the no-fit polygon unions of the filling engine
     const engine = Core.create({ ...one, labCache: opts.clip ? undefined : opts.cache, labClip: opts.clip, labLevel: cfg.sheetFillTolerance || undefined, pairProposals: !holes });
+    /* cfg.tightFill (js/tight-fill.js, off): a second way to make candidates for a sheet, a beam search that judges every spot
+     * by how much of the outline touches something. cfg.tightMode 'back' (default) uses it when sheets are filled again, after
+     * the first layout, so the way to that layout stays as it was; 'all' uses it from the start, 'first' only there. The order
+     * search then gets cfg.tightShare of a sheet's budget. The beam works on the filling engine (the same geometry cache) and
+     * has its own random stream. Its work is counted in feasible regions looked at, TIGHT_CALLS of them as one evaluation. */
+    const Tight = cfg.tightFill ? root.TightFill || (typeof require === 'function' ? require('./tight-fill.js') : null) : null;
+    const filler = Tight && Tight.create(Core, data, engine);
+    let tightState = (Math.imul(seed + 7, 1597334677) + 1) >>> 0, tightWork = 0, looking = false; // looking: past the first pass
+    const tightRandom = () => (tightState = (Math.imul(tightState, 1664525) + 1013904223) >>> 0) / 4294967296;
     // another orientation gene for a part: mostly one of the usual ones, for the parts with more angles also one of those
     function turn(t) {
       const usual = exact.nOri[t], all = engine.nOri[t];
@@ -194,7 +208,7 @@
       return second ? [first, second] : [first];
     }
 
-    const stats = { pushes: 0, pushed: 0, pushTicks: 0, pushMs: 0, evals: 0, sheets: 0, reopened: 0, gains: 0, offered: 0, rejected: 0 };
+    const stats = { tight: 0, tightWins: 0, pushes: 0, pushed: 0, pushTicks: 0, pushMs: 0, evals: 0, sheets: 0, reopened: 0, gains: 0, offered: 0, rejected: 0 };
 
     const offer = (v) => {
       if (!v || v.unplaced.length || (best && !(v.fitness < best.fitness - 1e-9))) return false;
@@ -233,7 +247,9 @@
       let curScore = -1, last = 0;
       const cands = [];
       const all = pool.reduce((n, p) => n + value(p.t), 0);
-      for (let i = 0; i < budget; i++) {
+      const beam = filler && (mode === 'all' || (mode === 'back') === looking);
+      const orders = beam ? Math.max(1, Math.round(budget * share())) : budget;
+      for (let i = 0; i < orders; i++) {
         const trial = i ? mutate(cur) : cur;
         const layout = engine.evaluate(trial, [si]);
         used++; stats.evals++;
@@ -262,7 +278,50 @@
         yield;
         if (i - last > Math.max(24, budget * 0.6) && cands.length) break; // nothing better for a long while
       }
+      if (beam) yield* tight(pool, si, cands);
       return yield* pushed(cands, pool);
+    }
+
+    // the order search's part of a sheet's budget when the beam fills sheets too
+    function share() { return cfg.tightShare !== undefined ? cfg.tightShare : 0.3; }
+    const mode = cfg.tightMode || 'back';
+
+    // finished sheets of the beam search join the candidates, under the same rules: several runs that lean differently
+    function* tight(pool, si, cands) {
+      const values = data.types.map((t, i) => value(i)), hard = info.map((x) => x.hard), box = info.map((x) => x.box);
+      const runs = cfg.tightRuns || 3;
+      for (let k = 0; k < runs; k++) {
+        yield* beamInto(pool, si, cands, Object.assign({ rnd: tightRandom, value: values, hard, box, width: cfg.tightWidth || 3,
+          perState: cfg.tightPerState || 2 }, TIGHT_RUNS[k % TIGHT_RUNS.length]));
+        if (cands.length && cands[0].ids.size === pool.length) break; // everything is on it
+      }
+      if (cands.length && cands[0].tight) stats.tightWins++;
+    }
+    function* beamInto(pool, si, cands, opts) {
+      const gen = filler.fill(pool.map((p) => ({ id: p.id, t: p.t })), si, opts);
+      let step;
+      for (;;) {
+        const before = filler.calls;
+        step = gen.next();
+        tightWork += filler.calls - before;
+        const units = Math.floor(tightWork / TIGHT_CALLS);
+        tightWork -= units * TIGHT_CALLS; used += units; stats.evals += units; stats.tight += units;
+        if (step.done) break;
+        yield;
+      }
+      for (const found of step.value) {
+        const score = found.placed.reduce((n, p) => n + value(p.t), 0);
+        const key = found.placed.map((p) => p.t).sort((a, b) => a - b).join(',');
+        const old = cands.findIndex((c) => c.key === key);
+        if (old >= 0 ? !(score > cands[old].score) : cands.length >= 3 && !(score > cands[cands.length - 1].score)) continue;
+        const fixed = exact.fitSheet(found.placed, si, { counts, anyAngle: !!cfg.bigAngles });
+        if (!fixed) { stats.rejected++; continue; }
+        if (old >= 0) cands.splice(old, 1);
+        const list = found.placed;
+        cands.push({ si, placements: fixed, score, key, fill: areaOf(list) / stockOf(si), ids: new Set(list.map((p) => p.id)), tight: true });
+        cands.sort((a, b) => b.score - a.score);
+        if (cands.length > 3) cands.pop();
+      }
     }
 
     // Fill sheets (kinds from sis) until the pool is empty. null: does not fit on these sheets.
@@ -343,6 +402,7 @@
         let layout = adopt(emptiestLast(sheets));
         if (!layout) return;
         offer(layout);
+        looking = true;
         layout = yield* polish(layout, Math.min(16, Math.max(4, total - used)));
         // look back: reopen the worst sheets with the last one, or go on from a second-best sheet
         const alternates = built.alternates;
