@@ -245,13 +245,13 @@ One node worker, 7000 evaluations; live: seeds 0-4 all on 9 sheets, mean fitness
 - Tool: `debug/prototypes/exact-tight/chrome16.py`, as chrome15.py plus a seed offset. Compare versions over several offsets: one offset hides the spread.
 - The same comparison after 200 s, offsets 0/8/16: live 48/66/46%, team 48/40/46%. Offset 8 gave live 40% after 90 s and 66% after 200 s in another run, so the same seeds also end differently by timing. No gain shown; the team stays out.
 
-## 2026-12-24 new starting points on every start (Claude, branch nesting/new-starts, not merged)
+## 2026-12-24 new starting points on every start (Claude, live, merged from nesting/new-starts)
 
 - `createDriver` is made anew on every Start, also when Start continues a stopped run, and counted its searches from seed 0 again: continuing repeated the filling searches already done, on large jobs too. js/app.js `fillRounds` now counts the rounds per job (`jobSig`), 64 seeds apart. The first round after opening the page is as before.
 - Chrome, test 2, 8 workers, three rounds of 90 s: seeds 1,2,3 / 65,66,67 / 129,130,131 instead of 1,2,3 each time. The best is kept when a run is continued. Last sheet 48% in all rounds, old and new: no gain seen yet in this one try.
 - "New run" still throws the earlier result away (after asking); Stop and Start keeps it.
 
-## 2026-12-24 joined pairs and order by kind of part (Claude, branch nesting/join-types, on top of nesting/new-starts, not merged)
+## 2026-12-24 joined pairs and order by kind of part (Claude, live, merged from nesting/join-types)
 
 - js/part-roles.js. `cfg.join` (on in the hollow leaning of the tight search, jobs up to 50 parts): pairs from the partner table that gain at least 35% of the smaller part become one outline for the beam filler, at most 40 pairs. Every beam run draws again which are joined (50%, none, 90%), so none stays joined; swaps, separation and sparrow see single parts. The beam then has an engine of its own with those outlines. Parts with a grain or rotation limit are never joined.
 - Node, test 2, 1500 evaluations: seeds 1-12 mean last sheet 51.8 -> 48.5%, seeds 13-32 54.4 -> 48.9%; fitness better on 19, worse on 12 of 32, same time. In the lined leaning no gain (52.8 -> 51.9%, score slightly worse), so it is off there.
