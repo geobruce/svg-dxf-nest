@@ -4,6 +4,7 @@
  *   Pure. mm, y down, outline starts at 0,0, no repeated last point. key is an I18n key, v a length in mm or null.
  *   'L'    {W, H, leg, foot, corner: 'tr'|'tl'|'br'|'bl'}   corner = the missing one
  *   'U'    {W, H, left, right, base, open: 'top'|'right'|'bottom'|'left'}
+ *          + lenL, lenR (optional): outside length of each leg, bottom included; the longest one is then the overall depth
  *          W, H = overall size on screen. left/right = the two legs in screen order (left and right, or top and bottom).
  *   'tri'  {mode: 'height', base, height, apex} | {mode: 'sides', a, b, c} (a bottom, b left, c right)
  *          | {mode: 'right', a, b} (a bottom, b upright)
@@ -51,10 +52,14 @@
     'f.H': ['Height', 'Hoogte', 'Hauteur', 'Alto'],
     'f.leg': ['Width of the upright leg', 'Breedte van het staande been', 'Largeur de la branche verticale', 'Ancho del brazo vertical'],
     'f.foot': ['Height of the foot', 'Hoogte van de voet', 'Hauteur du pied', 'Alto del pie'],
-    'f.left': ['Left leg', 'Linkerbeen', 'Branche gauche', 'Brazo izquierdo'],
-    'f.right': ['Right leg', 'Rechterbeen', 'Branche droite', 'Brazo derecho'],
-    'f.legTop': ['Top leg', 'Bovenste been', 'Branche du haut', 'Brazo superior'],
-    'f.legBottom': ['Bottom leg', 'Onderste been', 'Branche du bas', 'Brazo inferior'],
+    'f.lenL': ['Length of the left leg', 'Lengte linkerbeen', 'Longueur branche gauche', 'Largo del brazo izquierdo'],
+    'f.lenR': ['Length of the right leg', 'Lengte rechterbeen', 'Longueur branche droite', 'Largo del brazo derecho'],
+    'f.lenTop': ['Length of the top leg', 'Lengte bovenste been', 'Longueur branche du haut', 'Largo del brazo superior'],
+    'f.lenBottom': ['Length of the bottom leg', 'Lengte onderste been', 'Longueur branche du bas', 'Largo del brazo inferior'],
+    'f.left': ['Width of the left leg', 'Breedte linkerbeen', 'Largeur branche gauche', 'Ancho del brazo izquierdo'],
+    'f.right': ['Width of the right leg', 'Breedte rechterbeen', 'Largeur branche droite', 'Ancho del brazo derecho'],
+    'f.legTop': ['Width of the top leg', 'Breedte bovenste been', 'Largeur branche du haut', 'Ancho del brazo superior'],
+    'f.legBottom': ['Width of the bottom leg', 'Breedte onderste been', 'Largeur branche du bas', 'Ancho del brazo inferior'],
     'f.base.top': ['Thickness of the bottom', 'Dikte van de onderkant', 'Épaisseur du bas', 'Grosor de la parte de abajo'],
     'f.base.bottom': ['Thickness of the top', 'Dikte van de bovenkant', 'Épaisseur du haut', 'Grosor de la parte de arriba'],
     'f.base.left': ['Thickness of the right side', 'Dikte van de rechterkant', 'Épaisseur du côté droit', 'Grosor del lado derecho'],
@@ -131,14 +136,16 @@
     return (x, y) => [mx ? p.W - x : x, my ? p.H - y : y];
   }
   // a U is worked out open to the top (cw across the opening, ch deep) and then turned
+  const sideways = (open) => open === 'left' || open === 'right';
   function frameU(p) {
-    const side = p.open === 'left' || p.open === 'right';
-    const cw = side ? p.H : p.W, ch = side ? p.W : p.H;
+    const side = sideways(p.open), depth = side ? p.W : p.H;
+    const lenL = p.lenL == null ? depth : p.lenL, lenR = p.lenR == null ? depth : p.lenR;
+    const cw = side ? p.H : p.W, ch = Math.max(lenL, lenR);
     const map = p.open === 'bottom' ? (x, y) => [x, ch - y]
       : p.open === 'left' ? (x, y) => [y, x]
         : p.open === 'right' ? (x, y) => [ch - y, x]
           : (x, y) => [x, y];
-    return { side, cw, ch, map };
+    return { side, cw, ch, lenL, lenR, map };
   }
 
   function triPoints(p) {
@@ -161,12 +168,13 @@
       return finish([m(0, 0), m(p.leg, 0), m(p.leg, y), m(p.W, y), m(p.W, p.H), m(0, p.H)]);
     }
     if (kind === 'U') {
-      if ((e = positive(p, ['W', 'H', 'left', 'right', 'base']))) return e;
+      if ((e = positive(p, [sideways(p.open) ? 'H' : 'W'].concat('lenL' in p || 'lenR' in p ? ['lenL', 'lenR'] : [sideways(p.open) ? 'W' : 'H'], ['left', 'right', 'base'])))) return e;
       const f = frameU(p), y = f.ch - p.base;
       if (!(f.cw - p.left - p.right > EPS)) return fail(p.left >= p.right ? 'left' : 'right', 'err.legs', f.cw);
-      if (!(y > EPS)) return fail('base', 'err.base', f.ch);
-      const m = f.map, x = f.cw - p.right;
-      return finish([m(0, 0), m(p.left, 0), m(p.left, y), m(x, y), m(x, 0), m(f.cw, 0), m(f.cw, f.ch), m(0, f.ch)]);
+      const short = Math.min(f.lenL, f.lenR); // each leg sticks out above the bottom
+      if (!(short - p.base > EPS)) return fail('base', 'err.base', short);
+      const m = f.map, x = f.cw - p.right, yl = f.ch - f.lenL, yr = f.ch - f.lenR;
+      return finish([m(0, yl), m(p.left, yl), m(p.left, y), m(x, y), m(x, yr), m(f.cw, yr), m(f.cw, f.ch), m(0, f.ch)]);
     }
     if (kind === 'tri') {
       const mode = MODES.includes(p.mode) ? p.mode : 'height';
@@ -190,7 +198,7 @@
     const k = root.Units && root.Units.isInch() ? 1.016 : 1;
     const n = (v) => round(v * k);
     if (kind === 'L') return { W: n(1000), H: n(600), leg: n(400), foot: n(300), corner: 'tr' };
-    if (kind === 'U') return { W: n(1000), H: n(600), left: n(250), right: n(250), base: n(250), open: 'top' };
+    if (kind === 'U') return { W: n(1000), H: n(600), lenL: n(600), lenR: n(600), left: n(250), right: n(250), base: n(250), open: 'top' };
     return { mode: 'height', base: n(1000), height: n(600), apex: n(500), a: n(1000), b: n(800), c: n(700) };
   }
 
@@ -222,9 +230,11 @@
       const add = (field, a, b, n) => out.push({ f: field, a: m(...a), b: m(...b), n: n && dir(...n) });
       const mid = (p.left + f.cw - p.right) / 2;
       add(f.side ? 'H' : 'W', [0, f.ch], [f.cw, f.ch], [0, 1]);
-      add(f.side ? 'W' : 'H', [0, 0], [0, f.ch], [-1, 0]);
-      add('left', [0, 0], [p.left, 0], [0, -1]);
-      add('right', [f.cw - p.right, 0], [f.cw, 0], [0, -1]);
+      const yl = f.ch - f.lenL, yr = f.ch - f.lenR;
+      add('lenL', [0, yl], [0, f.ch], [-1, 0]);
+      add('lenR', [f.cw, yr], [f.cw, f.ch], [1, 0]);
+      add('left', [0, yl], [p.left, yl], [0, -1]);
+      add('right', [f.cw - p.right, yr], [f.cw, yr], [0, -1]);
       add('base', [mid, f.ch - p.base], [mid, f.ch], null);
     } else {
       const v = triPoints(p), A = v[0], B = v[1], C = v[2];
@@ -304,11 +314,12 @@
     return row;
   }
 
-  const fieldsOf = (kind, p) => (kind === 'L' ? ['W', 'H', 'leg', 'foot'] : kind === 'U' ? ['W', 'H', 'left', 'right', 'base'] : TRI_FIELDS[p.mode]);
+  const fieldsOf = (kind, p) => (kind === 'L' ? ['W', 'H', 'leg', 'foot'] : kind === 'U' ? [sideways(p.open) ? 'H' : 'W', 'lenL', 'lenR', 'left', 'right', 'base'] : TRI_FIELDS[p.mode]);
 
   function fieldName(kind, p, f) {
     if (kind === 'U') {
-      if ((p.open === 'left' || p.open === 'right') && (f === 'left' || f === 'right')) return T(f === 'left' ? 'f.legTop' : 'f.legBottom');
+      const turned = { left: 'f.legTop', right: 'f.legBottom', lenL: 'f.lenTop', lenR: 'f.lenBottom' };
+      if (sideways(p.open) && turned[f]) return T(turned[f]);
       if (f === 'base') return T('f.base.' + p.open);
     }
     if (kind === 'tri' && p.mode === 'right') return T(f === 'a' ? 'f.ra' : 'f.rb');
@@ -363,6 +374,7 @@
       else { b.setAttribute('aria-label', `${T(key)}: ${name}`); b.title = name; }
     }, (val) => {
       if (v[key] === val) return;
+      if (kind === 'U' && sideways(v.open) !== sideways(val)) [v.W, v.H] = [v.H, v.W]; // turned a quarter: the same U
       v[key] = val; renderForm(); update();
       cur.dom.form.querySelector(`.shp-${key} .on`).focus();
     });
@@ -522,6 +534,7 @@
     const vals = {};
     for (const k of KINDS) {
       const p = Object.assign(defaults(k), k === kind ? opts.p : null);
+      if (k === 'U' && k === kind && opts.p) { const f = frameU(opts.p); p.lenL = f.lenL; p.lenR = f.lenR; }
       const v = {};
       for (const key in p) v[key] = typeof p[key] === 'string' ? p[key] : { mm: p[key], text: root.Units ? root.Units.inp(p[key], 2) : String(p[key]) };
       vals[k] = v;

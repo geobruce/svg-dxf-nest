@@ -71,6 +71,15 @@ for (const [open, W, H] of [['top', 1000, 600], ['bottom', 1000, 600], ['left', 
   const corner = { top: [200, 450], bottom: [200, 150], left: [450, 200], right: [150, 200] }[open];
   assert.ok(has(r, ...corner), 'inner corner of U ' + open);
 }
+// legs of different length: area = bottom + both legs above it
+for (const open of ['top', 'bottom', 'left', 'right']) for (const [lenL, lenR] of [[600, 400], [350, 900]]) {
+  const side = open === 'left' || open === 'right', deep = Math.max(lenL, lenR);
+  const r = good('U', { [side ? 'H' : 'W']: 1000, lenL, lenR, left: 200, right: 300, base: 150, open }, 1000 * 150 + 200 * (lenL - 150) + 300 * (lenR - 150), side ? deep : 1000, side ? 1000 : deep, 8);
+  const tip = { top: [0, deep - lenL], bottom: [0, lenL], left: [deep - lenL, 0], right: [lenL, 0] }[open];
+  assert.ok(has(r, ...tip), 'end of the first leg, open ' + open);
+}
+bad('U', { W: 1000, lenL: 600, lenR: 150, left: 200, right: 200, base: 200, open: 'top' }, 'base', 'base', 150);
+bad('U', { W: 1000, lenL: 600, lenR: 0, left: 200, right: 200, base: 200, open: 'top' }, 'lenR', 'pos', null);
 good('U', { W: 600, H: 1000, left: 250, right: 250, base: 100, open: 'top' }, 600 * 1000 - 100 * 900, 600, 1000, 8);
 // triangles
 good('tri', { mode: 'height', base: 1000, height: 600, apex: 300 }, 300000, 1000, 600, 3);

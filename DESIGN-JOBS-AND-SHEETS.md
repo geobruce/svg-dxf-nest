@@ -17,7 +17,7 @@ A `rectSheets` entry may carry an outline:
 `SheetShapes.rings(kind, p)` pure -> rings or throws/returns `{error: key}`; `SheetShapes.open({kind, p?, qty?}, onDone)`,
 `onDone({kind, p, rings, w, h, qty, name})`.
 - L: W, H, width of the upright leg, height of the foot, corner that is missing (4 choices, turned/mirrored).
-- U: W, H, left leg, right leg, thickness of the bottom, open side (4 choices).
+- U: overall width, length of each leg (outside, may differ), width of each leg, thickness of the bottom, open side (4 choices).
 - Triangle: three ways to measure one: base + height + apex position; three sides; right-angled with two sides.
 - Live drawing with each dimension on it; the dimension being typed is highlighted; impossible values are explained
   at the field and "Add sheet" stays off.
