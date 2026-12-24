@@ -677,6 +677,13 @@
           return hit;
         }
       }
+      // data.geoStore: no-fit polygons shared by engines made one after the other (SheetFill.createBatch); types[t].gk names a shape
+      const store = data.geoStore && types[A.t].gk && types[B.t].gk ? data.geoStore : null;
+      const name = store && [cfg.tightGrow ? 1 : 0, cfg.tolerance, cfg.partInPart ? 1 : 0, types[A.t].gk, types[B.t].gk, B.angle, B.flip ? 1 : 0].join('|');
+      if (store) {
+        const hit = store.get(name);
+        if (hit) { stats.nfpShared = (stats.nfpShared || 0) + 1; nfpCache.set(key, hit); return hit; }
+      }
       stats.nfp++;
       const Ao = A.rings[0], Bo = B.rings[0];
       res = outlineNfp(Ao, Bo);
@@ -694,6 +701,7 @@
       if (slot) slot.write(res);
       res.bb = pathsBBox(res);
       nfpCache.set(key, res);
+      if (store) store.set(name, res);
       return res;
     }
 

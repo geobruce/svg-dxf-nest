@@ -116,8 +116,8 @@
     // cfg.partners (js/partners.js): which parts fill each other's empty space; their angles and gains go to the beam filler
     const Mates = cfg.partners && cfg.tightFill ? root.Partners || (typeof require === 'function' ? require('./partners.js') : null) : null;
     // on rough outlines (they only choose; every sheet is checked on the true ones); opts.mates: a table made before
-    const rough = () => { const c = input(); Object.assign(c.cfg, { tolerance: Math.max(5, cfg.tolerance || 0), sets: false, patterns: false, snug: false }); return Core.create(c); };
-    const mates = Mates ? opts.mates || Mates.table(rough(), data, { ms: cfg.partnerMs, flush: cfg.partnerFlush }) : null;
+    const rough = () => { const c = input(); Object.assign(c.cfg, { tolerance: Math.max(5, cfg.tolerance || 0), sets: false, patterns: false, snug: false }); c.geoStore = opts.geo; return Core.create(c); };
+    const mates = Mates ? opts.mates || Mates.table(rough(), data, { ms: cfg.partnerMs, flush: cfg.partnerFlush, cache: opts.pairCache, key: opts.pairKey }) : null;
     const extra = cfg.bigAngles ? bigAngles(data, info) : mates && cfg.partnerAngles !== false ? { contact: {}, angles: Mates.angles(mates, data,
       (t) => Array.from({ length: exact.nOri[t] }, (x, o) => { const p = exact.prep(t, o); return { angle: p.angle, flip: !!p.flip }; }), cfg.partnerAngles || 8) } : null;
     if (extra) one.extraAngles = extra.angles;
@@ -126,7 +126,7 @@
     // is checked on the true outlines, so this can cost room but not validity.
     if (cfg.sheetFillTolerance) one.cfg.tolerance = cfg.sheetFillTolerance;
     // opts.clip (cfg.clipper2): Clipper2 for the no-fit polygon unions of the filling engine
-    const engine = Core.create({ ...one, labCache: opts.clip ? undefined : opts.cache, labClip: opts.clip, labLevel: cfg.sheetFillTolerance || undefined, pairProposals: !holes });
+    const engine = Core.create({ ...one, geoStore: opts.geo, labCache: opts.clip ? undefined : opts.cache, labClip: opts.clip, labLevel: cfg.sheetFillTolerance || undefined, pairProposals: !holes });
     /* cfg.tightFill (js/tight-fill.js, off): a second way to make candidates for a sheet, a beam search that judges every spot
      * by how much of the outline touches something. cfg.tightMode 'back' (default) uses it when sheets are filled again, after
      * the first layout, so the way to that layout stays as it was; 'all' uses it from the start, 'first' only there. The order
@@ -136,14 +136,15 @@
     // cfg.join: pairs that fill each other well count as one part in some runs of the beam filler (js/part-roles.js); every run
     // chooses again which ones, so no pair stays joined. The joined outlines need an engine that knows them.
     const Roles = cfg.join || cfg.roleOrder ? root.PartRoles || (typeof require === 'function' ? require('./part-roles.js') : null) : null;
+    const own = (t) => data.types[t].gk;
     const joinList = cfg.join && (cfg.rotations | 0) >= 4 && mates && Tight ? Roles.joins(engine, data, mates, { least: cfg.joinLeast }) : [];
     let beamEngine = engine;
     if (joinList.length) {
       const c = input();
       Object.assign(c.cfg, one.cfg, { sets: false });
       if (one.extraAngles) c.extraAngles = one.extraAngles;
-      for (const j of joinList) { c.types.push({ rings: j.rings, area: j.area, orient: {}, noFill: true }); c.counts.push(0); }
-      beamEngine = Core.create({ ...c, labClip: opts.clip });
+      for (const j of joinList) { c.types.push({ rings: j.rings, area: j.area, orient: {}, noFill: true, gk: opts.geo && j.members.map((m) => [own(m.t), m.angle, m.flip ? 1 : 0].join('/')).join('+') }); c.counts.push(0); }
+      beamEngine = Core.create({ ...c, geoStore: opts.geo, labClip: opts.clip });
     }
     // cfg.roleOrder: the kinds of part in the order they go on a sheet, as 'LWCRSJ'; earlier kinds are placed first
     const roles = cfg.roleOrder ? data.types.map((t) => Roles.of(t, data.sheets[queue[0]].area)) : null;
@@ -528,7 +529,7 @@
     for (const t of own.types) delete t._base; // outlines grown the other way
     Object.assign(own.cfg, { tightGrow: true, tightFill: true, tightMode: 'all', tightShare: 0.1, sizeExp: 0.7, partners: true, partnerMs: PARTNER_MS,
       edgeAlign: data.cfg.edgeAlign || angles, partnerAngles: angles && lined ? 8 : false, partnerFlush: lined ? undefined : 0, join: angles && !lined ? 1 : 0, allRotations: false, patterns: false, snug: false });
-    const search = create(Core, own, Core.create(own), queue, { seed: opts.seed, clip: opts.clip, evals: opts.evals || TIGHT_EVALS });
+    const search = create(Core, own, Core.create({ ...own, geoStore: opts.geo }), queue, { geo: opts.geo, seed: opts.seed, clip: opts.clip, evals: opts.evals || TIGHT_EVALS, pairCache: opts.pairCache, pairKey: opts.pairKey });
     if (!search) return null;
     let limit = Infinity;
     return {
@@ -599,7 +600,86 @@
     return D;
   }
 
-  const SheetFill = { create, createTight, createDriver, reason, sheetMs };
+  /* The tight search for jobs of any size (cfg.tightBatch): the densest sheets of a finished layout stay as they are, the parts of
+   * the emptiest ones (up to SMALL_JOB parts, at least two sheets) are nested again by createTight as a job of their own, and the
+   * result goes back only when the whole layout gets better. Then the next batch, chosen from the layout as it is by then.
+   * opts: {layout, seed, evals (per batch), clip}. run(n, cb) as create; every layout that cb gets was checked by core. */
+  function createBatch(Core, data, core, queue, opts) {
+    if (reason(data, queue)) return null;
+    const counts = countsOf(data), cache = new Map(), limit = opts.parts || SMALL_JOB, evals = opts.evals || 500;
+    let state = (Math.imul((opts.seed | 0) + 3, 2654435761) + 977) >>> 0, round = 0, sub = null, best = opts.layout, cur = best, idle = 0; // cur: the layout the batches are cut from
+    const random = () => (state = (Math.imul(state, 1664525) + 1013904223) >>> 0) / 4294967296;
+    // fits between two shapes, kept from batch to batch; the oldest go when it gets large
+    const geo = { map: new Map(), size: 0,
+      get(k) { return this.map.get(k); },
+      set(k, v) {
+        const n = (l) => l.reduce((s, p) => s + p.length, 8);
+        this.map.set(k, v); this.size += n(v);
+        for (const [x, y] of this.map) { if (this.size <= 1500000) break; this.map.delete(x); this.size -= n(y); }
+      } };
+    const stats = { batches: 0, wins: 0, steps: 0, parts: 0 }, seen = new Set();
+    const flat = (s) => s.placements.map((p) => ({ id: p.id, t: p.t, angle: p.angle, flip: p.flip, x: p.xi, y: p.yi }));
+    const fill = (s) => s.placements.reduce((n, p) => n + data.types[p.t].area, 0) / data.sheets[s.si].area;
+    // the emptiest sheet and, first the next emptiest, later others that chance picks with a leaning to the emptier ones
+    function choose() {
+      const order = cur.sheets.map((s, i) => ({ i, f: fill(s), n: s.placements.length })).sort((a, b) => a.f - b.f);
+      for (let tries = 0; tries < 12; tries++) {
+        const rest = order.slice(1), pick = [order[0]];
+        let n = order[0].n;
+        const most = 3 + (round + tries) % 3; // three to five sheets
+        while (rest.length && pick.length < most) {
+          const [q] = rest.splice(round + tries ? Math.floor(random() * random() * rest.length) : 0, 1);
+          if (n + q.n <= limit) { pick.push(q); n += q.n; }
+        }
+        const key = pick.map((p) => cur.sheets[p.i].placements.map((x) => x.id).sort((a, b) => a - b).join()).sort().join('|');
+        if (pick.length > 1 && (!seen.has(key) || tries === 11)) { seen.add(key); return pick.map((p) => p.i); }
+      }
+      return null;
+    }
+    function next() {
+      if (cur !== best && idle >= 6) { cur = best; idle = 0; } // the walk led nowhere
+      idle++;
+      const pick = choose();
+      if (!pick) return false;
+      const open = new Set(pick), parts = pick.flatMap((i) => cur.sheets[i].placements);
+      const types = [...new Set(parts.map((p) => p.t))].sort((a, b) => a - b), ids = types.map((t) => parts.filter((p) => p.t === t).map((p) => p.id));
+      const kinds = pick.map((i) => cur.sheets[i].si), before = cur;
+      const job = { types: types.map((t) => { const c = Object.assign({}, data.types[t]); delete c._base; c.gk = 't' + t; return c; }), sheets: data.sheets, counts: ids.map((l) => l.length), cfg: data.cfg };
+      const own = Core.create(job); // checks the batch alone; its first ids per type are 0, 1, 2 ...
+      const start = []; let k = 0;
+      for (const l of ids) { start.push(k); k += l.length; }
+      const search = createTight(Core, job, own, kinds, { seed: (opts.seed | 0) + round, evals, clip: opts.clip, geo, pairCache: cache, pairKey: (t) => types[t] });
+      round++; stats.batches++; stats.parts += parts.length;
+      if (!search) return false;
+      sub = { search, take(v, callback) {
+        const back = v.sheets.map((s) => ({ si: s.si, placements: flat(s).map((p) => Object.assign(p, { id: ids[p.t][p.id - start[p.t]], t: types[p.t] })) }));
+        const frozen = before.sheets.filter((s, i) => !open.has(i)).map((s) => ({ si: s.si, placements: flat(s) }));
+        const all = frozen.concat(back).sort((a, b) => fill(b) - fill(a));
+        const checked = core.adoptLayout(all, [], queue, { counts, anyAngle: (data.cfg.rotations | 0) >= 4 });
+        if (!checked || checked.unplaced.length) return;
+        // fuller full sheets are worth going on from, also when the last sheet is no shorter yet; best only ever gets better
+        const packed = (l) => l.sheets.reduce((n, s) => n + fill(s) * fill(s), 0);
+        if (opts.walk !== false && checked.sheets.length <= cur.sheets.length && packed(checked) > packed(cur) + 1e-3) { cur = checked; idle = 0; stats.steps++; }
+        if (!(checked.fitness < best.fitness - 1e-9)) return;
+        best = cur = checked; idle = 0; stats.wins++;
+        if (callback) callback(checked);
+      } };
+      return true;
+    }
+    return {
+      stats, cache,
+      get best() { return best; },
+      get done() { return false; },
+      set incumbent(v) { if (v && v.fitness < best.fitness) best = cur = v; }, // the batch at work goes on; it was cut from an older layout
+      run(n, callback) {
+        if (!sub && !next()) return true;
+        if (sub.search.run(n, (v) => sub.take(v, callback))) sub = null;
+        return false;
+      },
+    };
+  }
+
+  const SheetFill = { create, createBatch, createTight, createDriver, reason, sheetMs };
   root.SheetFill = SheetFill;
   if (typeof module !== 'undefined' && module.exports) module.exports = SheetFill;
 })(typeof self !== 'undefined' ? self : globalThis);

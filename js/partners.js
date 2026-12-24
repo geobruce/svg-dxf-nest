@@ -5,7 +5,8 @@
  * around both. Parallel sides and parts that fill a hollow both score. A side of the common hull can lie on a sheet edge.
  *
  *   Partners.table(core, data, opts) -> {n, gain: Float64Array(n * n) in mm2 (never below 0), pose: Map(a * n + b -> {angle, flip}),
- *     fits, done}   pose: how b lies when a lies as drawn. opts: {edges (long sides per part, 4), ms (outer stop)}
+ *     fits, done}   pose: how b lies when a lies as drawn. opts: {edges (long sides per part, 4), ms (outer stop),
+ *     cache (Map kept by the caller), key(t) (what a part type is called in it): every pair is then worked out only once}
  *   Partners.angles(table, data, orientations, max) -> {type: [deg]} angles that lay a part against its best partners
  */
 (function (root) {
@@ -39,10 +40,11 @@
     for (let a = 0; a < n; a++) for (let b = a; b < n; b++) {
       if (a === b && counts[a] < 2) continue;
       if (Date.now() > end) { T.done = false; return T; }
+      const known = o.cache && o.cache.get(o.key(a) + '|' + o.key(b));
       const A = shape(a, 0, false);
       const flush = (o.flush === undefined ? FLUSH : o.flush) * Math.min(solid[a], solid[b]);
-      let best = -flush, pose = null;
-      for (const flip of [false, true]) {
+      let best = known ? known.g : -Infinity, pose = known ? known.pose : null;
+      if (!known) for (const flip of [false, true]) {
         if (!S[+flip][b]) continue;
         const list = new Set();
         for (const e of S[0][a]) for (const f of S[+flip][b]) list.add(norm(e.d - f.d + 180));
@@ -55,7 +57,8 @@
           }
         }
       }
-      if (!pose) continue;
+      if (o.cache && !known) o.cache.set(o.key(a) + '|' + o.key(b), { g: best, pose });
+      if (!pose || !(best > -flush)) continue;
       T.gain[a * n + b] = T.gain[b * n + a] = (best + flush) / (SC * SC);
       T.pose.set(a * n + b, pose);
       // the same pair seen from b: turn both back (a mirrored pair is mirrored as a whole)
