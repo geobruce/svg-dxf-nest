@@ -278,6 +278,11 @@ function roundTrip(name, job, layout, expect) {
     const o2 = SB.outline({ rings: [cw] }, true);
     check(o2.pts.length === 4 && Geo.area(o2.pts) > 0 && Math.abs(Geo.area(o2.pts) - 1500) < 1e-6, 'outline: mirrored, clockwise, repeated points', JSON.stringify(o2.pts));
     check(o2.min[0] === -50 && o2.min[1] === 0, 'outline: min of the mirrored outline', o2.min);
+    // a drawing of true corners only (nothing to leave out) keeps its notches: 40 teeth
+    const notched = [[0, 0], [400, 0]];
+    for (let i = 39; i >= 0; i--) notched.push([i * 10 + 8, 100], [i * 10 + 6, 100], [i * 10 + 6, 40], [i * 10 + 2, 40 + (i % 3)]);
+    const o3 = SB.outline({ rings: [notched] }, false), a3 = Math.abs(Geo.area(notched));
+    check(notched.length > 60 && Math.abs(Geo.area(o3.pts)) < 1.01 * a3, 'outline: notches of a many-cornered part are filled in', (Math.abs(Geo.area(o3.pts)) / a3).toFixed(3));
   }
 
   // ---------- 6. adopt ----------

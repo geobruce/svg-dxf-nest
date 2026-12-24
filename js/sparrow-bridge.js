@@ -233,7 +233,7 @@
     return out;
   }
   /* A simpler polygon (within about SIMPLIFY_TOL) that contains the ring: Douglas-Peucker, then grown by the least amount
-   * that covers the original again (bisection), checked on the rounded result; the convex hull when that does not work out.
+   * that covers the original again (bisection), checked on the rounded result; the ring itself when that leaves no point out, the convex hull when the ring crosses itself.
    * ring: counter-clockwise, no repeated points. */
   function simplifyOutward(ring) {
     let orig = toPath(ring);
@@ -255,7 +255,10 @@
         if (pts.length >= 3 && pts.length < ring.length && uncovered(orig, [toPath(pts)]) <= 1e-5) return pts;
         d += 0.002;
       }
-    } catch (e) { /* the hull below */ }
+    } catch (e) { /* the ring itself, or the hull, below */ }
+    // nothing to leave out (a drawing of true corners only): the ring as it is; its hull would fill every notch
+    const own = ring.map((p) => [Math.round(p[0] * SC) / SC, Math.round(p[1] * SC) / SC]);
+    try { if (CL.Clipper.SimplifyPolygon(toPath(own), CL.PolyFillType.pftNonZero).length === 1) return own; } catch (e) { /* the hull */ }
     return GAh.hull(ring);
   }
   /* The outline sparrow gets for a part type: the true outer outline (x -> -x when flip), counter-clockwise, no repeated
