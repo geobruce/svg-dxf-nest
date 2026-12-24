@@ -1293,7 +1293,7 @@
     spacing: +settings.spacing || 0, margin: +settings.margin || 0, rotations: Math.max(1, settings.rotations | 0),
     trueShape: settings.trueShape, partInPart: settings.partInPart, tolerance: Math.max(0, +settings.tolerance || 0),
     placement: settings.placement, allRotations: settings.allRotations, snug: settings.snug, sets: settings.sets !== false, fillHoles: settings.fillHoles !== false, preRotate: settings.preRotate !== false, largestFirst: !!settings.largestFirst,
-    edgeAlign: !!settings.edgeAlign, edgeMatch: !!settings.edgeMatch, seedDrawn: settings.seedDrawn !== false, patterns: settings.patterns !== false, sparrow: settings.sparrow !== false, separate: settings.separate !== false, adaptive: settings.adaptive !== false,
+    edgeAlign: !!settings.edgeAlign, edgeMatch: !!settings.edgeMatch, seedDrawn: settings.seedDrawn !== false, patterns: settings.patterns !== false, sparrow: settings.sparrow !== false, pour: settings.sparrow !== false, separate: settings.separate !== false, adaptive: settings.adaptive !== false,
     sepHoles: settings.sepHoles === true, sepSmartSwap: settings.sepSmartSwap === true, sepFine: settings.sepFine === true, sepSets: settings.sepSets === true, sepGoal: settings.sepGoal === true, geometrySeed: !!settings.geometrySeed, globalRepair: !!settings.globalRepair, progressive: !!settings.progressive, clipper2: !!settings.clipper2, shareNfp: !!settings.shareNfp, persistentRepair: !!settings.persistentRepair, sheetFill: settings.sheetFill !== false,
     offcutMin: Math.max(0, +settings.offcutMin || 0),
     keepoutGap: settings.keepoutGap != null && settings.keepoutGap >= 0 ? +settings.keepoutGap : autoKeepoutGap(),
@@ -2134,14 +2134,18 @@
     A.sample(now, { fill: run.workers.filter((w) => w.fill).length, search: run.workers.filter((w) => w.busy && !w.sep && !w.fill).length, separate: run.workers.filter((w) => w.sep).length, sparrow: run.spW.filter((w) => w.busy).length });
     const work = { fill: !!run.fill && run.fill.hasWork(), separate: !!run.sep && run.sep.hasWork(run.workers), sparrow: !!run.sp && (run.sp.mode === 'single' || run.sp.waiting(run.spW)) };
     const hasLayout = sparrowCanStart();
+    // the other techniques have been quiet for a while: from then on sparrow empties the emptiest sheet with all the threads it may have
+    if (hasLayout && !run.lead && now - Math.max(run.otherAt || 0, run.t0) >= 8000) run.lead = true;
+    const lead = hasLayout && run.lead && !!run.sp && run.sp.mode === 'multi' && run.sp.pouring();
     const next = Allocator.phaseBudget(run.threads, {
       preparing: run.planPending, paired: !!run.pairUntil, hasLayout,
-      stalled: hasLayout && now - run.bestAt >= 8000, elapsedMs: now - run.t0, previous: run.budget
+      stalled: lead || (hasLayout && now - run.bestAt >= 8000), elapsedMs: now - run.t0, previous: run.budget
     });
     if (next !== run.budget) { run.budget = next; A.setTotal(next); }
     if (next === 1) work.sparrow = false;
     const T = A.update(now, work);
     run.targets = Allocator.capSparrow(Object.assign({ search: 0, separate: 0, sparrow: 0, fill: 0 }, T), Math.min(run.spMax, next - 1), work.separate);
+    if (lead && run.targets.sparrow) run.targets = Allocator.leadSparrow(run.targets, Math.min(run.spMax, next - 1));
     if (run.act) run.act.set('threads', { key: 'act.threads', params: { search: run.targets.search, separate: run.sep ? run.targets.separate : null, sparrow: run.sp ? run.targets.sparrow : null } });
     pump();
   }
@@ -2225,6 +2229,7 @@
       now: () => performance.now(),
       event: (e) => onSparrowEvent(r, e),
       maxRun: () => sparrowMaxRun(r),
+      progress: (area) => { if (run === r && r.alloc && best) r.alloc.credit('sparrow', area, best.layout.fitness, performance.now()); }, // (parts off the emptiest sheet: worth threads before the offcut shows it)
     };
   }
   // a worker is solving, or has work to start (a trivial search waits for that)
@@ -2306,6 +2311,8 @@
     }
     best = { layout, lookup: run.job.lookup, job: run.job };
     run.quietAt = run.bestAt = performance.now();
+    if (layout.by !== 'sparrow') run.otherAt = run.bestAt;
+    if (layout.sheets.length !== run.leadSheets) { run.leadSheets = layout.sheets.length; run.lead = false; } // (another number of sheets: all techniques start again)
     if (!layout.by) run.searchAt = run.bestAt; // (the normal search found it: not sparrow, not overlap and separate)
     traceBest(layout);
     drawWhenStarted(layout, run.job.lookup);
@@ -2430,7 +2437,7 @@
     if (run !== r || !r.act || !SP_ACT[e.kind]) return;
     const params = e.k >= 0 ? { sheet: e.k + 1 } : {};
     if (e.type === 'start') actLane('sp' + e.worker, { key: SP_ACT[e.kind], params });
-    else { actLane('sp' + e.worker, null); if (!e.ok && !e.improved) actNote(SP_FAIL[e.kind], params, 'fail'); }
+    else { actLane('sp' + e.worker, null); if (!e.ok && !e.improved && !(e.task && e.task.pour)) actNote(SP_FAIL[e.kind], params, 'fail'); }
   }
   // a new best layout: what changed per sheet, with the numbers the sheet labels show (sheetUse, the last sheet counts its used length)
   function actBest(layout, prev) {

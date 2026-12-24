@@ -12,6 +12,11 @@ const sum = (t) => Object.values(t).reduce((a, b) => a + b, 0);
   }
 }
 {
+  const T = { search: 4, separate: 3, fill: 1, sparrow: 2 }, l = Allocator.leadSparrow(T, 7);
+  check(l.sparrow === 7 && sum(l) === 10 && l.search === 1 && l.separate === 1 && l.fill === 1, 'the lead takes threads, every technique keeps one', JSON.stringify(l));
+  check(T.sparrow === 2 && Allocator.leadSparrow({ search: 1, separate: 0, fill: 1, sparrow: 1 }, 5).sparrow === 1, 'nothing to take: unchanged, the input too');
+}
+{
   const budget = Allocator.phaseBudget;
   check(budget(8, { preparing: true, stalled: true }) === 1, 'preparing uses one worker');
   check(budget(8, { paired: true, stalled: true }) === 1, 'paired work uses one worker');

@@ -169,6 +169,16 @@
     const sep = hasSep ? Math.ceil(over / 2) : 0;
     return Object.assign({}, T, { sparrow: max, separate: (T.separate || 0) + sep, search: (T.search || 0) + over - sep });
   }
+  // sparrow gets `max` workers, taken from the technique that has most; every one that had a thread keeps one. Returns a new object.
+  function leadSparrow(T, max) {
+    const out = Object.assign({}, T);
+    while (out.sparrow < max) {
+      const t = ['search', 'separate', 'fill'].filter((k) => out[k] > 1).sort((a, b) => out[b] - out[a])[0];
+      if (!t) break;
+      out[t]--; out.sparrow++;
+    }
+    return out;
+  }
   function phaseBudget(max, phase) {
     max = Math.max(1, max | 0);
     const p = phase || {};
@@ -183,7 +193,7 @@
     const most = touch || memory < 8 ? 2 : memory >= 8 ? 8 : 4;
     return Math.max(1, Math.min(most, Math.max(Math.min(2, cores - 1), Math.floor(cores / 2))));
   }
-  const Allocator = { capSparrow, create, defaultWorkers, maxRun, phaseBudget, HALF_LIFE, STALL, WARM, STEP_MS };
+  const Allocator = { leadSparrow, capSparrow, create, defaultWorkers, maxRun, phaseBudget, HALF_LIFE, STALL, WARM, STEP_MS };
   root.Allocator = Allocator;
   if (typeof module !== 'undefined' && module.exports) module.exports = Allocator;
 })(typeof self !== 'undefined' ? self : globalThis);

@@ -528,7 +528,7 @@
       input: { name: 'nest', strip_height: round3(F.height + 2 * F.clearance), items },
       clearance: F.clearance, length: F.length, height: F.height, alongY: F.alongY, key: !!key,
       lenOf: (sol) => sol.strip_width - 2 * F.clearance - lenCut, // used length: the outlines start and end a clearance inside the strip
-      ctx: Object.assign({ items: info, Ginv, clearance: F.clearance, length: F.length, total: job.instances.length, roots: slots.length, oris: oris.map((l) => l.map((o) => ({ angle: o.angle, flip: !!o.flip }))) }, key ? { key } : {}),
+      ctx: Object.assign({ items: info, Ginv, qa: F.qa, clearance: F.clearance, length: F.length, total: job.instances.length, roots: slots.length, oris: oris.map((l) => l.map((o) => ({ angle: o.angle, flip: !!o.flip }))) }, key ? { key } : {}),
     };
   }
 
@@ -563,6 +563,7 @@
       const th = norm360(+pl.transformation.rotation), tr = pl.transformation.translation;
       let ent = null;
       for (const e of it.angles) if (angDiff(e.theta, th) < 0.02 && (!ent || angDiff(e.theta, th) < angDiff(ent.theta, th))) ent = e;
+      if (!ent && it.free) ent = { theta: th, a: norm360(th - ctx.qa) }; // (turned freely: any angle)
       if (!ent || !tr || !isFinite(tr[0]) || !isFinite(tr[1])) return null;
       // (item point q of the part, mirrored when flip) -> strip: R(theta)(q - min) + translation, with theta the listed value
       const Ms = mul(poseOf(ent.theta, false, tr[0], tr[1]), mul([1, 0, 0, 1, -it.min[0], -it.min[1]], [it.flip ? -1 : 1, 0, 0, 1, 0, 0]));
@@ -791,6 +792,14 @@
     best.by = 'sparrow'; info.ok = true; info.adopted = 1;
     post({ type: 'sheet', result: best, merge: { k: task.k, si: task.si, ids: layout.sheets[task.k].placements.map((p) => p.id), placements: rawOf(best.sheets[best.adoptedSheet].placements), sheetQueue: msg.sheetQueue, out: [] } });
   }
+  // the items that may turn to any angle (parts without grain or limits of their own, nothing in their holes) lose their angle list
+  function freeItems(job, T) {
+    if (((job.cfg && job.cfg.rotations) | 0) < 4) return;
+    T.ctx.items.forEach((it, i) => {
+      if (!GAh.freeTurn(job.types[it.t].orient) || it.slots.some((x) => x.members.length)) return;
+      delete T.input.items[i].allowed_orientations; it.free = true;
+    });
+  }
   function solveSheet(job, core, wasm, msg, post, clock) {
     const now = clock || Date.now, t0 = now(), task = msg.task, squeeze = task.kind === 'squeeze', compress = task.kind === 'compress';
     let layout = msg.layout;
@@ -812,8 +821,9 @@
         });
         if (!fits) { info.error = 'a unit does not fit the height of the sheet'; info.ms = now() - t0; return info; }
       }
+      if (msg.free) freeItems(S.job, T);
       const F = frameOf(S.job), cur = usedLength(S.job, F, layout.sheets[task.k].placements);
-      let best = msg.bestFitness === undefined || msg.bestFitness === null ? Infinity : msg.bestFitness, shortest = Infinity, stop = false, sol = null;
+      let best = task.pour || msg.bestFitness === undefined || msg.bestFitness === null ? Infinity : msg.bestFitness, near = Infinity, shortest = Infinity, stop = false, sol = null;
       const stall = makeStall(msg.stallMs || PLAN.stallS * 1000, now); // (no shorter strip for that long: the try is over)
       wasm.run(JSON.stringify(T.input), msg.seconds, String(msg.seed), T.clearance, 'standard', (text) => {
         if (stop) return;
@@ -821,7 +831,7 @@
         if (m.type !== 'candidate') return;
         info.seen++;
         const len = T.lenOf(m.solution);
-        stall.see(len);
+        stall.see(len); if (len < near) near = len;
         if (compress) { if (len < shortest - 1e-6) { shortest = len; sol = m.solution; } return; }
         if (!(len <= (squeeze ? Math.min(T.length, cur) : T.length) + 1e-6)) return;
         info.fits++;
@@ -829,13 +839,13 @@
         shortest = len; info.tried++;
         const pl = fromSolution(m.solution, T.ctx);
         if (!pl) { reject('does not match the input'); return; }
-        const res = core.adoptSheet(layout, task.k, pl, msg.sheetQueue, { maxFitness: best, prev: layout, out: task.out });
+        const res = core.adoptSheet(layout, task.k, pl, msg.sheetQueue, { maxFitness: best, prev: layout, out: task.out, anyAngle: !!msg.free });
         if (!res) { reject(core.adoptWhy()); return; }
         best = res.fitness; res.by = 'sparrow';
         info.adopted++; info.width = len;
-        post({ type: 'sheet', result: res, merge: { k: task.k, si: task.si, ids: S.ids, placements: pl, sheetQueue: msg.sheetQueue, out: task.out || [] } });
+        post({ type: 'sheet', result: res, merge: { k: task.k, si: task.si, ids: S.ids, placements: pl, sheetQueue: msg.sheetQueue, out: task.out || [], pour: !!task.pour, free: !!msg.free } });
         if (!squeeze) { info.ok = true; stop = true; }
-      }, (reset) => { if (reset === true) { stall.reset(); return undefined; } if (!stop && stall.stalled()) stop = true; return stop; }); // (true: a phase starts, no answer; false: stop now? once set it stays true, so the later phases end at once too)
+      }, (reset) => { if (reset === true) { stall.reset(); return undefined; } if (!stop && (stall.stalled() || (task.pour && !squeeze && hopeless(now() - t0, near, T.length)))) stop = true; return stop; }); // (true: a phase starts, no answer; false: stop now? once set it stays true, so the later phases end at once too)
       if (squeeze) info.ok = info.adopted > 0;
       if (compress && sol && shortest < cur - 1e-6) { // a shorter arrangement: the working state of this sheet, not a better layout by itself
         const pl = fromSolution(sol, T.ctx), res = pl && core.adoptSheet(layout, task.k, pl, msg.sheetQueue, { prev: layout });
@@ -852,13 +862,15 @@
    * holds the same units as the base's did (same sheet, same parts, other positions maybe) is replaced by the content the run found,
    * the extras leave where they are in `cur` now. msg: {cur, merge (as posted by solveSheet), sheetQueue}. The merged layout, or null:
    * no such sheet, an extra that is now on it, the engine refuses it, or it is no better than cur. */
+  // a try that is still far too long after some seconds never got there (262 tries on the staircase, 23 of them fitted): over
+  const hopeless = (ms, len, L) => PLAN.pourCut.some(([t, x]) => ms > t && len > x * L);
   function mergeSheet(core, msg) {
     const cur = msg.cur, M = msg.merge, want = M.ids.slice().sort((a, b) => a - b).join(',');
     const order = [M.k].concat(cur.sheets.map((_, j) => j).filter((j) => j !== M.k));
     for (const j of order) {
       const sh = cur.sheets[j];
       if (!sh || sh.si !== M.si || sh.placements.map((p) => p.id).sort((a, b) => a - b).join(',') !== want) continue;
-      const res = core.adoptSheet(cur, j, M.placements, msg.sheetQueue || M.sheetQueue, { maxFitness: cur.fitness, prev: cur, out: M.out });
+      const res = core.adoptSheet(cur, j, M.placements, msg.sheetQueue || M.sheetQueue, { maxFitness: M.pour ? undefined : cur.fitness, prev: cur, out: M.out, anyAngle: !!M.free });
       if (res) res.by = 'sparrow';
       return res;
     }
@@ -1115,6 +1127,87 @@
    * 60 s (30 s is often too short to beat the nesting search), every later run lasts 120 s (sparrow takes 10, 30, 60, 120, 300 or 600 s), each with a seed of its own: base + 7919 * n for the n-th run started. */
   const QUICK_RUN = 30, FIRST_RUN = 60, NEXT_RUN = 120;
   const runSeconds = (done, index) => (done > 0 ? NEXT_RUN : index ? FIRST_RUN : QUICK_RUN);
+  // ---------- several sheets, emptying the emptiest sheet ----------
+  /* Next to the best layout the driver keeps a working layout (D.line) in which only one thing counts: less on the emptiest sheet (the
+   * donor; see unitCost). A step brings a part of the donor (or an unplaced one) onto another sheet, in most tries for one or two easier parts
+   * that leave;
+   * sparrow has a few seconds to fit them. Such a step seldom gives a better layout at once (the fitness looks at the offcut), so after
+   * every step the donor is squeezed to one side and offered as the best. Tries are drawn at random and never repeated. */
+  Object.assign(PLAN, { pourCut: [[2000, 1.2], [3000, 1.13], [5000, 1.1]], pourDens: 0.95, pourMix: 4, pourGain: 0.045 });
+  function mulberry(a) { return () => { a = (a + 0x6D2B79F5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
+  /* What a part takes from the offcut: awkward parts keep a large rectangle busy however little is left on the sheet, plain ones lie in a
+   * neat block. So a part counts half by its net area (holes' contents by theirs) and half by its smallest box. */
+  const boxOf = new WeakMap();
+  function minBox(type) {
+    let v = boxOf.get(type);
+    if (v !== undefined) return v;
+    const H = GAh.hull(type.rings[0]);
+    v = Infinity;
+    for (let i = 0; i < H.length; i++) {
+      const a = H[i], b = H[(i + 1) % H.length], l = Math.hypot(b[0] - a[0], b[1] - a[1]);
+      if (l < 1e-9) continue;
+      const cx = (b[0] - a[0]) / l, cy = (b[1] - a[1]) / l;
+      let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+      for (const p of H) { const x = p[0] * cx + p[1] * cy, y = p[1] * cx - p[0] * cy; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+      v = Math.min(v, (x1 - x0) * (y1 - y0));
+    }
+    if (!isFinite(v)) v = 0;
+    boxOf.set(type, v);
+    return v;
+  }
+  const unitCost = (job, u) => 0.5 * unitNet(job, u) + 0.5 * minBox(job.types[u.t]);
+  // the sheet that is easiest to empty: {k, eff (share of the sheet), area (its parts by unitCost, mm2)}, or null when no sheet can give or take
+  function donorOf(job, layout) {
+    let d = null;
+    if (layout.sheets.length < 2) return null;
+    const U = layoutUnits(job, layout);
+    layout.sheets.forEach((sh, k) => {
+      const rc = sheetRect(job, sh.si);
+      if (!rc) return;
+      const area = U.sheets[k].reduce((s, u) => s + unitCost(job, u), 0), eff = area / ((rc.x1 - rc.x0) * (rc.y1 - rc.y0) - zoneArea(job, sh.si));
+      if (!d || eff < d.eff) d = { k, eff, area };
+    });
+    return d;
+  }
+  // is a a step on from b: fewer parts without a place, fewer sheets, less on the emptiest sheet; then the better fitness
+  function pourBetter(job, a, b) {
+    if (!b) return true;
+    const u = (a.unplaced || []).length - (b.unplaced || []).length || a.sheets.length - b.sheets.length;
+    if (u) return u < 0;
+    const x = donorOf(job, a), y = donorOf(job, b), d = (x ? x.area : 0) - (y ? y.area : 0);
+    return Math.abs(d) > 1 ? d < 0 : a.fitness < b.fitness - 1e-9;
+  }
+  function pourTask(job, layout, mem, rnd, running) {
+    const d = donorOf(job, layout);
+    if (!d) return null;
+    const U = layoutUnits(job, layout), m = Math.max(0, +(job.cfg && job.cfg.margin) || 0), pool = U.unplaced.length ? U.unplaced : U.sheets[d.k];
+    const sq = 'psq' + sigOf(layout.sheets[d.k].si, U.sheets[d.k]);
+    if (!mem.has(sq) && U.sheets[d.k].length > 1 && U.sheets[d.k].length <= MAX_ITEMS) { mem.add(sq); return { kind: 'squeeze', pour: true, k: d.k, si: layout.sheets[d.k].si, extras: [], key: sq, sig: sq, seconds: 10 }; }
+    const to = layout.sheets.map((_, k) => k).filter((k) => k !== d.k && sheetRect(job, layout.sheets[k].si) && U.sheets[k].length && U.sheets[k].length < MAX_ITEMS);
+    if (!to.length || !pool.length) return null;
+    for (let g = 0; g < 400; g++) {
+      const k = to[Math.floor(rnd() * to.length)], sh = layout.sheets[k], rc = sheetRect(job, sh.si), units = U.sheets[k], u = pool[Math.floor(rnd() * pool.length)];
+      const A = (rc.x1 - rc.x0 - 2 * m) * (rc.y1 - rc.y0 - 2 * m) - zoneArea(job, sh.si), used = units.reduce((s, x) => s + x.area, 0);
+      let out = [];
+      if (rnd() < 0.6 || used + u.area > 0.93 * A) {
+        const loose = new Set(sh.placements.filter((p) => typeof p.gs !== 'string').map((p) => p.id)), cost = unitCost(job, u);
+        let c = units.filter((x) => x.ids.length === 1 && loose.has(x.id) && unitCost(job, x) < 0.95 * cost);
+        if (c.length) out = [c[Math.floor(rnd() * c.length)]];
+        if (out.length && rnd() < 0.35) { // (two easy ones for one awkward one)
+          c = c.filter((x) => x !== out[0] && unitCost(job, x) + unitCost(job, out[0]) < 0.95 * cost);
+          if (c.length) out.push(c[Math.floor(rnd() * c.length)]);
+        }
+      }
+      const more = u.area - out.reduce((s, x) => s + x.area, 0);
+      if (used + more > PLAN.pourDens * A || (g < 300 && more > PLAN.pourGain * A)) continue; // (small steps: larger ones hardly ever fit)
+      const free = rnd() < 0.5, key = 'p' + sh.si + ':' + units.filter((x) => !out.includes(x)).concat(u).map((x) => x.t).sort((a, b) => a - b).join(',') + (free ? 'f' : '');
+      if (mem.has(key) || running.some((r) => r.key === key)) continue;
+      mem.add(key);
+      return { kind: 'swap', pour: true, free, k, si: sh.si, extras: [u.id], out: out.map((x) => x.id), key, sig: key, seconds: 10 };
+    }
+    return null;
+  }
+
   // all angles (see listAngles): the fourth worker always, the others every third run
   const extraAngles = (done, index) => index === 3 || done % 3 === 2;
   const seedFor = (base, n) => String(base + 7919 * n);
@@ -1129,7 +1222,7 @@
    * above, multi mode with the tasks of planTasks, one per free worker (different sheets first). hooks: {best() -> {layout} of the best
    * layout that sparrow may start from, or null; offer(layout) -> true when it became the best; post(w, msg); pump() (the host's own
    * pump, it ends up in driver.pump); stop(why, quiet) (sparrow is off for this run, its threads go back to the nesting search);
-   * compact() (a layout of sparrow became the best: compact it); seed() -> the seed of the next run; trivial() (the search has nothing
+   * progress(area), optional (the working layout moved so many mm2 off the emptiest sheet); compact() (a layout of sparrow became the best: compact it); seed() -> the seed of the next run; trivial() (the search has nothing
    * more to try by itself); now() -> ms; event(e), optional and for display only (the activity panel): {type: 'start', worker, kind,
    * k, parts, task} when a worker starts a task (kind 'single' for a one-sheet run, k the sheet index or -1, parts the number of units
    * it adds), {type: 'end', worker, kind, k, parts, ok, improved} when it is over}. Workers (the host's objects) carry busy, ready, index, runs, noFit, improved, task, base, pending. */
@@ -1146,6 +1239,26 @@
     const capSec = (sec) => { const m = typeof hooks.maxRun === 'function' ? hooks.maxRun() : 0; return m > 0 ? Math.min(sec, m) : sec; };
     const D = { mode: modeOf(job).mode, plan: newPlan(), focus: null, idleSince: null, methods, strip: { runs: 0, wins: 0, fails: 0 }, lastWin: null };
     D.plan.byLast = !!methods.worst;
+    const pourOn = !!(job.cfg && job.cfg.pour) && !methods.worst, pourMem = new Set(), pourRnd = mulberry(((job.cfg && job.cfg.seed) | 0) + 1);
+    let pourNext = null; // (a task drawn by waiting() and not started yet, for the layout it was drawn for)
+    D.line = null; D.pours = { tries: 0, ok: 0 };
+    const syncLine = (b) => { if (pourBetter(job, b.layout, D.line)) D.line = b.layout; };
+    const drawPour = (b) => {
+      if (!pourOn || D.mode !== 'multi') return null;
+      syncLine(b);
+      if (!pourNext || pourNext.line !== D.line) { const task = pourTask(job, D.line, pourMem, pourRnd, running(wsAll)); pourNext = task ? { line: D.line, task } : null; }
+      return pourNext && pourNext.task;
+    };
+    // a step of the working layout: kept when it is one, and offered as the best
+    const takeLine = (w, layout) => {
+      const old = D.line;
+      if (hooks.offer(layout)) { w.improved = true; D.lastWin = hooks.now(); }
+      if (!pourBetter(job, layout, old)) return false;
+      D.line = layout;
+      const x = donorOf(job, layout), y = old && donorOf(job, old), gain = (y ? y.area : 0) - (x ? x.area : 0);
+      if (gain > 1 && old.sheets.length === layout.sheets.length) { D.pours.ok++; D.lastWin = hooks.now(); if (typeof hooks.progress === 'function') hooks.progress(gain); }
+      return true;
+    };
     const rectQueue = () => job.queue.every((si) => plainRect(job, si));
     const work = (b) => nextWork(job, b.layout, D.plan, running(wsAll), { strip: methods.strip && rectQueue() });
     let wsAll = [];
@@ -1185,6 +1298,14 @@
             hooks.post(w, { type: 'solveStrip', layout: b.layout, seconds: capSec(PLAN.stripSeconds), tries: D.strip.runs === 1 ? 0 : 1, extra: extraAngles(w.runs, w.index), seed: hooks.seed(), bestFitness: b.layout.fitness, sheetQueue: job.queue });
             continue;
           }
+          const pour = (w.index + w.runs) % PLAN.pourMix !== 0 || !methods.fill || !nextTask(job, b.layout, D.plan, running(ws)) ? drawPour(b) : null;
+          if (pour) {
+            pourNext = null; D.pours.tries++;
+            w.busy = true; w.improved = false; w.kind = 'multi'; w.task = pour; w.base = D.line; w.pending = null; D.idleSince = null;
+            emit('start', w);
+            hooks.post(w, { type: 'solveSheet', layout: D.line, task: pour, seconds: 10, stallMs: pour.kind === 'squeeze' ? 3000 : 0, free: !!pour.free, extra: true, seed: hooks.seed(), bestFitness: null, sheetQueue: job.queue });
+            continue;
+          }
           if (!methods.fill) continue;
           const task = nextTask(job, b.layout, D.plan, running(ws));
           if (!task) continue;
@@ -1195,23 +1316,25 @@
       }
       if (D.mode === 'multi' && ws.length) { // nothing to try for a while, or nothing won for a while: the threads go back to the nesting search
         if (D.lastWin === null) D.lastWin = hooks.now();
-        if (D.lastWin !== null && hooks.now() - D.lastWin > PLAN.noWinMs) { hooks.stop('no improvement for a while', true); return; }
-        if (ws.some((w) => w.busy) || (methods.worst ? !!nextWork(job, b.layout, D.plan, [], { strip: methods.strip && rectQueue() }) : (methods.fill && nextTask(job, b.layout, D.plan, [])) || stripOk())) D.idleSince = null;
+        if (D.lastWin !== null && hooks.now() - D.lastWin > PLAN.noWinMs && !drawPour(b)) { hooks.stop('no improvement for a while', true); return; }
+        if (ws.some((w) => w.busy) || (methods.worst ? !!nextWork(job, b.layout, D.plan, [], { strip: methods.strip && rectQueue() }) : (methods.fill && nextTask(job, b.layout, D.plan, [])) || stripOk() || !!drawPour(b))) D.idleSince = null;
         else if (D.idleSince === null) D.idleSince = hooks.now();
         else if (hooks.now() - D.idleSince > PLAN.idleMs) hooks.stop('nothing left to try', true);
       }
     };
+    // there is something to try on the working layout (the host gives it more threads when the other techniques are quiet)
+    D.pouring = () => { const b = hooks.best(); return !!b && !!drawPour(b); };
     // a trivial search waits while sparrow has work: a run going, or (single) its first run still to come, or (multi) a task to start
     D.waiting = (ws) => {
       if (ws.some((w) => w.busy)) return true;
       const b = hooks.best();
       if (!b) return false;
-      return D.mode === 'single' ? ws.some((w) => w.runs < 1) : methods.worst ? !!nextWork(job, b.layout, D.plan, [], { strip: methods.strip && rectQueue() }) : (methods.fill && !!nextTask(job, b.layout, D.plan, [])) || stripOk();
+      return D.mode === 'single' ? ws.some((w) => w.runs < 1) : methods.worst ? !!nextWork(job, b.layout, D.plan, [], { strip: methods.strip && rectQueue() }) : (methods.fill && !!nextTask(job, b.layout, D.plan, [])) || stripOk() || !!drawPour(b);
     };
     const end = (w, ok) => { // a task is over
       emit('end', w, { ok: !!ok, improved: !!w.improved });
       if (methods.worst && w.task) { if (w.task.kind === 'strip') { if (ok) D.strip.wins++; else D.strip.fails++; } reportWork(D.plan, w.task, ok); }
-      else if (w.task && w.task.kind === 'strip') { if (ok) { D.strip.wins++; D.strip.fails = 0; } else D.strip.fails++; } else if (w.task) reportTask(D.plan, w.task, ok);
+      else if (w.task && w.task.pour) { /* (its own memory) */ } else if (w.task && w.task.kind === 'strip') { if (ok) { D.strip.wins++; D.strip.fails = 0; } else D.strip.fails++; } else if (w.task) reportTask(D.plan, w.task, ok);
       w.busy = false; w.task = null; w.base = null; w.pending = null;
       if (w.improved) hooks.compact();
       hooks.pump();
@@ -1223,13 +1346,14 @@
       else if (m.type === 'layout') { if (hooks.offer(m.result)) { w.improved = true; D.lastWin = hooks.now(); } } // (a whole layout: no base to merge into)
       else if (m.type === 'sheet') {
         const b = hooks.best();
+        if (w.task && w.task.pour) { if (D.line === w.base) { if (takeLine(w, m.result)) w.base = D.line; } else w.pending = m; return; } // (the working layout)
         if (b && b.layout === w.base) { if (hooks.offer(m.result)) { w.improved = true; w.base = m.result; D.lastWin = hooks.now(); } } else w.pending = m; // (the best moved on: merged when the run is over)
       } else if (m.type === 'solved') {
         w.runs++;
         if (w.kind === 'multi') {
           const b = hooks.best();
           w.info = m.info;
-          if (w.pending && b) { hooks.post(w, { type: 'merge', cur: b.layout, merge: w.pending.merge, sheetQueue: job.queue }); return; }
+          if (w.pending && b) { hooks.post(w, { type: 'merge', cur: w.task && w.task.pour ? D.line : b.layout, merge: w.pending.merge, sheetQueue: job.queue }); return; }
           end(w, !!(m.info && m.info.ok));
           return;
         }
@@ -1249,6 +1373,7 @@
         hooks.pump();
       } else if (m.type === 'merged') { // the result of a task that was made for an older best layout
         const p = w.pending;
+        if (w.task && w.task.pour) { if (m.result) takeLine(w, m.result); end(w, !!m.result); return; }
         if (m.result) { if (hooks.offer(m.result)) { w.improved = true; D.lastWin = hooks.now(); } } else if (p && hooks.offer(p.result)) { w.improved = true; D.lastWin = hooks.now(); }
         end(w, !!(w.info && w.info.ok));
       } else if (m.type === 'failed') hooks.stop(m.message);
@@ -1266,7 +1391,7 @@
     rootsOf = P.fn('bridge.rootsOf', rootsOf); layoutUnits = P.fn('bridge.layoutUnits', layoutUnits); outline = P.fn('bridge.outline', outline);
     Object.assign(SparrowBridge, { toInput, fromSolution, solve, solveSheet, solveStrip, mergeSheet, rootsOf, layoutUnits, outline });
   }
-  const SparrowBridge = { _profile, poseOf, decompose, mul, angDiff, solve, solveSheet, solveGaps, applyWork, makeStall, sheetEff, rankSheets, focusTasks, swapTasks, gapsTask, nextWork, reportWork, recFor, solveStrip, pickUnits, unitReach, mergeSheet, runSeconds, extraAngles, seedFor, threadSplit, reason, modeOf, sheetRect, plainRect, zonesOf, zoneArea, buildKey, toInput, fromSolution, rectOf, frameOf, clearanceOf, outline, simplifyOutward, rootsOf, layoutUnits, newPlan, planTasks, reportTask, nextTask, createDriver, PLAN, MAX_ITEMS };
+  const SparrowBridge = { _profile, poseOf, decompose, mul, angDiff, solve, solveSheet, solveGaps, applyWork, makeStall, sheetEff, rankSheets, focusTasks, swapTasks, gapsTask, nextWork, reportWork, recFor, solveStrip, pickUnits, unitReach, mergeSheet, runSeconds, extraAngles, seedFor, threadSplit, reason, modeOf, sheetRect, plainRect, zonesOf, zoneArea, buildKey, toInput, fromSolution, rectOf, frameOf, clearanceOf, outline, simplifyOutward, rootsOf, layoutUnits, newPlan, planTasks, reportTask, nextTask, createDriver, PLAN, MAX_ITEMS, donorOf, pourBetter, pourTask, mulberry };
   root.SparrowBridge = SparrowBridge;
   if (typeof module !== 'undefined' && module.exports) module.exports = SparrowBridge;
 })(typeof self !== 'undefined' ? self : globalThis);

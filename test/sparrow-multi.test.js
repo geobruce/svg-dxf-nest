@@ -292,6 +292,37 @@ const t0 = Date.now();
     D4.mode = 'single';
     D4.onMessage(ws4, ws4[0], { type: 'solved', info: { fits: 0 } });
     check(D4.mode === 'single' && hs4.stopped && hs4.stopped[1] === true, 'driver: with one sheet and nothing unplaced it stops quietly, as before');
+    // emptying the emptiest sheet (cfg.pour): a working layout next to the best one
+    {
+      const pj = Object.assign(bridgeJob(B), { cfg: Object.assign({}, bridgeJob(B).cfg, { pour: true, rotations: 4 }) }), net = (l) => SB.donorOf(pj, l).area;
+      const st = { posts: [], offered: [], gain: 0, t: 0 }, w = { index: 1, busy: false, ready: true, runs: 0, noFit: 0, improved: false };
+      const Dp = SB.createDriver(pj, { best: () => ({ layout: L }), offer: (l) => { st.offered.push(l); return false; }, post: (x, m) => st.posts.push(m), pump: () => {}, stop: () => { st.stopped = true; }, compact: () => {}, seed: () => '1', trivial: () => false, now: () => st.t, progress: (a) => { st.gain += a; } }, { methods: { fill: true, strip: false } });
+      const d = SB.donorOf(pj, L), donorIds = new Set(L.sheets[d.k].placements.map((p) => p.id));
+      check(d && d.eff > 0, 'pour: there is a sheet to empty');
+      const mem = new Set(), rnd = SB.mulberry(1), seen = new Set(); let task, n = 0, bad = 0;
+      while ((task = SB.pourTask(pj, L, mem, rnd, [])) && n++ < 200) {
+        if (seen.has(task.key)) bad++;
+        seen.add(task.key);
+        if (task.kind === 'squeeze') { if (task.k !== d.k) bad++; continue; }
+        if (task.k === d.k || task.extras.length !== 1 || !(L.unplaced || []).concat([...donorIds]).includes(task.extras[0])) bad++;
+        if (task.out.some((id) => !L.sheets[task.k].placements.some((p) => p.id === id))) bad++;
+      }
+      check(n > 0 && n < 200 && !bad, 'pour: parts of the donor to other sheets, no try twice, and the tries end', n, bad);
+      check(!SB.pourBetter(pj, L, L) && SB.pourBetter(pj, L, null), 'pour: a layout is no step on from itself');
+      // a layout with less on the emptiest sheet and a worse fitness: refused as the best, kept as the working layout
+      const next = Object.assign({}, L, { fitness: L.fitness + 1, sheets: L.sheets.map((x, k) => (k === d.k ? Object.assign({}, x, { placements: x.placements.slice(1) }) : k === (d.k ? 0 : 1) ? Object.assign({}, x, { placements: x.placements.concat(L.sheets[d.k].placements[0]) }) : x)) });
+      if (L.sheets[d.k].placements.length > 1 && net(next) < net(L)) {
+        Dp.pump([w]);
+        check(st.posts.length === 1 && st.posts[0].task.pour && st.posts[0].layout === L, 'pour: a try on the working layout');
+        Dp.onMessage([w], w, { type: 'sheet', result: next, merge: {} });
+        check(Dp.line === next && st.offered.length === 1 && st.gain > 0, 'pour: a step is kept although the best refuses it');
+        Dp.onMessage([w], w, { type: 'solved', info: { ok: true } });
+        Dp.pump([w]);
+        check(!w.busy || !w.task.pour || w.base === next, 'pour: the next try goes on from the working layout');
+      } else check(false, 'pour: the test layout does not fit the test');
+      const off = SB.createDriver(bridgeJob(B), { best: () => ({ layout: L }), offer: () => true, post: () => {}, pump: () => {}, stop: () => {}, compact: () => {}, seed: () => '1', trivial: () => false, now: () => 0 }, { methods: { fill: true, strip: false } });
+      check(off.pouring() === false, 'pour: off without cfg.pour');
+    }
     // scheduling: with both methods the first workers start with the strip method, the others fill; with 'fill' only none does
     {
       const mk = (methods) => { const st = { posts: [], t: 0 }; const wsx = [0, 1, 2, 3].map((i) => ({ index: i, busy: false, ready: true, runs: 0, noFit: 0, kind: null, improved: false }));
