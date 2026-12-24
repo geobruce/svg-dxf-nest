@@ -74,3 +74,17 @@ for (const [name, cfg, orient, ok] of [['2 rotations', { rotations: 2 }, {}, (p)
   assert(order.indexOf('part-roles.js') > order.indexOf('ga.js') && order.indexOf('part-roles.js') < order.indexOf('tight-fill.js'), 'worker load order');
   console.log('joined pairs: clear at every turn, loaded in time');
 }
+{ // the shared store of fits (cfg.fitStore) only saves time: the same layouts, also when it is so small that it keeps dropping
+  for (const seed of [1, 3]) {
+    const all = [{ fitStore: false }, {}, { fitStorePoints: 300 }].map((c) => run(job(c), seed, 300).map((v) => v.fitness));
+    assert(all[0].length); assert.deepStrictEqual(all[1], all[0]); assert.deepStrictEqual(all[2], all[0]);
+  }
+  console.log('shared fits: same layouts');
+}
+{ // batches (SheetFill.createBatch, not used by the app): frozen sheets stay, every part once, never worse
+  const data = job({ sheetFill: true }), core = Core.create(structuredClone(data)), first = run(data, 1, 60)[0];
+  const B = Fill.createBatch(Core, data, core, data.queue, { layout: first, seed: 0, evals: 60 });
+  for (let i = 0; i < 12; i++) B.run(20);
+  assert(B.best.fitness <= first.fitness && Bench.validate(data, B.best, 0.01).ok && !B.best.unplaced.length);
+  console.log('batches: valid, not worse,', B.stats.batches, 'batches');
+}

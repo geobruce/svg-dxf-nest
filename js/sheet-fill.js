@@ -31,6 +31,42 @@
     return Math.max(2, 8 + 0.4 * parts + 0.004 * verts);
   };
 
+  /* No-fit polygons shared by all engines of a search (nest-core.js, data.geoStore). They differ in how they search, not in
+   * the shapes, and worked out most fits two or three times. The oldest go when it gets large (counted in points). */
+  function fitStore(limit) {
+    const map = new Map(), most = limit || 6000000; // points, 8 bytes each: at most about 50 MB, and the names of the fits
+    let size = 0;
+    return {
+      get(k) {
+        const d = map.get(k);
+        if (!d) return undefined;
+        const out = new Array(d[0]), bb = { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity };
+        for (let r = 0, i = 1; r < out.length; r++) {
+          const ring = out[r] = new Array(d[i++]);
+          for (let q = 0; q < ring.length; q++) {
+            const X = d[i++], Y = d[i++];
+            if (X < bb.minX) bb.minX = X; if (X > bb.maxX) bb.maxX = X;
+            if (Y < bb.minY) bb.minY = Y; if (Y > bb.maxY) bb.maxY = Y;
+            ring[q] = { X, Y };
+          }
+        }
+        out.bb = bb;
+        return out;
+      },
+      set(k, v) {
+        let n = 1;
+        for (const p of v) n += 1 + 2 * p.length;
+        const d = new Int32Array(n);
+        let i = 0;
+        d[i++] = v.length;
+        for (const p of v) { d[i++] = p.length; for (const q of p) { if ((q.X | 0) !== q.X || (q.Y | 0) !== q.Y) return; d[i++] = q.X; d[i++] = q.Y; } }
+        if (map.has(k)) size -= map.get(k).length / 2;
+        map.set(k, d); size += n / 2;
+        for (const [x, y] of map) { if (size <= most) break; map.delete(x); size -= y.length / 2; }
+      },
+    };
+  }
+
   /* cfg.bigAngles: more angles for the largest awkward parts that may turn freely (about one part in eight by area times the
    * empty share of its smallest box): angles that lay a long side of the part's hull along a sheet edge or against a long side
    * of another such part, then a 5 degree grid. {type: [deg], contact: {type: n of them that are contact angles}} */
@@ -87,9 +123,11 @@
     opts = opts || {};
     if (reason(data, queue)) return null;
     const cfg = data.cfg, counts = countsOf(data);
+    const geo = opts.geo || (cfg.fitStore === false ? undefined : fitStore(cfg.fitStorePoints));
     const input = () => {
       const c = structuredClone({ types: data.types, sheets: data.sheets, counts, cfg });
-      for (const t of c.types) delete t._base;
+      c.types.forEach((t, i) => { delete t._base; if (geo && !t.gk) t.gk = 't' + i; });
+      if (geo) c.geoStore = geo;
       return c;
     };
     // Pairs (the sets engine) help to fill one sheet; with parts in holes the set plan of every new pool would cost too much.
@@ -116,7 +154,7 @@
     // cfg.partners (js/partners.js): which parts fill each other's empty space; their angles and gains go to the beam filler
     const Mates = cfg.partners && cfg.tightFill ? root.Partners || (typeof require === 'function' ? require('./partners.js') : null) : null;
     // on rough outlines (they only choose; every sheet is checked on the true ones); opts.mates: a table made before
-    const rough = () => { const c = input(); Object.assign(c.cfg, { tolerance: Math.max(5, cfg.tolerance || 0), sets: false, patterns: false, snug: false }); c.geoStore = opts.geo; return Core.create(c); };
+    const rough = () => { const c = input(); Object.assign(c.cfg, { tolerance: Math.max(5, cfg.tolerance || 0), sets: false, patterns: false, snug: false }); return Core.create(c); };
     const mates = Mates ? opts.mates || Mates.table(rough(), data, { ms: cfg.partnerMs, flush: cfg.partnerFlush, cache: opts.pairCache, key: opts.pairKey }) : null;
     const extra = cfg.bigAngles ? bigAngles(data, info) : mates && cfg.partnerAngles !== false ? { contact: {}, angles: Mates.angles(mates, data,
       (t) => Array.from({ length: exact.nOri[t] }, (x, o) => { const p = exact.prep(t, o); return { angle: p.angle, flip: !!p.flip }; }), cfg.partnerAngles || 8) } : null;
@@ -126,7 +164,7 @@
     // is checked on the true outlines, so this can cost room but not validity.
     if (cfg.sheetFillTolerance) one.cfg.tolerance = cfg.sheetFillTolerance;
     // opts.clip (cfg.clipper2): Clipper2 for the no-fit polygon unions of the filling engine
-    const engine = Core.create({ ...one, geoStore: opts.geo, labCache: opts.clip ? undefined : opts.cache, labClip: opts.clip, labLevel: cfg.sheetFillTolerance || undefined, pairProposals: !holes });
+    const engine = Core.create({ ...one, geoStore: geo, labCache: opts.clip ? undefined : opts.cache, labClip: opts.clip, labLevel: cfg.sheetFillTolerance || undefined, pairProposals: !holes });
     /* cfg.tightFill (js/tight-fill.js, off): a second way to make candidates for a sheet, a beam search that judges every spot
      * by how much of the outline touches something. cfg.tightMode 'back' (default) uses it when sheets are filled again, after
      * the first layout, so the way to that layout stays as it was; 'all' uses it from the start, 'first' only there. The order
@@ -136,15 +174,14 @@
     // cfg.join: pairs that fill each other well count as one part in some runs of the beam filler (js/part-roles.js); every run
     // chooses again which ones, so no pair stays joined. The joined outlines need an engine that knows them.
     const Roles = cfg.join || cfg.roleOrder ? root.PartRoles || (typeof require === 'function' ? require('./part-roles.js') : null) : null;
-    const own = (t) => data.types[t].gk;
     const joinList = cfg.join && (cfg.rotations | 0) >= 4 && mates && Tight ? Roles.joins(engine, data, mates, { least: cfg.joinLeast }) : [];
     let beamEngine = engine;
     if (joinList.length) {
       const c = input();
       Object.assign(c.cfg, one.cfg, { sets: false });
       if (one.extraAngles) c.extraAngles = one.extraAngles;
-      for (const j of joinList) { c.types.push({ rings: j.rings, area: j.area, orient: {}, noFill: true, gk: opts.geo && j.members.map((m) => [own(m.t), m.angle, m.flip ? 1 : 0].join('/')).join('+') }); c.counts.push(0); }
-      beamEngine = Core.create({ ...c, geoStore: opts.geo, labClip: opts.clip });
+      for (const j of joinList) { c.types.push({ rings: j.rings, area: j.area, orient: {}, noFill: true, gk: j.members.map((m) => ['j' + (data.types[m.t].gk || 't' + m.t), m.angle, m.flip ? 1 : 0].join('/')).join('+') }); c.counts.push(0); }
+      beamEngine = Core.create({ ...c, geoStore: geo, labClip: opts.clip });
     }
     // cfg.roleOrder: the kinds of part in the order they go on a sheet, as 'LWCRSJ'; earlier kinds are placed first
     const roles = cfg.roleOrder ? data.types.map((t) => Roles.of(t, data.sheets[queue[0]].area)) : null;
@@ -529,7 +566,9 @@
     for (const t of own.types) delete t._base; // outlines grown the other way
     Object.assign(own.cfg, { tightGrow: true, tightFill: true, tightMode: 'all', tightShare: 0.1, sizeExp: 0.7, partners: true, partnerMs: PARTNER_MS,
       edgeAlign: data.cfg.edgeAlign || angles, partnerAngles: angles && lined ? 8 : false, partnerFlush: lined ? undefined : 0, join: angles && !lined ? 1 : 0, allRotations: false, patterns: false, snug: false });
-    const search = create(Core, own, Core.create({ ...own, geoStore: opts.geo }), queue, { geo: opts.geo, seed: opts.seed, clip: opts.clip, evals: opts.evals || TIGHT_EVALS, pairCache: opts.pairCache, pairKey: opts.pairKey });
+    const geo = opts.geo || (own.cfg.fitStore === false ? undefined : fitStore(own.cfg.fitStorePoints));
+    if (geo) own.types.forEach((t, i) => { if (!t.gk) t.gk = 't' + i; });
+    const search = create(Core, own, Core.create({ ...own, geoStore: geo }), queue, { geo, seed: opts.seed, clip: opts.clip, evals: opts.evals || TIGHT_EVALS, pairCache: opts.pairCache, pairKey: opts.pairKey });
     if (!search) return null;
     let limit = Infinity;
     return {
@@ -609,14 +648,7 @@
     const counts = countsOf(data), cache = new Map(), limit = opts.parts || SMALL_JOB, evals = opts.evals || 500;
     let state = (Math.imul((opts.seed | 0) + 3, 2654435761) + 977) >>> 0, round = 0, sub = null, best = opts.layout, cur = best, idle = 0; // cur: the layout the batches are cut from
     const random = () => (state = (Math.imul(state, 1664525) + 1013904223) >>> 0) / 4294967296;
-    // fits between two shapes, kept from batch to batch; the oldest go when it gets large
-    const geo = { map: new Map(), size: 0,
-      get(k) { return this.map.get(k); },
-      set(k, v) {
-        const n = (l) => l.reduce((s, p) => s + p.length, 8);
-        this.map.set(k, v); this.size += n(v);
-        for (const [x, y] of this.map) { if (this.size <= 1500000) break; this.map.delete(x); this.size -= n(y); }
-      } };
+    const geo = fitStore(); // kept from batch to batch
     const stats = { batches: 0, wins: 0, steps: 0, parts: 0 }, seen = new Set();
     const flat = (s) => s.placements.map((p) => ({ id: p.id, t: p.t, angle: p.angle, flip: p.flip, x: p.xi, y: p.yi }));
     const fill = (s) => s.placements.reduce((n, p) => n + data.types[p.t].area, 0) / data.sheets[s.si].area;
