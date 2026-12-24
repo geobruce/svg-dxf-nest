@@ -1252,7 +1252,9 @@
     const cfg = jobCfg();
     // gravity along the long side of the first sheet: a tall sheet packs to the top, a wide (or square) one to the left
     if (cfg.placement === 'auto') cfg.placement = sheetDefs[0].h > sheetDefs[0].w ? 'gravity-y' : 'gravity';
-    const types = partItems.map((it) => { const t = { rings: [it.outer].concat(it.holes), area: it.area }; const o = jobOrient(it, opts && opts.noFit); if (o) t.orient = o; if (it.noFill) t.noFill = true; return t; });
+    // holes in which no part fits only cost time: the engine gets those parts without them
+    const outlines = Shapes.usefulHoles(partItems.map((it) => [it.outer].concat(it.holes)), cfg.spacing, Math.max(...sheetDefs.map((s) => s.area)));
+    const types = partItems.map((it, i) => { const t = { rings: outlines[i], area: it.area }; const o = jobOrient(it, opts && opts.noFit); if (o) t.orient = o; if (it.noFill) t.noFill = true; return t; });
     const sheets = sheetDefs.map((s) => { const o = { rings: s.rings, area: s.area, bbW: s.w, bbH: s.h }; if (s.grain != null) o.grain = s.grain; if (s.keepouts.length) o.keepouts = s.keepouts; return o; });
     const queue = [];
     sheetDefs.forEach((s, i) => { for (let k = 0; k < s.qty; k++) queue.push(i); });

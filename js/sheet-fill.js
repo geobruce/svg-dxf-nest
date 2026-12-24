@@ -67,6 +67,17 @@
     };
   }
 
+  // names for the shapes in that store; parts drawn alike share one
+  function nameShapes(types) {
+    const seen = new Map();
+    types.forEach((t, i) => {
+      if (t.gk) return;
+      const k = JSON.stringify([t.rings, !!t.noFill]);
+      if (!seen.has(k)) seen.set(k, 't' + i);
+      t.gk = seen.get(k);
+    });
+  }
+
   /* cfg.bigAngles: more angles for the largest awkward parts that may turn freely (about one part in eight by area times the
    * empty share of its smallest box): angles that lay a long side of the part's hull along a sheet edge or against a long side
    * of another such part, then a 5 degree grid. {type: [deg], contact: {type: n of them that are contact angles}} */
@@ -123,11 +134,14 @@
     opts = opts || {};
     if (reason(data, queue)) return null;
     const cfg = data.cfg, counts = countsOf(data);
+    const hollow = data.types.some((t) => t.rings.length > 1);
     const geo = opts.geo || (cfg.fitStore === false ? undefined : fitStore(cfg.fitStorePoints));
     const input = () => {
       const c = structuredClone({ types: data.types, sheets: data.sheets, counts, cfg });
-      c.types.forEach((t, i) => { delete t._base; if (geo && !t.gk) t.gk = 't' + i; });
+      for (const t of c.types) delete t._base;
+      if (geo) nameShapes(c.types);
       if (geo) c.geoStore = geo;
+      if (!hollow) c.cfg.partInPart = false; // no part has a hole: the closed gaps inside a pair are not worth keeping either
       return c;
     };
     // Pairs (the sets engine) help to fill one sheet; with parts in holes the set plan of every new pool would cost too much.
@@ -180,7 +194,7 @@
       const c = input();
       Object.assign(c.cfg, one.cfg, { sets: false });
       if (one.extraAngles) c.extraAngles = one.extraAngles;
-      for (const j of joinList) { c.types.push({ rings: j.rings, area: j.area, orient: {}, noFill: true, gk: j.members.map((m) => ['j' + (data.types[m.t].gk || 't' + m.t), m.angle, m.flip ? 1 : 0].join('/')).join('+') }); c.counts.push(0); }
+      for (const j of joinList) { c.types.push({ rings: j.rings, area: j.area, orient: {}, noFill: true, gk: j.members.map((m) => ['j' + one.types[m.t].gk, m.angle, m.flip ? 1 : 0].join('/')).join('+') }); c.counts.push(0); }
       beamEngine = Core.create({ ...c, geoStore: geo, labClip: opts.clip });
     }
     // cfg.roleOrder: the kinds of part in the order they go on a sheet, as 'LWCRSJ'; earlier kinds are placed first
@@ -567,7 +581,8 @@
     Object.assign(own.cfg, { tightGrow: true, tightFill: true, tightMode: 'all', tightShare: 0.1, sizeExp: 0.7, partners: true, partnerMs: PARTNER_MS,
       edgeAlign: data.cfg.edgeAlign || angles, partnerAngles: angles && lined ? 8 : false, partnerFlush: lined ? undefined : 0, join: angles && !lined ? 1 : 0, allRotations: false, patterns: false, snug: false });
     const geo = opts.geo || (own.cfg.fitStore === false ? undefined : fitStore(own.cfg.fitStorePoints));
-    if (geo) own.types.forEach((t, i) => { if (!t.gk) t.gk = 't' + i; });
+    if (geo) nameShapes(own.types);
+    if (!own.types.some((t) => t.rings.length > 1)) own.cfg.partInPart = false;
     const search = create(Core, own, Core.create({ ...own, geoStore: geo }), queue, { geo, seed: opts.seed, clip: opts.clip, evals: opts.evals || TIGHT_EVALS, pairCache: opts.pairCache, pairKey: opts.pairKey });
     if (!search) return null;
     let limit = Infinity;

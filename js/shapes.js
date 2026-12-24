@@ -354,6 +354,43 @@
     return out;
   }
 
-  root.Shapes = { buildParts, joinOpen, mergeIdentical, classify, signature, dedupeRing, isRect };
+  // smallest width over all directions, largest distance between two points, and the area of a ring
+  function measure(ring) {
+    const p = ring.slice().sort((a, b) => a[0] - b[0] || a[1] - b[1]), half = (list) => {
+      const h = [];
+      for (const q of list) {
+        while (h.length > 1 && (h[h.length - 1][0] - h[h.length - 2][0]) * (q[1] - h[h.length - 2][1]) - (h[h.length - 1][1] - h[h.length - 2][1]) * (q[0] - h[h.length - 2][0]) <= 0) h.pop();
+        h.push(q);
+      }
+      h.pop();
+      return h;
+    };
+    const h = half(p).concat(half(p.slice().reverse()));
+    let width = Infinity, reach = 0, area = 0;
+    h.forEach((a, i) => {
+      const b = h[(i + 1) % h.length], l = Math.hypot(b[0] - a[0], b[1] - a[1]);
+      let far = 0;
+      for (const q of h) { reach = Math.max(reach, Math.hypot(q[0] - a[0], q[1] - a[1])); if (l) far = Math.max(far, Math.abs((b[0] - a[0]) * (q[1] - a[1]) - (b[1] - a[1]) * (q[0] - a[0])) / l); }
+      if (l) width = Math.min(width, far);
+    });
+    ring.forEach((a, i) => { const b = ring[(i + 1) % ring.length]; area += a[0] * b[1] - b[0] * a[1]; });
+    return { width: h.length > 2 ? width : 0, reach, area: Math.abs(area) / 2 };
+  }
+  /* The holes that matter for nesting: those in which some part of the job could lie with the spacing around it. The others are
+   * left out of the outline the engine works with (the part counts as solid there); drawing and export keep every hole. Only
+   * what can never fit is left out: a part fits a hole only when its area, smallest width and reach do. Parts under a ten
+   * thousandth of the sheet do not count: scraps in a drawing (a line of 1 x 4 mm) would keep every screw hole.
+   *   outlines: rings per part [outer, ...holes]; returns the same with fewer holes (unchanged entries are the same array) */
+  function usefulHoles(outlines, spacing, sheetArea) {
+    if (!outlines.some((r) => r.length > 1)) return outlines;
+    const parts = outlines.map((r) => measure(r[0])).filter((m) => m.area >= 1e-4 * sheetArea);
+    const gap = 2 * Math.max(0, spacing) - 1e-6;
+    return outlines.map((rings) => {
+      const keep = rings.filter((r, i) => { if (!i) return true; const h = measure(r); return parts.some((p) => p.area <= h.area && p.width + gap <= h.width && p.reach + gap <= h.reach); });
+      return keep.length === rings.length ? rings : keep;
+    });
+  }
+
+  root.Shapes = { usefulHoles, buildParts, joinOpen, mergeIdentical, classify, signature, dedupeRing, isRect };
   if (typeof module !== 'undefined' && module.exports) module.exports = root.Shapes;
 })(typeof self !== 'undefined' ? self : globalThis);
