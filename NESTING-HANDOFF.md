@@ -228,3 +228,10 @@ One node worker, 7000 evaluations; live: seeds 0-4 all on 9 sheets, mean fitness
 - One search of 14000 evaluations is worse than 7000: 10 sheets in 2 of 5 seeds. Several shorter searches are better.
 - cfg.anneal (now and then on from a worse order, Qin et al. 2021): 10 sheets in 1, 3 and 2 of 5 seeds (0.003, 0.01, 0.03), no better scores.
 - Read: Bennell & Oliveira 2008 (parts), Qin 2021, Sato 2019 (GPU overlap map: up to 12x on a fine grid, slower on a coarse one, never tested in a whole nesting), Babu & Babu 1999 (a strip only counts when it is large enough: the source of offcutMin).
+
+## 2026-12-24 three more papers, and one check (Claude)
+
+- Abeysooriya thesis, Southampton 2017 (chapters 4 and 7 read): Jostle for several sheets. Free rotation by angle tuning: a part is placed at one of 4 angles, then turned so that its edges lie flat on what it touches; the best stays. Better than 4 angles in nearly all cases, except on puzzles. Placement by maximum use of the convex hull or minimum length beats bottom-left. Joining neighbours whose union is convex and releasing them at a kick was best on puzzles, not on ordinary sets. Mixed sheet sizes save material against one size.
+- Elkeran 2013 (one strip): joins pairs by how far they fill each other's hollows plus how full their common hull is (our partner table is close to it); of 15 sets 7 were best with 5 to 40% of the parts paired, 8 with none. Then overlap minimisation, as sparrow does.
+- Mundim 2018: many random orders, several placement directions (we have that). 1020 bin sets; bigger gain from a finer grid than from anything else.
+- Check: may parts of the emptiest sheet go onto the fuller ones when they are turned flat against a neighbour? Staircase, 5 finished layouts, 343 part/sheet pairs, up to 90 angles each, exact spacing: one fits (a part of 3.1%), with the listed angles none. So turning afterwards gains nothing; angle tuning has to happen while a sheet is built (not tried; the static partner angles gave no gain on the staircase).
