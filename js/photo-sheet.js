@@ -836,9 +836,9 @@
     return row(e1, scale).concat(row(e2, scale), row(n, 1));
   }
   const inFront = (H, pts) => pts.every((p) => H[6] * p[0] + H[7] * p[1] + H[8] > 0.15);
-  function levenberg(x, residuals) {
+  function levenberg(x, residuals, most) {
     let r = residuals(x), cost = r.reduce((s, v) => s + v * v, 0), damp = 1e-3;
-    for (let it = 0; it < 60; it++) {
+    for (let it = 0; it < (most || 60); it++) {
       const J = x.map((_, j) => { const y = x.slice(); y[j] += 1e-6; return residuals(y).map((v, i) => (v - r[i]) / 1e-6); });
       const A = J.map((ji) => J.map((jk) => ji.reduce((s, v, i) => s + v * jk[i], 0))), g = J.map((ji) => -ji.reduce((s, v, i) => s + v * r[i], 0));
       for (let i = 0; i < x.length; i++) A[i][i] = A[i][i] * (1 + damp) + damp * 1e-6;
@@ -937,6 +937,341 @@
     return r;
   }
 
+  /* ---------- bank cards as reference ----------
+   * Any card of the bank card format (ISO/IEC 7810 ID-1: 85.60 x 53.98 mm). The corners are round, so a card is
+   * located by its four sides; its corners are where those sides would meet. */
+  const CARD = { w: 85.6, h: 53.98 };
+  const meet = (l, m) => { // lines {p, d}
+    const det = l.d[0] * m.d[1] - l.d[1] * m.d[0];
+    if (Math.abs(det) < 1e-6) return null;
+    const t = ((m.p[0] - l.p[0]) * m.d[1] - (m.p[1] - l.p[1]) * m.d[0]) / det;
+    return [l.p[0] + t * l.d[0], l.p[1] + t * l.d[1]];
+  };
+  // colour at a fractional place of {width, height, data: RGBA}
+  function sampler(img) {
+    const { width: w, height: h, data: d } = img;
+    return (x, y, out) => {
+      x = Math.min(w - 1.001, Math.max(0, x)); y = Math.min(h - 1.001, Math.max(0, y));
+      const i = Math.floor(x), j = Math.floor(y), u = x - i, v = y - j, o = (j * w + i) * 4;
+      for (let c = 0; c < 3; c++) out[c] = (d[o + c] * (1 - u) + d[o + 4 + c] * u) * (1 - v) + (d[o + w * 4 + c] * (1 - u) + d[o + w * 4 + 4 + c] * u) * v;
+      return out;
+    };
+  }
+  /* Moves the sides of a roughly right quad onto the edges in the picture: the strongest colour steps across each
+   * side, then the line most of them lie on. -> {quad, support: worst share of a side that has an edge} or null.
+   * With several: also sides, for each side up to that many lines {p, d, rel: how strong beside the best one}. */
+  function refineQuad(img, quad, band, several) {
+    const at = sampler(img), lines = [], sides = [];
+    let support = 1;
+    for (let s = 0; s < 4; s++) {
+      const a = quad[s], b = quad[(s + 1) % 4], L = len(a, b);
+      if (L < 8) return null;
+      const d = [(b[0] - a[0]) / L, (b[1] - a[1]) / L], n = [-d[1], d[0]], count = Math.max(16, Math.min(60, Math.round(L * 0.7)));
+      const step = 0.5, m = Math.ceil(band / step) + 2, marks = [], c0 = [0, 0, 0], sum = new Float64Array((2 * m + 1) * 3);
+      for (let k = 0; k < count; k++) {
+        const t = L * (0.11 + 0.78 * k / (count - 1));
+        sum.fill(0);
+        for (const along of [-1, 0, 1]) for (let i = -m; i <= m; i++) {
+          at(a[0] + d[0] * (t + along) + n[0] * i * step, a[1] + d[1] * (t + along) + n[1] * i * step, c0);
+          for (let c = 0; c < 3; c++) sum[(i + m) * 3 + c] += c0[c] / 3;
+        }
+        const g = [];
+        for (let i = 2; i < 2 * m - 1; i++) { let v = 0; for (let c = 0; c < 3; c++) v += (sum[(i + 2) * 3 + c] - sum[(i - 2) * 3 + c]) ** 2; g.push(Math.sqrt(v)); }
+        const peaks = [];
+        for (let i = 1; i < g.length - 1; i++) if (g[i] > 9 && g[i] >= g[i - 1] && g[i] > g[i + 1]) {
+          const q = g[i - 1] - 2 * g[i] + g[i + 1], o = q ? 0.5 * (g[i - 1] - g[i + 1]) / q : 0;
+          peaks.push({ t, o: (i + 2 + o - m) * step, g: g[i], k });
+        }
+        peaks.sort((p, q) => q.g - p.g);
+        for (const p of peaks.slice(0, several ? 5 : 3)) { p.w = p.g / (p.g + 25); marks.push(p); }
+      }
+      // the line o = u + v t that most samples agree with; then the next one without those samples
+      const tol = Math.max(0.7, L * 0.006), slope = Math.min(0.2, 2.2 * band / L), found = [];
+      let left = marks;
+      for (let round = 0; round < (several || 1); round++) {
+        let best = null;
+        for (let i = 0; i < left.length; i++) for (let j = i + 1; j < left.length; j++) {
+          const p = left[i], q = left[j];
+          if (q.k - p.k < count / 3) continue;
+          const v = (q.o - p.o) / (q.t - p.t), u = p.o - v * p.t;
+          if (Math.abs(v) > slope || Math.abs(u + v * L / 2) > band) continue;
+          let score = 0, last = -1;
+          for (const r of left) if (r.k !== last && Math.abs(r.o - u - v * r.t) < tol) { score += r.w; last = r.k; }
+          if (!best || score > best.score) best = { u, v, score };
+        }
+        if (!best || (found.length && best.score < 0.5 * found[0].score)) break;
+        let fine = true;
+        for (let it = 0; it < 3 && fine; it++) { // least squares through the samples on it
+          let w = 0, x = 0, y = 0, xx = 0, xy = 0;
+          const seen = new Set();
+          for (const r of left) if (Math.abs(r.o - best.u - best.v * r.t) < tol) { seen.add(r.k); w += r.w; x += r.w * r.t; y += r.w * r.o; xx += r.w * r.t * r.t; xy += r.w * r.t * r.o; }
+          const det = w * xx - x * x;
+          if (seen.size < 5 || !(det > 0)) { fine = false; break; }
+          best.v = (w * xy - x * y) / det; best.u = (y - best.v * x) / w; best.n = seen.size;
+        }
+        if (!fine) break;
+        found.push(best);
+        left = left.filter((r) => Math.abs(r.o - best.u - best.v * r.t) >= 1.5 * tol);
+      }
+      if (!found.length) return null;
+      support = Math.min(support, found[0].n / count);
+      sides.push(found.map((l) => ({ p: [a[0] + n[0] * l.u, a[1] + n[1] * l.u], d: [d[0] + n[0] * l.v, d[1] + n[1] * l.v], rel: l.score / found[0].score })));
+      lines.push(sides[s][0]);
+    }
+    const out = [0, 1, 2, 3].map((i) => meet(lines[(i + 3) % 4], lines[i]));
+    return out.every(Boolean) && quadOk(out) ? { quad: out, support, sides } : null;
+  }
+  /* The card around a tapped place: straight edges in a window around it, and the four of them that look most like
+   * a card with the tap near its middle. Tried at several sizes. Print, wood grain or a shadow may run beside a
+   * side, so with the focal length f given, other readings come along as alts [{quad, pen}], best first: those that
+   * a card can look like. pickCards chooses between them once there are more cards.
+   * -> {quad, support, score, alts} or null */
+  function findCard(img, tap, f) {
+    let best = null;
+    const good = [], N = 200, at = sampler(img), diag = Math.max(img.width, img.height), c3 = [0, 0, 0];
+    for (const R of [0.025, 0.04, 0.065, 0.1, 0.16, 0.26].map((k) => k * diag)) {
+      const z = 2 * R / N, sub = Math.max(1, Math.min(4, Math.round(z)));
+      if (z < 0.25) continue;
+      const px = new Float32Array(N * N * 3);
+      for (let y = 0, o = 0; y < N; y++) for (let x = 0; x < N; x++, o += 3) for (let j = 0; j < sub; j++) for (let i = 0; i < sub; i++) {
+        at(tap[0] - R + (x + (i + 0.5) / sub) * z - 0.5, tap[1] - R + (y + (j + 0.5) / sub) * z - 0.5, c3);
+        for (let c = 0; c < 3; c++) px[o + c] += c3[c] / (sub * sub);
+      }
+      const mag = new Float32Array(N * N), ang = new Float32Array(N * N), edge = new Uint8Array(N * N);
+      for (let y = 1; y < N - 1; y++) for (let x = 1; x < N - 1; x++) {
+        let xx = 0, yy = 0, xy = 0;
+        for (let c = 0; c < 3; c++) {
+          const v = (i, j) => px[((y + j) * N + x + i) * 3 + c];
+          const gx = (v(1, -1) + 2 * v(1, 0) + v(1, 1) - v(-1, -1) - 2 * v(-1, 0) - v(-1, 1)) / 8, gy = (v(-1, 1) + 2 * v(0, 1) + v(1, 1) - v(-1, -1) - 2 * v(0, -1) - v(1, -1)) / 8;
+          xx += gx * gx; yy += gy * gy; xy += gx * gy;
+        }
+        mag[y * N + x] = Math.sqrt((xx + yy + Math.hypot(xx - yy, 2 * xy)) / 2);
+        ang[y * N + x] = 0.5 * Math.atan2(2 * xy, xx - yy); // direction across the edge
+      }
+      const sorted = Float32Array.from(mag).sort(), low = Math.max(2.5, sorted[Math.floor(0.75 * N * N)]);
+      const A = 90, half = 150, acc = new Float32Array(A * 2 * half), cos = [], sin = [];
+      for (let k = 0; k < A; k++) { cos.push(Math.cos(k * Math.PI / A)); sin.push(Math.sin(k * Math.PI / A)); }
+      const mid = N / 2, list = [];
+      for (let y = 2; y < N - 2; y++) for (let x = 2; x < N - 2; x++) {
+        const i = y * N + x, v = mag[i];
+        if (v < low) continue;
+        const dx = Math.round(Math.cos(ang[i])), dy = Math.round(Math.sin(ang[i]));
+        if (v < mag[i + dx + dy * N] || v <= mag[i - dx - dy * N]) continue;
+        edge[i] = 1; list.push(i);
+        const w = v / (v + 10), k0 = Math.round(ang[i] / Math.PI * A);
+        for (let e = -3; e <= 3; e++) {
+          let k = k0 + e; k = ((k % A) + A) % A;
+          acc[k * 2 * half + Math.round((x - mid) * cos[k] + (y - mid) * sin[k]) + half] += w;
+        }
+      }
+      // the strongest lines, each with the edge found along it
+      const lines = [], used = acc.slice();
+      while (lines.length < 34) {
+        let top = 0;
+        for (let i = 1; i < used.length; i++) if (used[i] > used[top]) top = i;
+        if (used[top] < 9) break;
+        const k = Math.floor(top / (2 * half)), rho = top % (2 * half) - half;
+        for (let e = -2; e <= 2; e++) for (let r = -2; r <= 2; r++) {
+          let kk = k + e, rr = rho + r;
+          if (kk < 0) { kk += A; rr = -rr; } else if (kk >= A) { kk -= A; rr = -rr; }
+          if (Math.abs(rr) < half) used[kk * 2 * half + rr + half] = 0;
+        }
+        const c = cos[k], s = sin[k], sum = new Float32Array(2 * half + 2);
+        for (let t = -half; t <= half; t++) {
+          let hit = 0;
+          for (let o = -2; o <= 2 && !hit; o++) {
+            const x = Math.round(mid + c * (rho + o) - s * t), y = Math.round(mid + s * (rho + o) + c * t);
+            if (x < 1 || y < 1 || x >= N - 1 || y >= N - 1 || !edge[y * N + x]) continue;
+            if (Math.abs(Math.cos(ang[y * N + x] - k * Math.PI / A)) > 0.95) hit = 1;
+          }
+          sum[t + half + 1] = sum[t + half] + hit;
+        }
+        lines.push({ k, p: [mid + c * rho, mid + s * rho], d: [-s, c], sum });
+      }
+      const share = (l, t0, t1) => { // of the stretch t0..t1 of a line
+        if (t0 > t1) { const t = t0; t0 = t1; t1 = t; }
+        const i = Math.max(0, Math.round(t0) + half), j = Math.min(2 * half + 1, Math.round(t1) + half);
+        return j > i ? (l.sum[j] - l.sum[i]) / (j - i) : 0;
+      };
+      const pairs = [], turn = (a, b) => { const d = Math.abs(a - b) % A; return Math.min(d, A - d) * 180 / A; };
+      for (let i = 0; i < lines.length; i++) for (let j = i + 1; j < lines.length; j++) if (turn(lines[i].k, lines[j].k) < 16) {
+        const side = (l) => (mid - l.p[0]) * -l.d[1] + (mid - l.p[1]) * l.d[0];
+        const a = side(lines[i]), b = side(lines[j]) * Math.sign(lines[i].d[0] * lines[j].d[0] + lines[i].d[1] * lines[j].d[1]);
+        if (a * b < 0 && Math.abs(a - b) > 20 && Math.min(Math.abs(a), Math.abs(b)) > 0.2 * Math.abs(a - b)) pairs.push([lines[i], lines[j]]);
+      }
+      for (let i = 0; i < pairs.length; i++) for (let j = i + 1; j < pairs.length; j++) {
+        const [a, c] = pairs[i], [b, d] = pairs[j];
+        if (turn(a.k, b.k) < 40) continue;
+        const ls = [a, b, c, d], q = [meet(d, a), meet(a, b), meet(b, c), meet(c, d)];
+        if (!q.every((p) => p && p[0] > 1 && p[1] > 1 && p[0] < N - 1 && p[1] < N - 1)) continue;
+        const L = [0, 1, 2, 3].map((s) => len(q[s], q[(s + 1) % 4]));
+        if (Math.min(...L) < 20 || L[0] / L[2] > 1.4 || L[2] / L[0] > 1.4 || L[1] / L[3] > 1.4 || L[3] / L[1] > 1.4) continue;
+        let ratio = (L[0] + L[2]) / (L[1] + L[3]);
+        if (ratio < 1) ratio = 1 / ratio;
+        if (ratio > 2.7) continue;
+        let sum = 0, min = 1, over = 0;
+        for (let s = 0; s < 4; s++) {
+          const l = ls[s], pos = (p) => (p[0] - l.p[0]) * l.d[0] + (p[1] - l.p[1]) * l.d[1], u = pos(q[s]), v = pos(q[(s + 1) % 4]), w = v - u;
+          const on = share(l, u + 0.1 * w, v - 0.1 * w);
+          sum += on / 4; min = Math.min(min, on);
+          over += (share(l, u - 0.3 * w, u - 0.04 * w) + share(l, v + 0.04 * w, v + 0.3 * w)) / 8;
+        }
+        if (min < 0.45) continue;
+        const cx = (q[0][0] + q[1][0] + q[2][0] + q[3][0]) / 4 - mid, cy = (q[0][1] + q[1][1] + q[2][1] + q[3][1]) / 4 - mid;
+        const off = Math.hypot(cx, cy) / Math.sqrt(L[0] * L[1]);
+        const score = 0.5 * sum + 0.5 * min - 0.8 * over - 0.6 * Math.abs(Math.log(ratio / 1.586)) - 0.5 * off;
+        if (score < 0.35 || (best && score < best.score - 0.3)) continue;
+        const one = { score, z, quad: q.map((p) => [tap[0] - R + (p[0] + 0.5) * z - 0.5, tap[1] - R + (p[1] + 0.5) * z - 0.5]) };
+        good.push(one);
+        if (!best || score > best.score) best = one;
+      }
+    }
+    if (!best) return null;
+    // the best ones that really differ, each with its sides laid on the nearest edges
+    const away = (a, b) => Math.max(...a.map((p) => Math.min(...b.map((q) => len(p, q))))), alts = [], tried = [];
+    good.sort((a, b) => b.score - a.score);
+    for (const g of good) {
+      if (g.score < best.score - 0.3 || tried.length >= 14) break;
+      const side = Math.sqrt(len(g.quad[0], g.quad[1]) * len(g.quad[1], g.quad[2]));
+      if (tried.some((q) => away(g.quad, q) < 0.05 * side)) continue;
+      tried.push(g.quad);
+      const r = refineQuad(img, g.quad, Math.max(2.5, 3 * g.z), 2);
+      if (!r || r.support < 0.4) continue;
+      for (const a of r.sides[0]) for (const b of r.sides[1]) for (const c of r.sides[2]) for (const d of r.sides[3]) {
+        const q = [meet(d, a), meet(a, b), meet(b, c), meet(c, d)];
+        if (!q.every(Boolean) || !quadOk(q)) continue;
+        const quad = orderCorners(q);
+        if (alts.some((o) => away(quad, o.quad) < 0.7)) continue;
+        let pen = 60 * (best.score - g.score);
+        for (const l of [a, b, c, d]) pen += 14 * (1 - l.rel);
+        const fit = f ? fitCards([quad], [], f, false, img.width, img.height, quad, true) : null;
+        alts.push({ quad, pen, support: r.support, cost: pen + (fit ? fit.cost : f ? 1e6 : 0) });
+      }
+    }
+    if (!alts.length) return null;
+    alts.sort((a, b) => a.cost - b.cost);
+    alts.length = Math.min(alts.length, 9);
+    for (const a of alts) {
+      const r = refineQuad(img, a.quad, 1.5);
+      if (r && r.support > 0.4) a.quad = orderCorners(r.quad);
+    }
+    return { quad: alts[0].quad, support: alts[0].support, score: best.score, alts };
+  }
+
+  /* Camera from cards and measured distances together, as solveCamera. Everything is weighed by how precisely it
+   * can be placed (about a pixel) or measured, so the spread of the answer follows too.
+   * cards: [[4 corners in photo px]]. fixed: is the focal length known from the photo's data?
+   * -> as solveCamera, with card: index of a card that does not fit or -1, and error: {len, plus} (mm): a length
+   *    over the piece and how far off it may be; warn also 'onecard', 'card', 'cardangle' */
+  const PX = 0.8, RIM = 0.3; // pixels; and mm, for the shadow and the rounded rim of a card
+  function cardMisfit(H, c, out, sigma) { // how the 4 mapped corners differ from a true card laid over them as well as possible
+    const q = c.map((p) => applyH(H, p));
+    const long = len(q[0], q[1]) + len(q[2], q[3]) >= len(q[1], q[2]) + len(q[3], q[0]);
+    const w = (long ? CARD.w : CARD.h) / 2, h = (long ? CARD.h : CARD.w) / 2, ideal = [[-w, -h], [w, -h], [w, h], [-w, h]];
+    const mx = (q[0][0] + q[1][0] + q[2][0] + q[3][0]) / 4, my = (q[0][1] + q[1][1] + q[2][1] + q[3][1]) / 4;
+    let a = 0, b = 0;
+    q.forEach((p, i) => { const x = p[0] - mx, y = p[1] - my; a += x * ideal[i][0] + y * ideal[i][1]; b += y * ideal[i][0] - x * ideal[i][1]; });
+    const l = Math.hypot(a, b) || 1; a /= l; b /= l;
+    q.forEach((p, i) => { out.push((p[0] - mx - a * ideal[i][0] + b * ideal[i][1]) / sigma, (p[1] - my - b * ideal[i][0] - a * ideal[i][1]) / sigma); });
+    return out;
+  }
+  function fitCards(qs, measured, f0, fixed, imgW, imgH, keep, quick) {
+    const camera = (x) => planeHomography(x[0], x[1], Math.exp(x[2]), f0 * Math.exp(x[3]), imgW, imgH);
+    const all = keep.concat(...qs, ...measured.map((p) => [p.a, p.b]));
+    const sig = qs.map((q) => Math.hypot(RIM, PX * 2 * (CARD.w + CARD.h) / (len(q[0], q[1]) + len(q[1], q[2]) + len(q[2], q[3]) + len(q[3], q[0]))));
+    const n = qs.length * 8 + measured.length + 4;
+    const residuals = (x) => {
+      const H = camera(x);
+      if (!inFront(H, all)) return new Array(n).fill(1e4);
+      const out = [];
+      qs.forEach((q, i) => cardMisfit(H, q, out, sig[i]));
+      for (const p of measured) out.push((len(applyH(H, p.a), applyH(H, p.b)) - p.d) / Math.hypot(PX * 1.4 * p.d / len(p.a, p.b), 0.5 + 0.002 * p.d));
+      out.push(x[0] / 2, x[1] / 2, x[2] * 1e-6, x[3] / (fixed ? 0.04 : 0.25));
+      return out;
+    };
+    const found = [], area = (q) => Math.abs((q[2][0] - q[0][0]) * (q[3][1] - q[1][1]) - (q[3][0] - q[1][0]) * (q[2][1] - q[0][1])) / 2;
+    for (const s of quick ? [0, 0.7] : [0, 0.5, 1.1]) for (let k = 0; k < (s ? 8 : 1); k += quick ? 2 : 1) {
+      const a = s * Math.cos(k * Math.PI / 4), b = s * Math.sin(k * Math.PI / 4), H = planeHomography(a, b, 1, f0, imgW, imgH);
+      if (!inFront(H, all)) continue;
+      const scale = qs.length ? qs.reduce((v, q) => v + 0.5 * Math.log(CARD.w * CARD.h / area(q.map((p) => applyH(H, p)))), 0) / qs.length
+        : measured.reduce((v, p) => v + Math.log(p.d / len(applyH(H, p.a), applyH(H, p.b))), 0) / measured.length;
+      found.push(levenberg([a, b, scale, 0], residuals, quick ? 12 : 60));
+    }
+    found.sort((p, q) => p.cost - q.cost);
+    return found.length ? { x: found[0].x, cost: found[0].cost, found, residuals, camera } : null;
+  }
+  /* Which reading of each card fits the others: they lie in one plane and are equally large.
+   * list: [[{quad, pen}, ...] per card] -> index per card */
+  function pickCards(list, pairs, f0, fixed, imgW, imgH) {
+    const measured = pairs.filter((p) => p.d > 0 && len(p.a, p.b) > 1e-6), pick = list.map(() => 0);
+    if (list.length + measured.length < 2) return pick;
+    const cost = (at) => {
+      const r = fitCards(at.map((k, i) => list[i][k].quad), measured, f0, fixed, imgW, imgH, [], true);
+      return r ? r.cost + at.reduce((v, k, i) => v + list[i][k].pen, 0) : Infinity;
+    };
+    let best = cost(pick);
+    const attempt = (change) => { const at = pick.slice(); for (const [i, k] of change) at[i] = k; const c = cost(at); if (c < best - 1e-6) { best = c; change.forEach(([i, k]) => { pick[i] = k; }); return true; } return false; };
+    if (list.length === 2) list[0].forEach((_, a) => list[1].forEach((__, b) => attempt([[0, a], [1, b]])));
+    else for (let round = 0, more = true; round < 3 && more; round++) {
+      more = false;
+      list.forEach((alts, i) => alts.forEach((_, k) => { if (k !== pick[i] && attempt([[i, k]])) more = true; }));
+    }
+    return pick;
+  }
+  function solveCards(cards, pairs, f0, fixed, imgW, imgH, keep) {
+    const quads = cards.map(orderCorners);
+    if (!quads.length || quads.includes(null)) return null;
+    const outline = keep && keep.length > 2 ? keep : [].concat(...quads);
+    const measured = pairs.filter((p) => p.d > 0 && len(p.a, p.b) > 1e-6);
+    const best = fitCards(quads, measured, f0, fixed, imgW, imgH, outline);
+    if (!best) return null;
+    const camera = best.camera, x = best.x, H = camera(x), tilt = Math.atan(Math.hypot(x[0], x[1])) * 180 / Math.PI;
+    const r = { H, tilt, f: f0 * Math.exp(x[3]), mode: 'tilt', warn: '', worst: -1, card: -1,
+      diff: pairs.map((p) => (p.d > 0 ? len(applyH(H, p.a), applyH(H, p.b)) - p.d : 0)) };
+    // lengths over the piece in four directions, and how much they may vary
+    const flat = outline.map((p) => applyH(H, p)), spans = [];
+    for (let k = 0; k < 4; k++) {
+      const c = Math.cos(k * Math.PI / 4), s = Math.sin(k * Math.PI / 4), v = flat.map((p) => p[0] * c + p[1] * s);
+      spans.push([outline[v.indexOf(Math.min(...v))], outline[v.indexOf(Math.max(...v))]]);
+    }
+    const sizes = (y) => { const M = camera(y); return spans.map(([a, b]) => len(applyH(M, a), applyH(M, b))); };
+    const r0 = best.residuals(x), mine = sizes(x), J = [], G = [];
+    for (let j = 0; j < 4; j++) {
+      const y = x.slice(); y[j] += 1e-5;
+      J.push(best.residuals(y).map((v, i) => (v - r0[i]) / 1e-5)); G.push(sizes(y).map((v, i) => (v - mine[i]) / 1e-5));
+    }
+    const N = J.map((a) => J.map((b) => a.reduce((s, v, i) => s + v * b[i], 0)));
+    const misfit = Math.max(1, Math.sqrt(best.cost / Math.max(1, quads.length * 5 + measured.length - 3)));
+    r.error = { len: 0, plus: 0 };
+    mine.forEach((l, i) => {
+      const g = G.map((v) => v[i]), c = solveLinear(N, g), plus = c ? Math.hypot(0.005 * l, 2 * misfit * Math.sqrt(Math.max(0, g.reduce((s, v, j) => s + v * c[j], 0)))) : l; // the rims are off the same way on all cards: 0.5%
+      if (plus > r.error.plus) r.error = { len: l, plus };
+    });
+    // does something not fit?
+    const off = quads.map((q, i) => { const v = r0.slice(i * 8, i * 8 + 8); return Math.sqrt(v.reduce((s, e) => s + e * e, 0) / 5); });
+    const rel = pairs.map((p, i) => (p.d > 0 ? Math.abs(r.diff[i]) / p.d : 0));
+    if (Math.max(...off) > 3 || Math.max(0, ...rel) > 0.025) { // the odd one out is the one without which the rest agree
+      let low = Infinity, odd = null;
+      if (quads.length + measured.length > 2) {
+        const attempt = (q, m, name) => { const o = q.length && fitCards(q, m, f0, fixed, imgW, imgH, outline, true); if (o && o.cost < low) { low = o.cost; odd = name; } };
+        quads.forEach((_, i) => attempt(quads.filter((q, j) => j !== i), measured, { card: i }));
+        measured.forEach((p) => attempt(quads, measured.filter((q) => q !== p), { worst: pairs.indexOf(p) }));
+      }
+      if (!odd) odd = Math.max(...off) > 3 ? { card: off.indexOf(Math.max(...off)) } : { worst: rel.indexOf(Math.max(...rel)) };
+      Object.assign(r, odd, { warn: 'card' in odd ? 'card' : 'contradict' });
+    } else {
+      for (const o of best.found) { // another camera angle that fits about as well and gives another shape
+        if (o.cost - best.cost > 6) break;
+        const size = sizes(o.x);
+        const change = size.map((v, i) => Math.abs(v - mine[i])), i = change.indexOf(Math.max(...change));
+        if (change[i] > 0.03 * mine[i]) { r.warn = 'cardangle'; if (change[i] > r.error.plus) r.error = { len: mine[i], plus: change[i] }; }
+      }
+      if (quads.length === 1 && !measured.length) r.warn = 'onecard';
+      else if (!r.warn && tilt > 60) r.warn = 'steep';
+    }
+    return r;
+  }
+
   /* 35 mm equivalent focal length from the EXIF block of a JPEG, or null */
   function exifFocal(buffer) {
     const v = new DataView(buffer.buffer || buffer, buffer.byteOffset || 0, buffer.byteLength);
@@ -1014,6 +1349,18 @@
       'pho.err.self': 'The outline crosses itself. Move or delete points.',
       'pho.how': 'How do you know the size?',
       'pho.how.dist': 'I measured distances',
+      'pho.how.cards': 'Bank cards on the piece',
+      'pho.cards.lead': 'Lay three or four bank cards (at least two) flat on the piece, far apart and completely on it. Any card of that size will do, such as a loyalty card. They set the size and correct the camera angle.',
+      'pho.card.first': 'Tap the middle of a card.',
+      'pho.card.next': 'Tap the middle of the next card.',
+      'pho.card.hand': 'No clear card edges found there. Drag the four corners to where the sides would meet (the real corners are round).',
+      'pho.card': 'Card {i}',
+      'pho.err.card': 'Tap a card first.',
+      'pho.err.cardcross': 'The corners of a card cross. Drag them so they go round the card.',
+      'pho.warn.onecard': 'One card gives a rough size only. Add a card far from it, or a measured distance.',
+      'pho.warn.card': 'Card {i} does not fit. Check its corners, and that it lies flat.',
+      'pho.warn.cardangle': 'These cards fit more than one camera angle. Add a card further away, or a measured distance.',
+      'pho.acc': 'Estimated accuracy: about ± {v} on {l}, if the piece is flat.',
       'pho.how.rect': 'Something rectangular in the picture',
       'pho.how.above': 'Taken straight from above',
       'pho.dist.lead': 'Tap two points whose real distance you know, then type it. Two distances set the proportions, three or four also correct the camera angle. Spread them over the piece in different directions.',
@@ -1110,6 +1457,18 @@
       'pho.err.self': 'De omtrek kruist zichzelf. Verplaats of wis punten.',
       'pho.how': 'Hoe weet u de maat?',
       'pho.how.dist': 'Ik heb afstanden gemeten',
+      'pho.how.cards': 'Bankpassen op het stuk',
+      'pho.cards.lead': 'Leg drie of vier bankpassen (minstens twee) plat op het stuk, ver uit elkaar en er helemaal op. Elke pas van dat formaat is goed, zoals een klantenkaart. Ze bepalen de maat en corrigeren de camerahoek.',
+      'pho.card.first': 'Tik op het midden van een pas.',
+      'pho.card.next': 'Tik op het midden van de volgende pas.',
+      'pho.card.hand': 'Daar zijn geen duidelijke randen van een pas gevonden. Sleep de vier hoeken naar waar de zijden elkaar zouden raken (de echte hoeken zijn rond).',
+      'pho.card': 'Pas {i}',
+      'pho.err.card': 'Tik eerst op een pas.',
+      'pho.err.cardcross': 'De hoeken van een pas kruisen elkaar. Sleep ze zo dat ze rond de pas lopen.',
+      'pho.warn.onecard': 'Eén pas geeft alleen een ruwe maat. Voeg een pas toe die er ver vandaan ligt, of een gemeten afstand.',
+      'pho.warn.card': 'Pas {i} past niet. Controleer de hoeken en of de pas plat ligt.',
+      'pho.warn.cardangle': 'Deze passen kloppen bij meer dan één camerahoek. Voeg een pas toe die verder weg ligt, of een gemeten afstand.',
+      'pho.acc': 'Geschatte nauwkeurigheid: ongeveer ± {v} op {l}, als het stuk vlak is.',
       'pho.how.rect': 'Iets rechthoekigs op de foto',
       'pho.how.above': 'Recht van boven genomen',
       'pho.dist.lead': 'Tik twee punten waarvan u de echte afstand weet en typ die. Twee afstanden bepalen de verhouding, drie of vier corrigeren ook de camerahoek. Verdeel ze over het stuk, in verschillende richtingen.',
@@ -1206,6 +1565,18 @@
       'pho.err.self': 'Le contour se croise. Déplacez ou supprimez des points.',
       'pho.how': 'Comment connaissez-vous la taille ?',
       'pho.how.dist': 'J\'ai mesuré des distances',
+      'pho.how.cards': 'Cartes bancaires sur la pièce',
+      'pho.cards.lead': 'Posez trois ou quatre cartes bancaires (au moins deux) à plat sur la pièce, bien écartées et entièrement dessus. Toute carte de ce format convient, comme une carte de fidélité. Elles donnent la taille et corrigent l\'angle de vue.',
+      'pho.card.first': 'Touchez le milieu d\'une carte.',
+      'pho.card.next': 'Touchez le milieu de la carte suivante.',
+      'pho.card.hand': 'Aucun bord de carte net trouvé ici. Faites glisser les quatre coins là où les côtés se rejoindraient (les vrais coins sont arrondis).',
+      'pho.card': 'Carte {i}',
+      'pho.err.card': 'Touchez d\'abord une carte.',
+      'pho.err.cardcross': 'Les coins d\'une carte se croisent. Faites-les glisser pour qu\'ils fassent le tour de la carte.',
+      'pho.warn.onecard': 'Une seule carte ne donne qu\'une taille approximative. Ajoutez une carte éloignée ou une distance mesurée.',
+      'pho.warn.card': 'La carte {i} ne correspond pas. Vérifiez ses coins et qu\'elle est bien à plat.',
+      'pho.warn.cardangle': 'Ces cartes correspondent à plusieurs angles de vue. Ajoutez une carte plus loin ou une distance mesurée.',
+      'pho.acc': 'Précision estimée : environ ± {v} sur {l}, si la pièce est plane.',
       'pho.how.rect': 'Un objet rectangulaire sur la photo',
       'pho.how.above': 'Prise à la verticale',
       'pho.dist.lead': 'Touchez deux points dont vous connaissez la distance réelle, puis saisissez-la. Deux distances fixent les proportions, trois ou quatre corrigent aussi l\'angle. Répartissez-les sur la pièce, dans des directions différentes.',
@@ -1302,6 +1673,18 @@
       'pho.err.self': 'El contorno se cruza consigo mismo. Mueva o borre puntos.',
       'pho.how': '¿Cómo sabe el tamaño?',
       'pho.how.dist': 'He medido distancias',
+      'pho.how.cards': 'Tarjetas bancarias sobre la pieza',
+      'pho.cards.lead': 'Coloque tres o cuatro tarjetas bancarias (al menos dos) planas sobre la pieza, separadas y completamente dentro de ella. Sirve cualquier tarjeta de ese formato, como una de fidelidad. Dan el tamaño y corrigen el ángulo de la cámara.',
+      'pho.card.first': 'Toque el centro de una tarjeta.',
+      'pho.card.next': 'Toque el centro de la siguiente tarjeta.',
+      'pho.card.hand': 'No se encontraron bordes claros de una tarjeta ahí. Arrastre las cuatro esquinas hasta donde se unirían los lados (las esquinas reales son redondas).',
+      'pho.card': 'Tarjeta {i}',
+      'pho.err.card': 'Toque primero una tarjeta.',
+      'pho.err.cardcross': 'Las esquinas de una tarjeta se cruzan. Arrástrelas para que rodeen la tarjeta.',
+      'pho.warn.onecard': 'Una sola tarjeta da solo un tamaño aproximado. Añada una tarjeta lejos de ella o una distancia medida.',
+      'pho.warn.card': 'La tarjeta {i} no encaja. Revise sus esquinas y que esté plana.',
+      'pho.warn.cardangle': 'Estas tarjetas encajan con más de un ángulo de cámara. Añada una tarjeta más lejos o una distancia medida.',
+      'pho.acc': 'Precisión estimada: aprox. ± {v} en {l}, si la pieza es plana.',
       'pho.how.rect': 'Algo rectangular en la foto',
       'pho.how.above': 'Hecha justo desde arriba',
       'pho.dist.lead': 'Toque dos puntos cuya distancia real conozca y escríbala. Dos distancias fijan las proporciones, tres o cuatro corrigen además el ángulo. Repártalas por la pieza, en direcciones distintas.',
@@ -1354,7 +1737,7 @@
   // ---------- the dialog ----------
   const pictures = new Map(); // id -> canvas with the photo
   const T = (k, v) => (root.I18n ? root.I18n.t(k, v) : k);
-  const MAX_PHOTO = 2000, SEG_MAX = 1200, HANDLE = 22, EDGE = 14, A4 = { w: 297, h: 210 }, LETTER = { w: 279.4, h: 215.9 };
+  const MAX_PHOTO = 3000, SEG_MAX = 1200, HANDLE = 22, EDGE = 14, A4 = { w: 297, h: 210 }, LETTER = { w: 279.4, h: 215.9 };
   let dom = null, S = null;
 
   const radio = (name, value, key) => '<label class="pho-check"><input type="radio" name="' + name + '" value="' + value + '"><span data-i18n="' + key + '"></span></label>';
@@ -1381,15 +1764,15 @@
     '<div class="pho-tools">' + button('pho-closering', 'pho.closeRing') + button('pho-del', 'pho.del') + button('pho-undo', 'pho.undo') + button('pho-reset', 'pho.reset') + '</div></section>' +
     // 3
     '<section data-pane="3"><p class="pho-nophoto" data-i18n="pho.noPhoto"></p>' +
-    '<fieldset class="pho-refs pho-how"><legend data-i18n="pho.how"></legend>' + ['dist', 'rect', 'above'].map((m) => radio('phoHow', m, 'pho.how.' + m)).join('') + '</fieldset>' +
+    '<fieldset class="pho-refs pho-how"><legend data-i18n="pho.how"></legend>' + ['dist', 'cards', 'rect', 'above'].map((m) => radio('phoHow', m, 'pho.how.' + m)).join('') + '</fieldset>' +
     '<div class="pho-rect"><fieldset class="pho-refs"><legend data-i18n="pho.ref"></legend>' + ['sheet', 'a4', 'letter', 'other'].map((r) => radio('phoRef', r, 'pho.ref.' + r)).join('') + '</fieldset>' +
     '<div class="pho-sizes"><label class="pho-check"><input type="checkbox" class="pho-unknown"><span data-i18n="pho.unknown"></span></label>' +
     '<div class="pho-row"><label class="pho-field"><span class="pho-wl"></span><input type="text" inputmode="decimal" class="pho-w"></label><label class="pho-field"><span class="pho-hl"></span><input type="text" inputmode="decimal" class="pho-h"></label></div></div>' +
     button('pho-swap', 'pho.swap') + '</div>' +
-    '<p class="pho-lead"></p><p class="pho-tap" role="status"></p><div class="pho-pairs"></div><p class="pho-warn" role="status"></p>' +
+    '<p class="pho-lead"></p><p class="pho-tap" role="status"></p><div class="pho-cards"></div><div class="pho-pairs"></div><p class="pho-warn" role="status"></p>' +
     button('pho-adddist', 'pho.addDist') +
     '<div class="pho-prevbox"><b data-i18n="pho.preview"></b><canvas class="pho-prev"></canvas><div class="pho-prevrow"><span class="muted pho-grid"></span>' + button('pho-turn', 'pho.turn') + '</div></div>' +
-    '<p class="pho-result" role="status"></p>' +
+    '<p class="pho-result" role="status"></p><p class="pho-acc muted"></p>' +
     '<label class="pho-field"><span class="pho-il"></span><input type="text" inputmode="decimal" class="pho-inset"></label>' +
     '<div class="pho-row"><label class="pho-field pho-grow"><span data-i18n="pho.name"></span><input type="text" class="pho-name" maxlength="80" data-i18n-placeholder="pho.name.ph"></label>' +
     '<label class="pho-field"><span data-i18n="pho.qty"></span><input type="number" class="pho-qty" min="1" max="999" step="1"></label></div></section>' +
@@ -1406,7 +1789,7 @@
     const q = (s) => back.querySelector(s), qa = (s) => [...back.querySelectorAll(s)];
     dom = { back, box: q('.pho'), title: q('#phoTitle') };
     for (const n of ['stage', 'cv', 'busy', 'empty', 'zoom', 'status', 'again', 'hint', 'brushes', 'size', 'brush', 'closering', 'del', 'undo', 'reset',
-      'nophoto', 'how', 'rect', 'sizes', 'unknown', 'w', 'h', 'swap', 'lead', 'tap', 'pairs', 'warn', 'adddist', 'prevbox', 'prev', 'grid', 'turn', 'result', 'inset', 'name', 'qty', 'msg', 'next', 'confirm', 'keep']) dom[n] = q('.pho-' + n);
+      'nophoto', 'how', 'rect', 'sizes', 'unknown', 'w', 'h', 'swap', 'lead', 'tap', 'cards', 'pairs', 'warn', 'acc', 'adddist', 'prevbox', 'prev', 'grid', 'turn', 'result', 'inset', 'name', 'qty', 'msg', 'next', 'confirm', 'keep']) dom[n] = q('.pho-' + n);
     Object.assign(dom, { steps: qa('.pho-steps li'), panes: qa('[data-pane]'), tools: qa('[data-tool]'), hows: qa('input[name=phoHow]'), refs: qa('input[name=phoRef]'), back1: q('.pho-back') });
 
     q('.pho-x').addEventListener('click', () => askClose());
@@ -1430,7 +1813,7 @@
     dom.undo.addEventListener('click', () => undo());
     dom.reset.addEventListener('click', () => { stopSearch(); remember(); Object.assign(S, { outline: [], closed: false, strokes: [], edited: false, sel: -1, note: '', found: '', tool: 'draw' }); render(); });
     // step 3
-    for (const r of dom.hows) r.addEventListener('change', () => { S.how = r.value; S.tapping = null; S.dirty = true; if (S.how === 'rect') needCorners(); else if (!S.pairs.length) S.tapping = { a: null }; render(); });
+    for (const r of dom.hows) r.addEventListener('change', () => { S.how = r.value; S.tapping = null; S.dirty = true; if (S.how === 'rect') needCorners(); else if (S.how !== 'cards' && !S.pairs.length) S.tapping = { a: null }; render(); });
     for (const r of dom.refs) r.addEventListener('change', () => { S.ref = r.value; S.swap = false; S.dirty = true; if (S.cornersAuto) S.corners = null; needCorners(); render(); });
     dom.unknown.addEventListener('change', () => { S.unknown[S.ref] = dom.unknown.checked; S.dirty = true; render(); });
     for (const [el, key] of [[dom.w, 'w'], [dom.h, 'h']]) el.addEventListener('input', () => {
@@ -1469,7 +1852,7 @@
     if (e.key === 'Escape') {
       e.preventDefault();
       if (!dom.confirm.hidden) { dom.confirm.hidden = true; dom.next.focus(); }
-      else if (S.step === 3 && S.tapping && S.pairs.length) { S.tapping = null; render(); }
+      else if (S.step === 3 && S.tapping && (S.pairs.length || S.how === 'cards')) { S.tapping = null; render(); }
       else if (S.step === 2 && (S.tool === 'plus' || S.tool === 'minus')) { S.tool = 'points'; render(); }
       else if (S.step > 1 && !S.noPhoto) go(S.step - 1);
       else askClose();
@@ -1492,7 +1875,7 @@
     return { opts, step: 1, id: null, photo: null, segImg: null, noPhoto: false, focal: null,
       outline: [], closed: false, strokes: [], edited: false, sel: -1, stack: [], tool: 'draw', brush: 16, found: '', note: '', searching: 0,
       how: 'dist', ref: 'sheet', swap: false, size: { sheet: { w: NaN, h: NaN }, other: { w: NaN, h: NaN } }, unknown: { sheet: true, other: true },
-      corners: null, cornersAuto: true, pairs: [], tapping: null, quarter: 0, inset: 0, name: opts.name || '', qty: opts.qty || 1, dirty: false,
+      corners: null, cornersAuto: true, cards: [], pairs: [], tapping: null, quarter: 0, inset: 0, name: opts.name || '', qty: opts.qty || 1, dirty: false,
       cam: { k: 1, x: 0, y: 0 }, pointers: new Map(), drag: null, pinch: null, status: '', loading: 0, cache: null };
   }
   function copy(v) { return v == null ? v : JSON.parse(JSON.stringify(v)); }
@@ -1514,6 +1897,7 @@
       S.id = p.id; S.photo = pic;
       S.outline = isPoints(p.outline) ? copy(p.outline) : []; S.closed = S.outline.length > 2;
       if (isPoints(p.corners) && p.corners.length === 4) { S.corners = copy(p.corners); S.cornersAuto = false; }
+      S.cards = (p.cards || []).filter((q) => q && isPoints(q.c) && q.c.length === 4).map(copy);
       S.pairs = (p.pairs || []).filter((q) => isPoints([q.a, q.b])).map(copy);
       S.tool = S.closed ? 'points' : 'draw';
       S.step = 2;
@@ -1584,7 +1968,7 @@
     stopSearch();
     Object.assign(st, { status: '', photo: c, segImg: null, focal, id: 'ph' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7),
       outline: [], closed: false, strokes: [], edited: false, stack: [], sel: -1, tool: 'draw', found: '', note: '',
-      corners: null, cornersAuto: true, pairs: [], quarter: 0, cache: null, dirty: true });
+      corners: null, cornersAuto: true, cards: [], pairs: [], quarter: 0, cache: null, dirty: true });
     pictures.set(st.id, c);
     go(2);
     search({ auto: true }, 'auto');
@@ -1744,6 +2128,10 @@
     }
     const W = S.photo.width, H = S.photo.height, f = focalPixels(S.focal, W, H);
     if (S.how === 'dist') return solveCamera(S.pairs, f, W, H, S.outline) || { error: 'pho.err.scale' };
+    if (S.how === 'cards') {
+      if (!S.cards.length) return { error: 'pho.err.card' };
+      return solveCards(S.cards.map((q) => q.c), S.pairs, f, S.focal > 0, W, H, S.outline) || { error: 'pho.err.cardcross' };
+    }
     if (!S.corners || !quadOk(S.corners)) return { error: 'pho.err.cross' };
     if (sizeMissing()) return { error: 'pho.err.size' };
     const rect = rectify(S.corners, refSize(), W, H, S.swap, f);
@@ -1753,13 +2141,13 @@
     return diffs({ H: mul3([s.sx, 0, 0, 0, s.sy, 0, 0, 0, 1], rect.H), warn: s.error === 'parallel' && !rect.known ? 'parallel' : s.error === 'inconsistent' ? 'inconsistent' : '' });
   }
   function model() {
-    const key = JSON.stringify([S.how, S.pairs, S.corners, S.ref, S.size, S.unknown, S.swap, S.outline]);
+    const key = JSON.stringify([S.how, S.pairs, S.cards, S.corners, S.ref, S.size, S.unknown, S.swap, S.outline]);
     if (!S.cache || S.cache.key !== key) S.cache = { key, m: solve() };
     return S.cache.m;
   }
   function result() {
     const m = model();
-    if (m.error) return m;
+    if (!m.H) return m;
     if (!S.closed || S.outline.length < 3) return { error: 'pho.err.outline' };
     const d = (p) => m.H[6] * p[0] + m.H[7] * p[1] + m.H[8];
     if (!S.outline.every((p) => d(p) * d(S.outline[0]) > 0)) return { error: 'pho.err.range', m };
@@ -1789,7 +2177,7 @@
     const r = result(), b = Geo.bbox(r.full), mm = round(r.full.map((p) => [p[0] - b.minX, p[1] - b.minY]));
     const p = S.noPhoto ? Object.assign(copy(S.opts.p), { inset: S.inset, mm, quarter: 0 }) : {
       v: 2, id: S.id, outline: round(S.outline), how: S.how, ref: S.ref, size: copy(S.size), unknown: copy(S.unknown), swap: S.swap,
-      corners: S.corners && !S.cornersAuto ? round(S.corners) : null, pairs: copy(S.pairs), focal: S.focal, quarter: S.quarter, inset: S.inset, mm,
+      corners: S.corners && !S.cornersAuto ? round(S.corners) : null, cards: S.cards.map((q) => ({ c: round(q.c), hand: q.hand })), pairs: copy(S.pairs), focal: S.focal, quarter: S.quarter, inset: S.inset, mm,
     };
     const out = { kind: 'photo', p, rings: r.sheet.rings, w: r.sheet.w, h: r.sheet.h, qty: S.qty, name: S.name.trim() || T('pho.name.ph') };
     const done = S.done;
@@ -1803,7 +2191,7 @@
     S.step = step; S.sel = -1; S.tapping = null; S.note = ''; S.drag = null; S.pinch = null; S.pointers.clear();
     if (step === 3 && !S.noPhoto) {
       needCorners();
-      if (S.how !== 'rect' && !S.pairs.length) S.tapping = { a: null };
+      if (S.how !== 'rect' && S.how !== 'cards' && !S.pairs.length) S.tapping = { a: null };
     }
     render(); resize(); fit(); draw();
     dom.box.querySelector('.pho-side').scrollTop = 0;
@@ -1863,8 +2251,12 @@
       }
       dom.swap.hidden = !refSize();
       dom.lead.textContent = S.noPhoto ? '' : T('pho.' + S.how + '.lead');
-      dom.tap.hidden = !S.tapping;
+      const cards = S.how === 'cards' && !S.noPhoto;
+      dom.tap.hidden = !S.tapping && !cards;
       if (S.tapping) dom.tap.textContent = T(S.tapping.a ? 'pho.tapB' : 'pho.tapA');
+      else if (cards) dom.tap.textContent = T(S.cards.some((q) => q.hand) ? 'pho.card.hand' : S.cards.length ? 'pho.card.next' : 'pho.card.first');
+      dom.cards.hidden = !cards || !S.cards.length;
+      if (cards && !typing) renderCards();
       dom.adddist.hidden = !!S.tapping;
       dom.adddist.textContent = T(S.pairs.length ? 'pho.addDist2' : 'pho.addDist');
       dom.box.querySelector('.pho-il').textContent = T('pho.inset', { u });
@@ -1874,6 +2266,49 @@
     dom.back1.hidden = st === 1 || S.noPhoto;
     dom.next.textContent = T(st < 3 ? 'pho.next' : S.opts.edit || S.opts.p ? 'pho.save' : 'pho.add');
     draw();
+  }
+  function renderCards() {
+    dom.cards.textContent = '';
+    S.cards.forEach((card, i) => {
+      const row = document.createElement('div'); row.className = 'pho-card';
+      const title = document.createElement('b'); title.textContent = T('pho.card', { i: i + 1 });
+      const rm = document.createElement('button'); rm.type = 'button'; rm.className = 'ghost'; rm.textContent = '×';
+      rm.setAttribute('aria-label', T('pho.remove') + ': ' + title.textContent);
+      rm.addEventListener('click', () => { S.cards.splice(i, 1); S.dirty = true; render(); });
+      row.append(title, rm);
+      dom.cards.appendChild(row);
+    });
+  }
+  // the photo around a place, for finding a card
+  function cut(x, y, r) {
+    const p = S.photo, x0 = Math.max(0, Math.floor(x - r)), y0 = Math.max(0, Math.floor(y - r));
+    const w = Math.min(p.width, Math.ceil(x + r)) - x0, h = Math.min(p.height, Math.ceil(y + r)) - y0;
+    const img = p.getContext('2d').getImageData(x0, y0, w, h);
+    return { img, x0, y0 };
+  }
+  function addCard(at) {
+    const p = S.photo, all = { img: p.getContext('2d').getImageData(0, 0, p.width, p.height) };
+    const f = focalPixels(S.focal, p.width, p.height), r = findCard(all.img, at, f);
+    let c = r && r.quad;
+    if (!c) { // to be put right by hand, starting from the size of the last one
+      const last = S.cards[S.cards.length - 1], w = 45 / S.cam.k, h = 28 / S.cam.k;
+      const m = last && last.c.reduce((v, q) => [v[0] + q[0] / 4, v[1] + q[1] / 4], [0, 0]);
+      c = last ? last.c.map((q) => clamp([q[0] - m[0] + at[0], q[1] - m[1] + at[1]])) : [[-w, -h], [w, -h], [w, h], [-w, h]].map((q) => clamp([at[0] + q[0], at[1] + q[1]]));
+    }
+    S.cards.push({ c, hand: !r || r.score < 0.45, alts: r && r.alts });
+    // the readings of the cards found so far are weighed again with this one; those moved by hand stay
+    const pick = pickCards(S.cards.map((q) => q.alts || [{ quad: q.c, pen: 0 }]), S.pairs, f, S.focal > 0, p.width, p.height);
+    if (!S.cards.some((q) => q.hand)) S.cards.forEach((q, i) => { if (q.alts) q.c = q.alts[pick[i]].quad.map((c) => c.slice()); });
+    S.dirty = true;
+    render();
+  }
+  // a card placed by hand jumps to the edges once it is nearly right
+  function settle(card) {
+    if (!card.hand || !quadOk(card.c)) return;
+    const b = Geo.bbox(card.c), size = Math.max(b.maxX - b.minX, b.maxY - b.minY);
+    const { img, x0, y0 } = cut((b.minX + b.maxX) / 2, (b.minY + b.maxY) / 2, size);
+    const r = refineQuad(img, card.c.map((q) => [q[0] - x0, q[1] - y0]), Math.max(2.5, 0.06 * size));
+    if (r && r.support > 0.6) { card.c = r.quad.map((q) => [q[0] + x0, q[1] + y0]); card.hand = false; }
   }
   function renderPairs() {
     const U = root.Units;
@@ -1904,8 +2339,12 @@
       dom.result.textContent = r.sheet ? T('pho.result', { size: U.size(r.sheet.w, r.sheet.h), area: U.area(r.sheet.area) }) : '';
       const m = r.m;
       const warn = m && m.warn, digits = { digits: U.isInch() ? 2 : 0 };
-      dom.warn.textContent = warn ? T('pho.warn.' + warn, m.worst >= 0 ? { i: m.worst + 1, v: U.fmtU(Math.abs(m.diff[m.worst]), digits) } : {}) : '';
+      dom.warn.textContent = warn ? T('pho.warn.' + warn, m.card >= 0 ? { i: m.card + 1 } : m.worst >= 0 ? { i: m.worst + 1, v: U.fmtU(Math.abs(m.diff[m.worst]), digits) } : {}) : '';
       dom.warn.hidden = !warn;
+      const acc = r.sheet && m.error && m.error.plus < 0.2 * m.error.len ? m.error : null;
+      dom.acc.hidden = !acc;
+      if (acc) dom.acc.textContent = T('pho.acc', { v: U.fmtU(acc.plus, { digits: U.isInch() ? 2 : acc.plus < 10 ? 1 : 0 }), l: U.fmtU(acc.len, digits) });
+      [...dom.cards.children].forEach((el, i) => el.classList.toggle('bad', !!warn && m.card === i));
       S.pairs.forEach((p, i) => {
         const el = dom.pairs.children[i];
         if (!el) return;
@@ -2009,6 +2448,7 @@
     if (S.step === 2 && S.tool === 'points') S.outline.forEach((p, i) => out.push({ type: 'point', i, s: toScreen(p) }));
     if (S.step === 3) {
       if (S.how === 'rect' && !S.noPhoto && S.corners) S.corners.forEach((p, i) => out.push({ type: 'corner', i, s: toScreen(p) }));
+      if (S.how === 'cards' && !S.noPhoto) S.cards.forEach((q, i) => q.c.forEach((p, j) => out.push({ type: 'card', i, j, s: toScreen(p) })));
       S.pairs.forEach((p, i) => { out.push({ type: 'a', i, s: toScreen(p.a) }); out.push({ type: 'b', i, s: toScreen(p.b) }); });
     }
     return out;
@@ -2018,9 +2458,9 @@
     for (const h of handles()) { const k = len(h.s, at); if (k <= d) { d = k; best = h; } }
     return best;
   }
-  function getPoint(h) { return h.type === 'corner' ? S.corners[h.i] : h.type === 'point' ? S.outline[h.i] : S.pairs[h.i][h.type]; }
+  function getPoint(h) { return h.type === 'card' ? S.cards[h.i].c[h.j] : h.type === 'corner' ? S.corners[h.i] : h.type === 'point' ? S.outline[h.i] : S.pairs[h.i][h.type]; }
   function setPoint(h, p) {
-    if (h.type === 'corner') { S.corners[h.i] = p; S.cornersAuto = false; } else if (h.type === 'point') S.outline[h.i] = p; else S.pairs[h.i][h.type] = p;
+    if (h.type === 'card') { S.cards[h.i].c[h.j] = p; S.cards[h.i].alts = null; } else if (h.type === 'corner') { S.corners[h.i] = p; S.cornersAuto = false; } else if (h.type === 'point') S.outline[h.i] = p; else S.pairs[h.i][h.type] = p;
   }
   // the nearest place on the outline: {i: edge, p (screen), d}
   function onEdge(at) {
@@ -2080,7 +2520,7 @@
     }
     const g = S.drag;
     if (!g) return;
-    const slop = g.h && g.h.type === 'corner' ? 0.5 : g.paint === 'stroke' ? 2 : e.pointerType === 'mouse' ? 3 : 8; // a corner has no tap: small corrections count
+    const slop = g.h && (g.h.type === 'corner' || g.h.type === 'card') ? 0.5 : g.paint === 'stroke' ? 2 : e.pointerType === 'mouse' ? 3 : 8; // a corner has no tap: small corrections count
     if (!g.moved && len(g.at, at) < slop) return;
     g.moved = true;
     if (g.paint) {
@@ -2121,6 +2561,7 @@
       }
     } else if (g.moved) {
       if (g.h && g.h.type === 'point') remember(g.before);
+      if (g.h && g.h.type === 'card') settle(S.cards[g.h.i]);
       render();
     } else tap(g);
   }
@@ -2155,8 +2596,9 @@
         return;
       }
       render();
-    }
+    } else if (S.step === 3 && S.how === 'cards' && !S.noPhoto && inside && !S.cards.some((q) => within(q.c, world))) addCard(world);
   }
+  const within = (q, p) => { const s = q.map((a, i) => { const b = q[(i + 1) % 4]; return (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]); }); return s.every((v) => v > 0) || s.every((v) => v < 0); };
 
   // ----- drawing -----
   let drawQueued = false;
@@ -2181,6 +2623,11 @@
     g.beginPath(); g.arc(p[0], p[1], r, 0, 2 * Math.PI);
     g.fillStyle = fill; g.fill();
     g.lineWidth = 2; g.strokeStyle = '#1f1a15'; g.stroke();
+  }
+  function badge(g, m, n) {
+    dot(g, m, 10, '#fff');
+    g.fillStyle = '#1f1a15'; g.font = '700 12px system-ui, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.fillText(String(n), m[0], m[1]);
   }
   function brushLine(g, pts, r, fg) {
     g.lineCap = 'round'; g.lineWidth = 2 * r;
@@ -2237,14 +2684,18 @@
       line(g, c, true, col, 2);
       for (const p of c) { g.beginPath(); g.arc(p[0], p[1], 13, 0, 2 * Math.PI); g.strokeStyle = 'rgba(0,0,0,.55)'; g.lineWidth = 4; g.stroke(); g.strokeStyle = col; g.lineWidth = 2; g.stroke(); dot(g, p, 3, col); }
     }
+    if (S.how === 'cards' && !S.noPhoto) S.cards.forEach((q, i) => {
+      const c = q.c.map(toScreen), col = !quadOk(q.c) ? '#ff6b5e' : q.hand ? '#ffb347' : '#8fe0a0';
+      line(g, c, true, col, 2);
+      const b = Geo.bbox(c), size = Math.min(b.maxX - b.minX, b.maxY - b.minY), r = Math.max(2, Math.min(5, size / 14));
+      for (const p of c) { g.beginPath(); g.arc(p[0], p[1], r, 0, 2 * Math.PI); g.fillStyle = col; g.fill(); g.lineWidth = 1; g.strokeStyle = '#1f1a15'; g.stroke(); }
+      badge(g, [(b.minX + b.maxX) / 2, b.minY > 26 ? b.minY - 14 : b.maxY + 14], i + 1); // beside it: the card stays visible
+    });
     S.pairs.forEach((pair, i) => {
       const a = toScreen(pair.a), b = toScreen(pair.b);
       line(g, [a, b], false, '#7fd4ff', 2);
       dot(g, a, 7, '#7fd4ff'); dot(g, b, 7, '#7fd4ff');
-      const m = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
-      dot(g, m, 10, '#fff');
-      g.fillStyle = '#1f1a15'; g.font = '700 12px system-ui, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
-      g.fillText(String(i + 1), m[0], m[1]);
+      badge(g, [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], i + 1);
     });
     if (S.tapping && S.tapping.a) dot(g, toScreen(S.tapping.a), 7, '#7fd4ff');
   }
@@ -2262,7 +2713,8 @@
     g.drawImage(bmp, cx - world[0] * z, cy - world[1] * z, bmp.width * z, bmp.height * z);
     // the lines that end in this point
     const near = [];
-    if (h.type === 'corner') near.push(S.corners[(h.i + 3) % 4], S.corners[(h.i + 1) % 4]);
+    if (h.type === 'card') near.push(S.cards[h.i].c[(h.j + 3) % 4], S.cards[h.i].c[(h.j + 1) % 4]);
+    else if (h.type === 'corner') near.push(S.corners[(h.i + 3) % 4], S.corners[(h.i + 1) % 4]);
     else if (h.type === 'point') {
       const n = S.outline.length;
       if (S.closed || h.i > 0) near.push(S.outline[(h.i + n - 1) % n]);
@@ -2279,7 +2731,7 @@
 
   const api = { open, has: (id) => pictures.has(id), isOpen: () => !!S,
     homography, invert, applyH, quadOk, orderCorners, estimateAspect, rectify, selfIntersects, simplify, inset, solveScale, finish,
-    segmentationCore, straighten, levelAngle, focalPixels, planeHomography, solveCamera, exifFocal, STRINGS };
+    segmentationCore, straighten, levelAngle, focalPixels, planeHomography, solveCamera, CARD, refineQuad, findCard, pickCards, solveCards, exifFocal, STRINGS };
   root.PhotoSheet = api;
   if (isNode) module.exports = api;
 })(typeof self !== 'undefined' ? self : globalThis);

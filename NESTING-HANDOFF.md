@@ -279,3 +279,9 @@ Design: DESIGN-JOBS-AND-SHEETS.md. The engine is unchanged.
   plate in a bin takes the plates behind it along (two brush strokes). lib/photo-model is 20 MB, needs http (not file://).
 - Not checked: a real phone, EXIF of a real camera file. No lens distortion correction. Exactly three distances can fit two
   camera angles (the dialog warns). Jobs and photos are lost on reload, like everything else in the app.
+
+### Bank cards as size reference (photo sheet)
+
+- Step 3 has "Bank cards on the piece": tap the middle of each ID-1 card (85.60 x 53.98 mm). `findCard` finds the four sides (round corners: the corners are where the sides would meet) and keeps other readings (`alts`: magnetic stripe, print, grain); `pickCards` chooses the readings that agree on one plane and one size; `solveCards` fits camera, focal length and scale to all cards and measured distances together and estimates the accuracy.
+- Simulated photos (3000 x 2250 px, pieces of 0.6 to 1.6 m, tilt 0 to 40 degrees, real wood and hide as background), 288 fresh cards: 286 right, 1 slightly off, 1 wrong (reported by the dialog). Size with 3 or 4 cards: median about 0.3%, worst 1.0%. Two cards: usually under 1%, but one wrong side can give far more. Not checked against real photos with cards.
+- Photos are kept at up to 3000 px (was 2000), because a card is small in the picture.

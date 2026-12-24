@@ -65,6 +65,11 @@
 .pho-pairs { display: flex; flex-direction: column; gap: 8px; }
 .pho-pairs:empty { display: none; }
 .pho-pair { display: grid; grid-template-columns: 1fr auto; gap: 4px 8px; align-items: end; border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; }
+.pho-cards { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.pho-cards[hidden] { display: none; }
+.pho-card { display: flex; align-items: center; justify-content: space-between; gap: 6px; border: 1px solid var(--line); border-radius: 8px; padding: 4px 4px 4px 10px; }
+.pho-card.bad { border-color: var(--bad); background: var(--bad-bg); }
+.pho-acc { font-size: 12.5px; }
 .pho-off { font-size: 12.5px; text-align: right; }
 .pho-result { font-weight: 700; font-size: 15px; }
 

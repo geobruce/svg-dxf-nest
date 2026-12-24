@@ -214,6 +214,59 @@ function priorOf(poly, w, h, dx) {
   }
 }
 
+// ---------- bank cards ----------
+{
+  const f = 1400, size = [[-300, -400], [300, -400], [300, 400], [-300, 400]];
+  const spots = [[-220, -330, 0.3], [230, 320, 1.4], [220, -320, 2.2], [-230, 310, -0.6]];
+  const card = (cam, [x, y, a], noise) => [[-42.8, -26.99], [42.8, -26.99], [42.8, 26.99], [-42.8, 26.99]]
+    .map(([u, v]) => cam(x + u * Math.cos(a) - v * Math.sin(a), y + u * Math.sin(a) + v * Math.cos(a)).map((c) => c + noise * (rnd() * 2 - 1)));
+  const worst = (r, keep) => Math.max(...[[0, 1], [1, 2], [0, 2], [1, 3]].map(([i, j]) => Math.abs(dist(P.applyH(r.H, keep[i]), P.applyH(r.H, keep[j])) / dist(size[i], size[j]) - 1)));
+  for (const [tx, ty] of [[0, 0], [20, -10], [0, 35], [-40, 15]]) {
+    const cam = camera(f, tx, ty, 4, 1600, [20, -10]), keep = size.map((p) => cam(...p));
+    for (const n of [2, 3, 4]) {
+      const exact = P.solveCards(spots.slice(0, n).map((s) => card(cam, s, 0)), [], f, true, IW, IH, keep);
+      ok(worst(exact, keep) < 0.01 && exact.warn === '', `cards ${n}, tilt ${tx}/${ty}: ${worst(exact, keep)} ${exact.warn}`);
+      const r = P.solveCards(spots.slice(0, n).map((s) => card(cam, s, 0.5)), [], f, true, IW, IH, keep);
+      ok(worst(r, keep) < 1.5 * r.error.plus / r.error.len, `cards ${n}, tilt ${tx}/${ty}, half a pixel off: ${worst(r, keep)} of ${r.error.plus / r.error.len}`);
+    }
+  }
+  const cam = camera(f, 20, -10, 4, 1600, [20, -10]), keep = size.map((p) => cam(...p)), cards = spots.map((s) => card(cam, s, 0));
+  ok(P.solveCards(cards.slice(0, 1), [], f, true, IW, IH, keep).warn === 'onecard', 'one card is too little');
+  const helped = P.solveCards(cards.slice(0, 2), [{ a: keep[0], b: keep[2], d: 1000 }], f, true, IW, IH, keep);
+  ok(worst(helped, keep) < 0.01 && helped.warn === '', 'cards and a distance together');
+  ok(P.solveCards(cards.slice(0, 3), [{ a: keep[0], b: keep[2], d: 1200 }], f, true, IW, IH, keep).worst === 0, 'a wrong distance beside cards');
+  const bad = cards.map((c) => c.map((p) => p.slice())); bad[2][1][0] += 25;
+  const told = P.solveCards(bad, [], f, true, IW, IH, keep);
+  ok(told.warn === 'card' && told.card === 2, 'the card that does not fit: ' + told.card);
+  ok(P.solveCards([[[0, 0], [10, 10], [10, 0], [0, 10]]], [], f, true, IW, IH, keep) === null && P.solveCards([], [], f, true, IW, IH, keep) === null, 'crossed or none');
+
+  // found in a picture, round corners, print and shadow included; nothing is found on plain noise
+  const draw = (w, h, to) => {
+    const data = new Uint8ClampedArray(w * h * 4);
+    for (let y = 0, o = 0; y < h; y++) for (let x = 0; x < w; x++, o += 4) {
+      const sum = [0, 0, 0];
+      for (const [i, j] of [[-0.25, -0.25], [0.25, -0.25], [-0.25, 0.25], [0.25, 0.25]]) {
+        const [u, v] = to ? P.applyH(to, [x + i, y + j]) : [1e3, 1e3];
+        const inside = (p, q) => { const a = Math.max(0, Math.abs(p) - 39.62), b = Math.max(0, Math.abs(q) - 23.81); return Math.hypot(a, b) < 3.18; };
+        const col = inside(u, v) ? (u > -33 && u < -21 && Math.abs(v) < 5 ? [205, 175, 95] : v < -10 && v > -20 ? [25, 22, 22] : [40, 80, 170]) : inside(u - 0.5, v - 0.5) ? [110, 90, 70] : [176, 146, 112];
+        for (let c = 0; c < 3; c++) sum[c] += col[c] / 4;
+      }
+      const grain = 14 * Math.sin(y / 5 + Math.sin(x / 60)) + rnd() * 12 - 6;
+      for (let c = 0; c < 3; c++) data[o + c] = sum[c] + grain;
+      data[o + 3] = 255;
+    }
+    return { width: w, height: h, data };
+  };
+  for (const [tx, ty, a] of [[0, 0, 0.2], [30, 10, 1.1], [-15, 40, 2.4]]) {
+    const view = camera(1200, tx, ty, 4, 700, [0, 0]), at = (u, v) => { const q = view(u * Math.cos(a) - v * Math.sin(a), u * Math.sin(a) + v * Math.cos(a)); return [q[0] - IW / 2 + 400, q[1] - IH / 2 + 300]; };
+    const quad = [[-42.8, -26.99], [42.8, -26.99], [42.8, 26.99], [-42.8, 26.99]], corners = quad.map((q) => at(...q));
+    const mid = at(3, -2), r = P.findCard(draw(800, 600, P.homography(corners, quad)), mid);
+    const off = r && Math.max(...corners.map((c) => Math.min(...r.quad.map((q) => dist(c, q)))));
+    ok(r && off < 3, `card found at ${tx}/${ty}: ${off}`);
+  }
+  ok(P.findCard(draw(400, 300, null), [200, 150]) === null, 'no card, none found');
+}
+
 // ---------- focal length from EXIF ----------
 {
   const jpeg = (le, f35) => {
