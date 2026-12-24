@@ -789,11 +789,14 @@
       }
       if (src) { sub.appendChild(ImportPanel.chip(src, openImportPanel)); const oc = optionsChip(src); if (oc) sub.appendChild(oc); }
       if (list.some((x) => x.fresh)) sub.appendChild(mk('span', { className: 'tag-new', textContent: T('tag.new') }));
+      if (jobs.length > 1) sub.appendChild(moveSelect(list));
       c.appendChild(sub);
       box.appendChild(c);
     };
     for (const [id, list] of bySrc) card(sources.get(id).name, list, sources.get(id));
     for (const [name, list] of loose) card(name, list, null);
+    $('btnSplitJobs').hidden = bySrc.size + loose.size < 2;
+    $('btnNewJob').hidden = jobs.length > 1; $('btnNewJob').disabled = !items.length;
   }
 
   // compact list next to the nest view: what is placed
@@ -842,6 +845,7 @@
       renderLists(); commit(HL('hist.qtyN', { n: list.length }));
     });
     bar.appendChild(mk('label', {}, T('bulk.qty'), qi));
+    bar.appendChild(moveSelect(list));
     const rm = mk('button', { type: 'button', className: 'ghost small', textContent: T('bulk.remove') });
     rm.addEventListener('click', () => removeItems(list, HL('hist.removeN', { n: list.length })));
     const clr = mk('button', { type: 'button', className: 'link', textContent: T('bulk.clear') });
@@ -993,13 +997,19 @@
   }
   $('partFilter').addEventListener('input', (e) => { filterText = e.target.value.trim().toLowerCase(); renderLists(true); });
 
+  // outline of a rectSheets entry: a plain rectangle, or the drawn / photographed shape it carries
+  const sheetRings = (r) => (r.shape && r.shape.rings && r.shape.rings.length ? r.shape.rings : [[[0, 0], [r.w, 0], [r.w, r.h], [0, r.h]]]);
+  const sheetArea = (r) => (r.shape ? sheetRings(r).reduce((a, g, i) => a + (i ? -1 : 1) * Math.abs(Geo.area(g)), 0) : r.w * r.h);
+  const sizeText = (w, h) => Units.size(w, h, { digits: Units.isInch() ? 2 : 0 });
+  const sheetTitle = (r) => (!r.shape ? sizeText(r.w, r.h) : r.name || (r.shape.kind !== 'photo' && window.SheetShapes ? SheetShapes.label(r.shape.kind, r.shape.p) : T('shape.photo') + ' ' + sizeText(r.w, r.h)));
   function renderSheets() {
+    renderSheetPickers();
     const sl = $('sheets');
     sl.innerHTML = '';
     for (const r of rectSheets) {
       const row = document.createElement('div');
       row.className = 'item sheet-row';
-      const t = { w: r.w, h: r.h, outer: [[0, 0], [r.w, 0], [r.w, r.h], [0, r.h]], holes: [], isSheet: true };
+      const rings = sheetRings(r), t = { w: r.w, h: r.h, outer: rings[0], holes: rings.slice(1), isSheet: true };
       row.appendChild(thumb(t, keepoutRings(r)));
       const dims = document.createElement('div');
       dims.className = 'sheet-dims';
@@ -1007,7 +1017,13 @@
       const wI = lenInput(r.w, (v) => { r.w = v; resyncFixtures(r, r.w, r.h); renderLists(); commit(HL('hist.sheetW'), 'sw' + r.id); }, 2, true);
       const hI = lenInput(r.h, (v) => { r.h = v; resyncFixtures(r, r.w, r.h); renderLists(); commit(HL('hist.sheetH'), 'sh' + r.id); }, 2, true);
       const un = document.createElement('span'); un.className = 'unit'; un.textContent = Units.label();
-      dims.append(wI, '×', hI, un);
+      if (r.shape) { // a drawn or photographed shape: its name and size, changed in its own dialog
+        dims.classList.add('sheet-shaped');
+        const ed = mk('button', { type: 'button', className: 'ghost small', textContent: T('shape.edit') });
+        ed.setAttribute('aria-label', T('shape.editOf', { name: sheetTitle(r) }));
+        ed.addEventListener('click', () => editShape(r));
+        dims.append(mk('b', { textContent: r.shape.kind === 'photo' ? r.name || T('shape.photo') : T('shape.' + r.shape.kind), title: sheetTitle(r) }), mk('small', { className: 'dim', textContent: sizeText(r.w, r.h) }), ed);
+      } else dims.append(wI, '×', hI, un);
       const q = numInput(r.qty, (v) => { r.qty = Math.max(0, Math.round(v)); updateSteps(); commit(HL('hist.sheetQty'), 'sq' + r.id); });
       q.className = 'qty'; q.min = 0; q.title = T('sheet.qty.title');
       const ql = document.createElement('label'); ql.className = 'qty-l'; ql.append(T('sheet.qty'), q);
@@ -1018,7 +1034,7 @@
       del.addEventListener('click', () => { if (editingHolder === r) closeEditor(); rectSheets = rectSheets.filter((x) => x !== r); renderLists(); commit(HL('hist.sheetRemove')); });
       sub.appendChild(sheetButtons(del));
       row.appendChild(sub);
-      row.appendChild(koRow(r, r.w, r.h, [[[0, 0], [r.w, 0], [r.w, r.h], [0, r.h]]], Units.size(r.w, r.h, { digits: Units.isInch() ? 2 : 0 })));
+      row.appendChild(koRow(r, r.w, r.h, rings, sheetTitle(r)));
       sl.appendChild(row);
     }
     for (const it of items.filter((x) => x.isSheet)) {
@@ -1217,6 +1233,61 @@
     });
   })();
 
+  // ---------- special sheets: L, U, triangle, from a photo ----------
+  const shapeDialog = (kind) => (kind === 'photo' ? window.PhotoSheet : window.SheetShapes);
+  function addShape(kind) {
+    const d = shapeDialog(kind);
+    if (!d) return;
+    d.open({ kind }, (o) => {
+      rectSheets.push({ id: 'r' + Date.now(), w: o.w, h: o.h, qty: o.qty || 1, grain: null, koMode: 'none', name: o.name || '', shape: { kind: o.kind, p: o.p, rings: o.rings } });
+      renderLists();
+      commit(HL('hist.addSheet'));
+      toast(T('toast.addedSheet', { size: sheetTitle(rectSheets[rectSheets.length - 1]) }));
+    });
+  }
+  function editShape(r) {
+    const d = shapeDialog(r.shape.kind);
+    if (!d) return;
+    const id = r.id;
+    d.open({ kind: r.shape.kind, p: jclone(r.shape.p), qty: r.qty, name: r.name, rings: jclone(r.shape.rings), edit: true }, (o) => {
+      const at = rectSheets.findIndex((x) => x.id === id); // (undo may have replaced the object)
+      if (at < 0) return;
+      const n = rectSheets[at];
+      Object.assign(n, { w: o.w, h: o.h, qty: o.qty == null ? n.qty : o.qty, name: o.name || '', shape: { kind: o.kind, p: o.p, rings: o.rings } });
+      resyncFixtures(n, n.w, n.h);
+      renderLists();
+      commit(HL('hist.sheetShape'));
+    });
+  }
+  for (const b of document.querySelectorAll('[data-shape]')) b.addEventListener('click', () => addShape(b.dataset.shape));
+  // "use a part as sheet" and "my sheets" (special sheets of all jobs, and plain sizes that other jobs use)
+  function renderSheetPickers() {
+    const ps = $('partSheet'), ms = $('mySheets');
+    const opt = (v, t) => mk('option', { value: v, textContent: t });
+    const parts = items.filter((x) => !x.isSheet);
+    ps.replaceChildren(opt('', T('sheets.fromPart')), ...parts.map((x) => opt(x.id, `${x.name} (${sizeText(x.w, x.h)})`)));
+    ps.parentNode.hidden = !parts.length;
+    const seen = new Map();
+    for (const j of jobs || []) for (const r of j === activeJob ? rectSheets : j.live.rect) {
+      const k = JSON.stringify([r.w, r.h, r.shape ? r.shape.rings : 0]);
+      if (!seen.has(k)) seen.set(k, { r, jobs: new Set() });
+      seen.get(k).jobs.add(j);
+    }
+    mySheets = [...seen.values()].filter((x) => !x.jobs.has(activeJob));
+    ms.replaceChildren(opt('', T('sheets.mine')), ...mySheets.map((x, i) => opt(String(i), `${sheetTitle(x.r)} · ${[...x.jobs].map(jobName).join(', ')}`)));
+    ms.parentNode.hidden = !mySheets.length;
+  }
+  var mySheets = [];
+  $('partSheet').addEventListener('change', (e) => { const it = items.find((x) => String(x.id) === e.target.value); if (it) setUseAs([it], true); });
+  $('mySheets').addEventListener('change', (e) => {
+    const m = mySheets[+e.target.value];
+    if (e.target.value === '' || !m) return;
+    rectSheets.push(Object.assign(jclone(m.r), { id: 'r' + Date.now(), qty: 1 }));
+    renderLists();
+    commit(HL('hist.addSheet'));
+    toast(T('toast.addedSheet', { size: sheetTitle(m.r) }));
+  });
+
   // ---------- nesting run ----------
   const jobCfg = () => ({
     spacing: +settings.spacing || 0, margin: +settings.margin || 0, rotations: Math.max(1, settings.rotations | 0),
@@ -1233,7 +1304,7 @@
     try {
       const parts = items.filter((x) => !x.isSheet && x.qty > 0).map((it) => [it.id, it.qty, it.area, it.w, it.h, it.outer.length, it.holes.length, jobOrient(it, true), !!it.noFill]);
       const shapes = items.filter((x) => x.isSheet && x.qty > 0).map((it) => [it.id, it.qty, it.area, it.w, it.h, it.grain == null ? null : it.grain, keepoutRings(it)]);
-      const rects = rectSheets.filter((r) => r.qty > 0 && r.w > 0 && r.h > 0).map((r) => [r.w, r.h, r.qty, r.grain == null ? null : r.grain, keepoutRings(r)]);
+      const rects = rectSheets.filter((r) => r.qty > 0 && r.w > 0 && r.h > 0).map((r) => [r.w, r.h, r.qty, r.grain == null ? null : r.grain, keepoutRings(r)].concat(r.shape ? [r.shape.rings] : []));
       return JSON.stringify([parts, shapes, rects, jobCfg()]);
     } catch (e) { return 'unknown ' + Math.random(); }
   }
@@ -1245,7 +1316,7 @@
     const fileSheets = items.filter((it) => it.isSheet && it.srcSheet), otherShapes = items.filter((it) => it.isSheet && !it.srcSheet);
     const addShape = (it) => { if (it.qty > 0) sheetDefs.push({ name: it.name, rings: [it.outer].concat(it.holes), w: it.w, h: it.h, qty: it.qty, area: it.area, grain: grainOf(it.grain), keepouts: keepoutRings(it), ignored: ignoredRings(it), texts: it.texts || null }); };
     fileSheets.forEach(addShape);
-    for (const r of rectSheets) if (r.qty > 0 && r.w > 0 && r.h > 0) sheetDefs.push({ name: 'Plain sheet', rings: [[[0, 0], [r.w, 0], [r.w, r.h], [0, r.h]]], w: r.w, h: r.h, qty: r.qty, area: r.w * r.h, grain: grainOf(r.grain), keepouts: keepoutRings(r), ignored: ignoredRings(r) });
+    for (const r of rectSheets) if (r.qty > 0 && r.w > 0 && r.h > 0) sheetDefs.push({ name: r.shape ? sheetTitle(r) : 'Plain sheet', rings: sheetRings(r), w: r.w, h: r.h, qty: r.qty, area: sheetArea(r), grain: grainOf(r.grain), keepouts: keepoutRings(r), ignored: ignoredRings(r) });
     otherShapes.forEach(addShape);
     if (!partItems.length) throw new Error(T('err.noParts'));
     if (!sheetDefs.length) throw new Error(T('err.noSheets'));
@@ -1587,9 +1658,9 @@
     let bi = 0;
     job.sheetDefs.forEach((s, i) => { if (s.area > job.sheetDefs[bi].area) bi = i; });
     const big = job.sheetDefs[bi];
-    const rect = rectSheets.filter((r) => r.qty > 0 && r.w > 0 && r.h > 0).sort((a, b) => b.w * b.h - a.w * a.h)[0];
+    const rect = rectSheets.filter((r) => r.qty > 0 && r.w > 0 && r.h > 0).sort((a, b) => sheetArea(b) - sheetArea(a))[0];
     const shape = items.find((it) => it.isSheet && it.qty > 0 && it.area === big.area && it.w === big.w && it.h === big.h);
-    if (shape && (!rect || shape.area > rect.w * rect.h)) shape.qty++;
+    if (shape && (!rect || shape.area > sheetArea(rect))) shape.qty++;
     else if (rect) rect.qty++;
     else return;
     renderLists();
@@ -3219,6 +3290,7 @@
     if (statusFn === dropStatus) setStatus(dropStatus);
     updateNestCard(sheetN);
     if (typeof renderRuns === 'function') renderRuns();
+    if (typeof renderJobs === 'function') renderJobs();
   }
   function dropStatus() { return items.length ? T('status.ready') : T('status.drop'); }
 
@@ -3334,6 +3406,337 @@
     updateSteps();
     renderCompare();
   }
+
+  // ---------- jobs: named projects, each with its own parts, sheets, settings and results ----------
+  // Exactly one job is open and lives in the usual globals (items, groups, sources, rectSheets, settings, runs, best, paused).
+  // The others wait in job.live (the same objects, untouched) and job.snap (their frozen copy, for undo).
+  // With one job nothing of this shows, except "+ New job" under the files.
+  let jobSeq = 1;
+  var jobs = [{ id: 1, n: 1, name: '', live: null, snap: null, runs, activeRun }]; // var: lists are drawn before this line runs
+  var activeJob = jobs[0];
+  const jobBin = new Map([[1, jobs[0]]]); // every job made in this visit: undo of a removal brings its results back
+  const jobName = (j) => j.name || T('jobs.job', { n: j.n });
+  const freshRuns = () => [{ id: ++runSeq, letter: 'A', cfg: null, best: null, paused: null, chart: null, exported: false }];
+  const makeJob = (id, n, name, live) => { const j = { id, n, name: name || '', live, snap: snapOf(live), runs: freshRuns(), activeRun: null }; j.activeRun = j.runs[0]; jobBin.set(id, j); return j; };
+  const liveOf = (snap) => { const c = snapOf(snap); c.settings.units = settings.units; return c; };
+
+  function storeJob() {
+    if (run) pause();
+    cancelDistribute(); closeEditor();
+    saveActive();
+    const j = activeJob;
+    j.live = liveState(); j.runs = runs; j.activeRun = activeRun;
+    const sn = snapOf(j.live);
+    if (!j.snap || !sameSnap(j.snap, sn)) j.snap = sn;
+  }
+  function loadJob(j) {
+    activeJob = j;
+    const l = j.live;
+    items = l.items; rectSheets = l.rect;
+    groups.clear(); for (const g of l.groups) groups.set(g.id, g);
+    sources.clear(); for (const [id, x] of l.sources) sources.set(id, x);
+    prevNests.length = 0; prevNests.push(...l.prev);
+    const units = settings.units, workers = settings.workers;
+    Object.assign(settings, l.settings, { units, workers });
+    j.live = null; j.runs = j.runs || freshRuns();
+    runs = j.runs; activeRun = j.activeRun || runs[0];
+    selected.clear(); hideRestart();
+    for (const f of fields) if (f !== 'units') showField(f);
+    best = null; paused = null; $('scene').innerHTML = ''; shownLayout = null;
+    renderPrev();
+    loadRun(activeRun);
+    updateSteps(); renderCompare();
+  }
+  function openJob(j) {
+    if (!j || j === activeJob) return;
+    if (batch && batch.on && batch.queue[0] !== j.id) holdBatch();
+    storeJob();
+    loadJob(j);
+    updateUndoButtons();
+  }
+  // a new job takes over the settings and the plain sheet sizes of the open one (not its remnants: those exist once)
+  function blankJob() {
+    const l = { items: [], groups: [], sources: [], settings: Object.assign({}, settings), prev: [],
+      rect: jclone(rectSheets.filter((r) => !r.shape)).map((r, i) => Object.assign(r, { id: 'r' + Date.now() + '-' + i })) };
+    const n = Math.max(...jobs.map((j) => j.n)) + 1;
+    return makeJob(++jobSeq, n, '', l);
+  }
+  function newJob() {
+    const j = blankJob();
+    jobs.push(j);
+    openJob(j);
+    setScreen('parts');
+    commit(HL('hist.jobNew'));
+    toast(T('toast.jobNew', { name: jobName(j) }));
+    return j;
+  }
+  function renameJob(j, name) {
+    j.name = String(name || '').trim().slice(0, 60);
+    updateSteps(); renderSheets(); renderFiles();
+    commit(HL('hist.jobName'));
+  }
+  function removeJob(j) {
+    if (jobs.length < 2) return;
+    if (batch && batch.on) holdBatch();
+    const name = jobName(j), i = jobs.indexOf(j);
+    if (j === activeJob) openJob(jobs[i ? i - 1 : 1]);
+    jobs.splice(i, 1);
+    if (batch) { batch.queue = batch.queue.filter((id) => id !== j.id); if (!batch.queue.length) batch = null; }
+    renderLists(true); updateSteps();
+    commit(HL('hist.jobRemove', { name }));
+    toast(T('toast.jobRemoved', { name }));
+  }
+  // parts of the open job go to another one (null: a new one). A whole file takes its drawing along; a part of a file
+  // leaves the geometry check, because its drawing no longer matches one list of parts.
+  function moveItems(list, to, quiet) {
+    if (!list.length || to === activeJob) return null;
+    if (run) { holdBatch(); pause(); }
+    if (!to) { to = blankJob(); jobs.push(to); }
+    const ids = new Set(list.map((x) => x.id));
+    if (editingHolder && ids.has(editingHolder.id)) closeEditor();
+    const rest = items.filter((x) => !ids.has(x.id));
+    for (const src of new Set(list.map((x) => x.srcId).filter(Boolean))) {
+      const s = sources.get(src);
+      if (s && !rest.some((x) => x.srcId === src)) to.live.sources.push([src, s]);
+      else for (const x of items) if (x.srcId === src) delete x.srcId;
+      sources.delete(src);
+    }
+    for (const g of new Set(list.map((x) => x.group).filter(Boolean))) {
+      const o = groups.get(g);
+      if (o && !to.live.groups.some((x) => x.id === g)) to.live.groups.push(Object.assign({}, o));
+    }
+    for (const x of list) { delete x.fresh; x.placed = undefined; x.fitWhy = null; selected.delete(x.id); }
+    items = rest;
+    to.live.items = to.live.items.concat(list);
+    to.snap = snapOf(to.live);
+    if (quiet) return to;
+    renderLists();
+    commit(HL('hist.jobMove', { name: jobName(to) }));
+    toast(T('toast.jobMoved', { n: list.length, name: jobName(to) }));
+    return to;
+  }
+  // one job per file: the first file stays, every other one gets a job with the file's name
+  function splitJobs() {
+    const by = new Map();
+    for (const it of items) { const k = it.srcId || it.file || it.name; if (!by.has(k)) by.set(k, []); by.get(k).push(it); }
+    if (by.size < 2) return;
+    const nameOf = (l) => baseName((l[0].srcId && sources.get(l[0].srcId) || {}).name || l[0].file || l[0].name).slice(0, 60);
+    const lists = [...by.values()], names = lists.map(nameOf);
+    lists.slice(1).forEach((l, i) => { const j = moveItems(l, null, true); if (j) j.name = names[i + 1]; });
+    if (!activeJob.name) activeJob.name = names[0];
+    renderLists();
+    commit(HL('hist.jobSplit'));
+    toast(T('toast.jobSplit', { n: lists.length }));
+  }
+  function moveSelect(list) {
+    const s = mk('select', { className: 'job-move', title: T('jobs.move.title') });
+    s.setAttribute('aria-label', T('jobs.move'));
+    s.append(mk('option', { value: '', textContent: T('jobs.move') }));
+    for (const j of jobs) if (j !== activeJob) s.append(mk('option', { value: String(j.id), textContent: jobName(j) }));
+    s.append(mk('option', { value: 'new', textContent: T('jobs.new') }));
+    s.addEventListener('change', () => { if (s.value) moveItems(list, s.value === 'new' ? null : jobs.find((j) => String(j.id) === s.value)); });
+    return s;
+  }
+  // undo / redo: put every job back as it was in the snapshot and show the one the change was made in
+  function applyHist(s, showId) {
+    const want = s.jobs.map((e) => {
+      const st = stateOf(s, e.id);
+      const j = jobs.find((x) => x.id === e.id) || jobBin.get(e.id) || makeJob(e.id, e.n, e.name, liveOf(st));
+      j.name = e.name;
+      return { j, st };
+    });
+    const show = (want.find((x) => x.j.id === showId) || want.find((x) => x.j.id === s.job)).j;
+    if (show !== activeJob) { storeJob(); }
+    for (const { j, st } of want) {
+      if (j === show && j === activeJob) { applySnap(st); continue; }
+      if (j.snap === st || (j.snap && sameSnap(j.snap, st) && j.live)) continue;
+      j.live = liveOf(st); j.snap = st;
+    }
+    jobs.length = 0; jobs.push(...want.map((x) => x.j));
+    if (show !== activeJob) loadJob(show); else { updateSteps(); renderLists(true); }
+    if (batch) { batch.queue = batch.queue.filter((id) => jobs.some((j) => j.id === id)); if (!batch.queue.length) batch = null; }
+  }
+
+  // ---------- batch: every job in turn, each with all threads and the same time ----------
+  // {queue: [job ids still to do, first = now], per: ms per job, used: ms the first one had, on, at, note: Map id -> why skipped, idle}
+  var batch = null;
+  let batchPer = 60, batchClock = null;
+  // timers of a page in the background are slowed down to one a minute, those of a worker are not
+  function batchTimer(on) {
+    if (!on) { if (batchClock) batchClock.stop(); batchClock = null; return; }
+    if (batchClock) return;
+    try {
+      const url = URL.createObjectURL(new Blob(['setInterval(()=>postMessage(0),500)'], { type: 'text/javascript' })), w = new Worker(url);
+      w.onmessage = batchTick; batchClock = { stop: () => { w.terminate(); URL.revokeObjectURL(url); } };
+    } catch (e) { const t = setInterval(batchTick, 500); batchClock = { stop: () => clearInterval(t) }; }
+  }
+  function startBatch() {
+    if (run) pause();
+    batch = { queue: jobs.map((j) => j.id), per: batchPer * 1000, used: 0, on: false, at: 0, note: new Map(), done: new Set(), idle: 0 };
+    continueBatch();
+  }
+  function continueBatch() {
+    if (!batch || !batch.queue.length) return;
+    batch.on = true;
+    if (screen !== 'nest') setScreen('nest');
+    batchTimer(true);
+    batchJob();
+  }
+  // search the first job of the queue; jobs that cannot be nested are passed over
+  function batchJob() {
+    while (batch && batch.queue.length) {
+      const j = jobs.find((x) => x.id === batch.queue[0]);
+      if (j) {
+        if (j !== activeJob) openJob(j);
+        const why = stepState().why;
+        if (!why) {
+          if (!run) { if (canResume()) resume(); else { hideRestart(); start(); } }
+          if (run) { batch.at = performance.now(); batch.idle = 0; updateSteps(); return; }
+        }
+        batch.note.set(j.id, why || T('jobs.st.failed'));
+      }
+      batch.queue.shift(); batch.used = 0;
+    }
+    endBatch();
+  }
+  function batchTick() {
+    if (!batch || !batch.on) return;
+    if (!run) { // paused by something else (a dialog, another setup): the batch waits; ended by itself: the next job
+      if (++batch.idle < 3) return;
+      if (paused) { holdBatch(); updateSteps(); } else nextInBatch();
+      return;
+    }
+    batch.idle = 0;
+    if (batch.used + performance.now() - batch.at >= batch.per) nextInBatch(); else renderJobs();
+  }
+  function nextInBatch() {
+    if (!batch) return;
+    if (run) pause();
+    const id = batch.queue.shift();
+    if (id != null) batch.done.add(id);
+    batch.used = 0;
+    if (!batch.on) { if (!batch.queue.length) batch = null; updateSteps(); return; }
+    batchJob();
+  }
+  function holdBatch() {
+    if (!batch || !batch.on) return;
+    if (run) batch.used += performance.now() - batch.at;
+    batch.on = false; batchTimer(false);
+  }
+  function endBatch() {
+    batchTimer(false);
+    const notes = batch ? batch.note : new Map();
+    batch = null;
+    let sheets = 0, left = 0, ok = 0;
+    for (const j of jobs) { const b = jobBest(j); if (b && !notes.has(j.id)) { ok++; sheets += b.layout.sheets.length; left += (b.layout.unplaced || []).length; } }
+    updateSteps();
+    toast(T('toast.batchDone', { jobs: ok, sheets: T('n.sheets', { n: sheets }) }) + (left ? ' ' + T('toast.batchLeft', { parts: T('n.parts', { n: left }) }) : '') + (notes.size ? ' ' + T('toast.batchSkipped', { n: notes.size }) : ''));
+  }
+
+  // ---------- the job bar ----------
+  const jobBest = (j) => (j === activeJob ? best : j.activeRun && j.activeRun.best);
+  function jobInfo(j) {
+    const on = j === activeJob, list = on ? items : j.live.items, rect = on ? rectSheets : j.live.rect, b = jobBest(j), pz = on ? paused : j.activeRun && j.activeRun.paused;
+    const pcs = list.reduce((s, x) => s + (x.isSheet ? 0 : x.qty), 0);
+    const sheetN = rect.reduce((s, r) => s + (r.w > 0 && r.h > 0 ? r.qty : 0), 0) + list.reduce((s, x) => s + (x.isSheet ? x.qty : 0), 0);
+    const left = b ? (b.layout.unplaced || []).length : 0;
+    const q = batch ? batch.queue.indexOf(j.id) : -1;
+    let st, cls = '';
+    if (on && run) { st = batch && batch.on ? T('jobs.st.left', { time: fmtTime(Math.max(0, batch.per - batch.used - (performance.now() - batch.at)) / 1000) }) : T('runs.st.searching'); cls = 'running'; }
+    else if (!pcs) { st = T('jobs.st.noParts'); cls = 'warn'; }
+    else if (!sheetN) { st = T('jobs.st.noSheet'); cls = 'warn'; }
+    else if (q >= 0) st = q ? T('jobs.st.queued') : T('runs.st.paused');
+    else if (left) { st = T('jobs.st.leftOver', { n: left }); cls = 'warn'; }
+    else if (b) { st = pz ? T('jobs.st.ready') : T('runs.st.done'); cls = 'ok'; }
+    else st = T('runs.notStarted');
+    const res = b ? T('n.sheets', { n: b.layout.sheets.length }) + ' · ' + utilisation(b.layout, b.lookup, b.job.cfg.placement) : T('n.sheets', { n: sheetN }) + ' ' + T('jobs.available');
+    return { on, pcs: T('n.pieces', { n: pcs }), res, st, cls, b };
+  }
+  const jobCards = new Map(); // job id -> {el, ...}
+  function renderJobs() {
+    if (!jobs) return;
+    const bar = $('jobBar'), many = jobs.length > 1;
+    $('btnExportJobs').hidden = !many;
+    $('btnExportJobs').disabled = !!run || !jobs.some(jobBest);
+    if (bar.hidden === many) { bar.hidden = !many; if (shownLayout && screen !== 'parts') requestAnimationFrame(() => { if (shownLayout) $('btnFit').click(); }); }
+    if (!many) { bar.replaceChildren(); jobCards.clear(); return; }
+    let row = bar.querySelector('.job-cards'), act = bar.querySelector('.job-act');
+    if (!row) { row = mk('div', { className: 'job-cards' }); act = mk('div', { className: 'job-act' }); bar.replaceChildren(row, act); }
+    const ids = jobs.map((j) => j.id).join();
+    if (row.dataset.ids !== ids) { row.replaceChildren(...jobs.map(jobCard)); row.dataset.ids = ids; for (const id of [...jobCards.keys()]) if (!jobs.some((j) => j.id === id)) jobCards.delete(id); }
+    for (const j of jobs) paintCard(j);
+    const key = [I18n.lang, !!batch, batch && batch.on, batchPer].join();
+    if (act.dataset.key !== key) { act.dataset.key = key; act.replaceChildren(...batchButtons()); }
+  }
+  function jobCard(j) {
+    const open = mk('button', { type: 'button', className: 'jc-open' });
+    const cv = mk('canvas', { width: 132, height: 88 }); cv.setAttribute('aria-hidden', 'true');
+    const name = mk('b', { className: 'jc-name' }), l1 = mk('span', { className: 'jc-l1' }), l2 = mk('span', { className: 'jc-l2' });
+    open.append(cv, mk('span', { className: 'jc-txt' }, name, l1, l2));
+    open.addEventListener('click', () => openJob(j));
+    const ren = mk('button', { type: 'button', className: 'icon jc-ren', textContent: '✎' }), rm = mk('button', { type: 'button', className: 'icon jc-rm', textContent: '×' });
+    const el = mk('div', { className: 'job-card' }, open, mk('span', { className: 'jc-tools' }, ren, rm));
+    const edit = () => {
+      if (el.querySelector('input')) return;
+      const inp = mk('input', { type: 'text', value: jobName(j), maxLength: 60, className: 'jc-input' });
+      inp.setAttribute('aria-label', T('jobs.name'));
+      let over = false;
+      const done = (save) => { if (over) return; over = true; inp.remove(); el.classList.remove('editing'); if (save && inp.value.trim() !== jobName(j)) renameJob(j, inp.value); };
+      inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') done(true); else if (e.key === 'Escape') { e.stopPropagation(); done(false); } });
+      inp.addEventListener('blur', () => done(true));
+      el.classList.add('editing'); el.appendChild(inp); inp.focus(); inp.select();
+    };
+    ren.addEventListener('click', edit);
+    open.addEventListener('dblclick', edit);
+    rm.addEventListener('click', () => removeJob(j));
+    jobCards.set(j.id, { el, open, cv, name, l1, l2, ren, rm, layout: undefined, key: '' });
+    return el;
+  }
+  function paintCard(j) {
+    const c = jobCards.get(j.id), f = jobInfo(j);
+    const key = [I18n.lang, jobName(j), f.on, f.pcs, f.res, f.st, f.cls].join('|');
+    if (key !== c.key) {
+      c.key = key;
+      c.el.className = 'job-card' + (f.on ? ' on' : '') + (f.cls ? ' ' + f.cls : '') + (c.el.classList.contains('editing') ? ' editing' : '');
+      c.open.setAttribute('aria-pressed', f.on);
+      c.name.textContent = c.open.title = jobName(j); c.l1.textContent = f.pcs + ' · ' + f.res; c.l2.textContent = f.st;
+      for (const [b, k] of [[c.ren, 'jobs.renameOf'], [c.rm, 'jobs.removeOf']]) { b.title = T(k, { name: jobName(j) }); b.setAttribute('aria-label', b.title); }
+    }
+    const lay = f.b ? f.b.layout : null;
+    if (lay !== c.layout) { c.layout = lay; if (lay) drawThumb(c.cv, lay, f.b.lookup); else c.cv.getContext('2d').clearRect(0, 0, c.cv.width, c.cv.height); }
+  }
+  function batchButtons() {
+    const b = (k, cls, fn) => { const x = mk('button', { type: 'button', className: cls, textContent: T(k), title: T(k + '.title') }); x.addEventListener('click', fn); return x; };
+    const add = b('jobs.new', 'ghost small', newJob);
+    if (batch && batch.on) return [b('jobs.next', 'ghost small', nextInBatch), b('jobs.hold', 'dark small', () => { holdBatch(); pause(); updateSteps(); })];
+    const per = mk('select', { title: T('jobs.per.title') });
+    per.setAttribute('aria-label', T('jobs.per.title'));
+    for (const s of [30, 60, 180, 600]) per.append(mk('option', { value: String(s), textContent: T('jobs.per', { time: s < 60 ? s + ' s' : s / 60 + ' min' }) }));
+    per.value = String(batchPer);
+    per.addEventListener('change', () => { batchPer = +per.value; if (batch) batch.per = batchPer * 1000; });
+    if (batch) return [add, per, b('jobs.cancel', 'ghost small', () => { batch = null; updateSteps(); }), b('jobs.continue', 'primary small', continueBatch)];
+    return [add, per, b('jobs.all', 'primary small', startBatch)];
+  }
+  $('btnNewJob').addEventListener('click', newJob);
+  $('btnSplitJobs').addEventListener('click', splitJobs);
+  // all jobs in one zip. Each job is opened for a moment: the cut lines depend on its settings
+  $('btnExportJobs').addEventListener('click', () => {
+    if (run) return;
+    const back = activeJob, files = [], used = new Set();
+    for (const j of jobs.slice()) {
+      if (!jobBest(j)) continue;
+      openJob(j);
+      let dir = jobName(j).replace(/[\\/:*?"<>|\x00-\x1f]/g, '_').replace(/[. ]+$/, '') || 'job';
+      for (let i = 2, d = dir; used.has(dir.toLowerCase()); i++) dir = d + ' ' + i;
+      used.add(dir.toLowerCase());
+      const o = exportOpts(best);
+      files.push({ name: dir + '/nested.dxf', data: Exporter.toDXF(best.layout, best.lookup, o) }, { name: dir + '/nested.svg', data: Exporter.toSVG(best.layout, best.lookup, o) });
+      exportedOnce = true;
+    }
+    openJob(back);
+    if (files.length) download('nested-jobs.zip', Zip.make(files), 'application/zip');
+  });
+
   function runResult(r) {
     const b = r === activeRun ? best : r.best;
     const pz = r === activeRun ? paused : r.paused;
@@ -3470,7 +3873,9 @@
     sheets.forEach((s, i) => {
       const d = dims[i], oy = (H - th * k) / 2;
       ctx.fillStyle = '#ece5d6'; ctx.strokeStyle = '#8b8b80'; ctx.lineWidth = 1;
-      ctx.fillRect(ox, oy, d.w * k, d.h * k); ctx.strokeRect(ox + 0.5, oy + 0.5, d.w * k - 1, d.h * k - 1);
+      ctx.beginPath();
+      for (const ring of d.rings || [[[0, 0], [d.w, 0], [d.w, d.h], [0, d.h]]]) { ring.forEach((q, j) => { if (j) ctx.lineTo(ox + q[0] * k, oy + q[1] * k); else ctx.moveTo(ox + q[0] * k, oy + q[1] * k); }); ctx.closePath(); }
+      ctx.fill('evenodd'); ctx.stroke();
       for (const p of s.placements) {
         const it = lookup.part(p.t), a = p.angle * Math.PI / 180, c = Math.cos(a), sn = Math.sin(a);
         ctx.beginPath();
@@ -3547,7 +3952,7 @@
       app: 'SVG/DXF Nest', time: new Date().toISOString(), url: location.href.split('?')[0],
       browser: navigator.userAgent, cores, language: I18n.lang, mode: uiMode,
       settings: Object.assign({}, settings),
-      sheets: rectSheets.map((r) => ({ w: r.w, h: r.h, qty: r.qty, grain: r.grain, noCutZones: r.koMode })),
+      sheets: rectSheets.map((r) => Object.assign({ w: r.w, h: r.h, qty: r.qty, grain: r.grain, noCutZones: r.koMode }, r.shape ? { name: r.name, shape: r.shape } : {})),
       files: [...sources.values()].map((s) => ({ name: s.name, options: s.opts })),
       parts: items.map((it) => ({ name: it.name, file: it.file, size: [r1(it.w), r1(it.h)], area: r1(it.area), holes: (it.holes || []).length, qty: it.qty, useAs: it.isSheet ? 'sheet' : 'part', orient: it.orient || undefined, fit: it.fitWhy || undefined })),
       pieces: job ? job.instances.length : 0,
@@ -3782,7 +4187,7 @@
       for (const k of Object.keys(settings)) if (!skip.has(k) && dbg.settings && k in dbg.settings) settings[k] = dbg.settings[k];
       for (const f of fields) if (f !== 'units') showField(f);
       if (Array.isArray(dbg.sheets)) { // exactly the package's plain sheets (none: the sheet is a drawn outline, restored with its file)
-        rectSheets = dbg.sheets.map((s, i) => ({ id: 'r' + Date.now() + i, w: s.w, h: s.h, qty: s.qty, grain: s.grain == null ? null : s.grain, koMode: s.noCutZones || 'none' }));
+        rectSheets = dbg.sheets.map((s, i) => ({ id: 'r' + Date.now() + i, w: s.w, h: s.h, qty: s.qty, grain: s.grain == null ? null : s.grain, koMode: s.noCutZones || 'none', ...(s.shape ? { name: s.name, shape: s.shape } : {}) }));
       }
       // sources, read with the options they had
       const safe = (n) => String(n).replace(/[\\/:*?"<>|\x00-\x1f]/g, '_') || 'file';
@@ -3890,7 +4295,7 @@
     if (canResume()) resume(); else start();
   }
   $('btnStart').addEventListener('click', startOrResume);
-  $('btnStop').addEventListener('click', pause);
+  $('btnStop').addEventListener('click', () => { holdBatch(); pause(); });
   $('btnNewRun').addEventListener('click', newRun);
   $('btnUndo').addEventListener('click', undo);
   $('btnRedo').addEventListener('click', redo);
@@ -4069,16 +4474,26 @@
     return c;
   };
   const copySrc = (s) => Object.assign({}, s, { hist: (s.hist || []).slice(), opts: Object.assign({}, s.opts) });
-  const snapSettings = () => { const s = jclone(settings); delete s.units; return s; };
+  const snapSettings = (of) => { const s = jclone(of || settings); delete s.units; return s; };
   function takeSnap(label, undoBest) {
+    return Object.assign(snapOf(liveState()), {
+      label, undoBest: undoBest || null, job: activeJob.id,
+      jobs: jobs.map((j) => ({ id: j.id, n: j.n, name: j.name, state: j === activeJob ? null : j.snap })),
+    });
+  }
+  // the parts, sheets and settings of one job, copied so that later edits do not reach the copy
+  function snapOf(l) {
     return {
-      label, undoBest: undoBest || null,
-      items: items.map(cloneItem),
-      groups: [...groups.values()].map((g) => Object.assign({}, g)),
-      sources: [...sources].map(([id, s]) => [id, copySrc(s)]),
-      rect: jclone(rectSheets), settings: snapSettings(), prev: prevNests.slice(),
+      items: l.items.map(cloneItem),
+      groups: l.groups.map((g) => Object.assign({}, g)),
+      sources: l.sources.map(([id, s]) => [id, copySrc(s)]),
+      rect: jclone(l.rect), settings: snapSettings(l.settings), prev: l.prev.slice(),
     };
   }
+  const liveState = () => ({ items, groups: [...groups.values()], sources: [...sources], rect: rectSheets, settings: Object.assign({}, settings), prev: prevNests.slice() });
+  const stateOf = (s, id) => (s.job === id ? s : (s.jobs.find((j) => j.id === id) || {}).state);
+  const sameJobs = (a, b) => a.jobs.length === b.jobs.length && a.jobs.every((j, i) => j.id === b.jobs[i].id && j.name === b.jobs[i].name)
+    && a.jobs.every((j) => { const x = stateOf(a, j.id), y = stateOf(b, j.id); return x === y || sameSnap(x, y); });
   const TRANSIENT = new Set(['placed', 'fitWhy', 'fitTurn', 'fitAngles', 'oriOpen', 'fresh']); // derived or display-only
   const GEOMETRY = new Set(['outer', 'holes', 'extras', 'texts', 'curves']);
   const jeq = (a, b) => JSON.stringify(a) === JSON.stringify(b);
@@ -4103,11 +4518,11 @@
   function commit(label, key, undoBest) {
     const s = takeSnap(label, undoBest);
     const cur = hist.stack[hist.idx];
-    if (cur && sameSnap(cur, s) && !undoBest) return;
+    if (cur && sameJobs(cur, s) && !undoBest) return;
     const now = Date.now();
     if (cur && key && key === hist.key && now - hist.at < COALESCE_MS && hist.idx > 0 && hist.idx === hist.stack.length - 1) {
       hist.stack[hist.idx] = s; // the same field edited again: one step
-      if (sameSnap(hist.stack[hist.idx - 1], s)) { hist.stack.pop(); hist.idx--; hist.key = null; } // edited back to where it was
+      if (sameJobs(hist.stack[hist.idx - 1], s)) { hist.stack.pop(); hist.idx--; hist.key = null; } // edited back to where it was
     } else {
       hist.stack.length = hist.idx + 1; // a new change ends the redo chain
       hist.stack.push(s);
@@ -4160,7 +4575,7 @@
     if (hist.idx <= 0) { toast(T('toast.nothingUndo')); return; }
     const was = hist.stack[hist.idx];
     hist.idx--; hist.key = null;
-    applySnap(hist.stack[hist.idx]);
+    applyHist(hist.stack[hist.idx], was.job);
     if (was.undoBest && !best) showBest(was.undoBest);
     updateUndoButtons();
     toast(T('toast.undone', { label: labelText(was.label) }));
@@ -4170,7 +4585,7 @@
     if (hist.idx >= hist.stack.length - 1) { toast(T('toast.nothingRedo')); return; }
     hist.idx++; hist.key = null;
     const now = hist.stack[hist.idx];
-    applySnap(now);
+    applyHist(now, now.job);
     if (now.undoBest && best === now.undoBest) showBest(null);
     updateUndoButtons();
     toast(T('toast.redone', { label: labelText(now.label) }));
@@ -4198,7 +4613,7 @@
     if (isUndo) undo(); else redo();
   });
 
-  window.NestApp = { importText, start, stop: pause, pause, resume, newRun, undo, redo, commit, buildJob, jobSig,
+  window.NestApp = { jobs: () => jobs, openJob: (id) => openJob(jobs.find((j) => j.id === id)), newJob, splitJobs, moveItems, startBatch, get batch() { return batch; }, get activeJob() { return activeJob; }, sheets: () => rectSheets, addSheet: (r) => { rectSheets.push(Object.assign({ id: 'r' + Date.now(), qty: 1, grain: null, koMode: 'none' }, r)); renderLists(); commit(HL('hist.addSheet')); }, importText, start, stop: pause, pause, resume, newRun, undo, redo, commit, buildJob, jobSig,
     get best() { return best; }, get run() { return run; }, get paused() { return paused; }, get canResume() { return canResume(); },
     history: () => ({ idx: hist.idx, labels: hist.stack.map((s) => s.label) }), items: () => items, renderLists, settings, Units,
     // load an example by its EXAMPLES key (meccano, meccano50, crosses, parts, chair, puzzle, brackets, shelfKit, frames, gussets, slanted, chairLegs, jigsaw);

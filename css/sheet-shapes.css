@@ -1,0 +1,65 @@
+/* Shape wizard (js/sheet-shapes.js): L, U and triangle sheets. Loaded after style.css, ui.css and mobile.css. */
+.gm.shp { width: min(920px, 96vw); height: min(720px, 94vh); height: min(720px, 94dvh); }
+.gm.shp:focus { outline: none; }
+.shp .shp-x { margin-left: auto; }
+.shp-tabs { padding: 8px 12px; border-bottom: 1px solid var(--line); }
+.shp-choices { display: flex; gap: 6px; }
+.shp-choice { display: flex; align-items: center; justify-content: center; gap: 8px; background: #fff; border: 2px solid var(--line); border-radius: 8px; padding: 5px 8px; color: inherit; min-width: 0; }
+.shp-choice:hover { border-color: var(--pri); }
+.shp-choice.on { border-color: var(--pri-2); background: var(--sel-bg); font-weight: 650; }
+.shp-ico { width: 30px; height: 24px; flex: none; }
+.shp-ico path { fill: var(--sheet); stroke: var(--text); stroke-width: 1.4; vector-effect: non-scaling-stroke; }
+.shp-choice.on .shp-ico path { fill: var(--sel); }
+.shp-tabs .shp-choice { flex: 1; }
+.shp-body { flex: 1; display: flex; min-height: 0; }
+.shp-form { width: 320px; flex: none; display: flex; flex-direction: column; gap: 10px; padding: 12px; overflow-y: auto; border-right: 1px solid var(--line); }
+.shp-group { display: flex; flex-direction: column; gap: 4px; }
+.shp-corner .shp-choice, .shp-open .shp-choice { flex: 1; }
+.shp-mode .shp-choice { flex: 1 1 0; flex-direction: column; gap: 3px; font-size: 12px; line-height: 1.25; }
+.shp-lbl { font-size: 13px; color: var(--muted); }
+.shp-fields { display: flex; flex-direction: column; gap: 8px; }
+.shp-field { display: flex; flex-direction: column; gap: 2px; }
+.shp-inwrap { display: flex; align-items: center; gap: 6px; }
+.shp-inwrap input { flex: 1; min-width: 0; font: inherit; padding: 5px 8px; border: 1px solid var(--line); border-radius: 6px; background: #fff; }
+.shp-unit { width: 24px; flex: none; font-size: 13px; color: var(--muted); }
+.shp-field.bad input { border-color: var(--bad); background: var(--bad-bg); }
+.shp-err { font-size: 12.5px; line-height: 1.35; color: var(--bad); }
+.shp-err:empty { display: none; }
+.shp-view { flex: 1; min-width: 0; min-height: 0; position: relative; background: #fff; }
+.shp-svg { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.shp-svg.stale { opacity: .45; }
+.shp-outline { fill: var(--sheet); stroke: var(--text); stroke-width: 1.6; stroke-linejoin: round; }
+.shp-dim { cursor: pointer; }
+.shp-line, .shp-ext { fill: none; stroke: var(--head); stroke-width: 1; }
+.shp-ext { stroke-width: .7; }
+.shp-guide { stroke-dasharray: 4 3; }
+.shp-head { fill: var(--head); }
+.shp-hit { fill: none; stroke: transparent; stroke-width: 26; }
+.shp-dim text { fill: var(--text); font-size: 13px; text-anchor: middle; dominant-baseline: central; paint-order: stroke; stroke: #fff; stroke-width: 4px; stroke-linejoin: round; }
+.shp-dim:hover .shp-line { stroke-width: 2; }
+.shp-dim.on .shp-line, .shp-dim.on .shp-ext { stroke: var(--hi); }
+.shp-dim.on .shp-line { stroke-width: 2.6; }
+.shp-dim.on .shp-head { fill: var(--hi); }
+.shp-dim.on text { fill: var(--hi); font-weight: 700; font-size: 14px; }
+.shp-foot { display: flex; justify-content: flex-end; gap: 8px; padding: 10px 12px; border-top: 1px solid var(--line); }
+
+@media (pointer: coarse) {
+  .shp button, .shp-inwrap input { min-height: 40px; }
+  .shp .shp-x { min-width: 40px; }
+}
+
+/* phones: full screen, the drawing stays in view above the fields */
+@media (max-width: 760px) {
+  .gm.shp { width: 100vw; height: 100vh; height: 100dvh; max-height: 100dvh; border-radius: 0; }
+  .shp .shp-x { min-width: 40px; min-height: 40px; }
+  .shp-tabs { padding: 6px 8px; }
+  .shp-tabs .shp-choice { flex-direction: column; gap: 2px; font-size: 13px; }
+  .shp-body { flex-direction: column; overflow-y: auto; overscroll-behavior: contain; }
+  .shp-view { order: -1; flex: none; position: sticky; top: 0; z-index: 1; height: 260px; height: clamp(170px, 36dvh, 300px); border-bottom: 1px solid var(--line); }
+  .shp-form { width: auto; border-right: 0; overflow: visible; }
+  .shp-choice { min-height: 44px; }
+  .shp-inwrap input { min-height: 40px; font-size: 16px; }
+  .shp-form input, .shp-form button { scroll-margin: calc(clamp(170px, 36dvh, 300px) + 24px) 0 60px; }
+  .shp-foot { padding-bottom: calc(10px + env(safe-area-inset-bottom)); }
+  .shp-foot button { flex: 1; min-height: 44px; }
+}

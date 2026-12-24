@@ -8,6 +8,9 @@
 <link rel="stylesheet" href="css/style.css">
 <link rel="stylesheet" href="css/ui.css">
 <link rel="stylesheet" href="css/mobile.css">
+<link rel="stylesheet" href="css/jobs.css">
+<link rel="stylesheet" href="css/sheet-shapes.css">
+<link rel="stylesheet" href="css/photo-sheet.css">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 24 24%22%3E%3Crect x=%222%22 y=%222%22 width=%2220%22 height=%2220%22 rx=%223%22 fill=%22%23626d71%22/%3E%3Cpath d=%22M5 5h6v5H5zM13 5h6l-3 6zM5 13h4v6H5z%22 fill=%22%23f4ede1%22/%3E%3C/svg%3E">
 </head>
 <body class="easy" data-screen="parts">
@@ -61,6 +64,7 @@
     <div id="gridBody" class="grid-body"></div>
   </div>
 </div>
+<div id="jobBar" class="job-bar" role="group" aria-label="Jobs" data-i18n-aria="jobs.aria" hidden></div>
 <div id="app">
   <!-- ============ 1. Parts screen ============ -->
   <section id="scrParts" class="screen scr-parts" aria-label="Parts" data-i18n-aria="nav.parts">
@@ -73,6 +77,10 @@
       <div id="dropHint" class="hint" data-i18n-html="steps.parts.drop">Or drop <b>.svg</b> or <b>.dxf</b> files anywhere in the window.<br>Each closed outline becomes a part; anything inside it belongs to it.</div>
       <div class="pane-sub" data-i18n="files.list">Files in this job</div>
       <div id="fileList" class="file-list"></div>
+      <div class="job-links">
+        <button id="btnNewJob" class="ghost small" type="button" title="Start a second job with its own parts and sheets; all jobs can be nested one after the other" data-i18n="jobs.new" data-i18n-title="jobs.new.title">+ New job</button>
+        <button id="btnSplitJobs" class="ghost small" type="button" hidden title="Give every file its own job, each with its own sheets" data-i18n="jobs.split" data-i18n-title="jobs.split.title">One job per file</button>
+      </div>
       <div class="examples">
         <span class="muted" data-i18n="files.examples">Examples:</span>
         <button id="btnExample" class="link" data-i18n="steps.parts.example">Load example</button>
@@ -249,6 +257,14 @@
           <div class="row std-sheet">
             <select id="stdSheet" aria-label="Add a standard sheet size" title="Add a standard material sheet or laser bed size" data-i18n-aria="steps.sheets.std.aria" data-i18n-title="steps.sheets.std.title"><option value="" data-i18n="steps.sheets.std.ph">+ Standard sheet size…</option></select>
           </div>
+          <div class="shape-btns" role="group" aria-label="Add a special sheet" data-i18n-aria="shape.aria">
+            <button type="button" class="ghost small shape-btn" data-shape="L"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M4 4h7v9h9v7H4z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg><span data-i18n="shape.L">L shape</span></button>
+            <button type="button" class="ghost small shape-btn" data-shape="U"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M4 4h5v10h6V4h5v16H4z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg><span data-i18n="shape.U">U shape</span></button>
+            <button type="button" class="ghost small shape-btn" data-shape="tri"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M4 20L10 4l10 16z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg><span data-i18n="shape.tri">Triangle</span></button>
+            <button type="button" class="ghost small shape-btn" data-shape="photo"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M3 7h4l2-3h6l2 3h4v12H3zM12 9.5a3.5 3.5 0 100 7 3.5 3.5 0 000-7z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg><span data-i18n="shape.photo">From a photo</span></button>
+          </div>
+          <div class="row std-sheet"><select id="partSheet" aria-label="Use a part as sheet" data-i18n-aria="sheets.fromPart"></select></div>
+          <div class="row std-sheet"><select id="mySheets" aria-label="Sheets of other jobs" data-i18n-aria="sheets.mine"></select></div>
           <p class="hint" data-i18n-html="sheets.asSheet">Any part can be a sheet: switch <b>Use as</b> to <b>Sheet</b> in the parts table (offcuts, round blanks, plates with holes…).</p>
           <p class="hint adv" data-i18n-html="steps.sheets.hint2"><b>No-cut zones</b> keep parts away from clamps, pins and screws. <b>Automatic</b> uses the fixture spots (default: four corners). <b>Manual</b> lets you draw your own.</p>
         </div>
@@ -355,6 +371,7 @@
             <button id="btnSVG" class="primary" disabled data-i18n="btn.exportSVG">Export SVG</button>
             <button id="btnReport" class="primary" disabled title="Open a printable report of the best layout in a new tab (use your browser's Print to save it as a PDF)" data-i18n="btn.report" data-i18n-title="btn.report.title">Report</button>
           </div>
+          <button id="btnExportJobs" class="ghost" type="button" hidden title="One .zip with a folder per job: the DXF and the SVG" data-i18n="exp.jobs" data-i18n-title="exp.jobs.title">All jobs (.zip)</button>
           <div class="grid export-opts">
             <label class="check" title="Write the SVG and DXF exports in inches instead of millimetres (the DXF is marked as inches, the SVG width and height are in inches)." data-i18n-title="steps.export.inches.title"><input id="exportInches" type="checkbox"> <span data-i18n="steps.export.inches">Export in inches</span> <span class="muted" data-i18n="steps.export.inches.note">(default: millimetres)</span></label>
             <label class="check" title="Write the cut lines to the SVG / DXF export (layers CUT-REMNANT and CUT-SKELETON)" data-i18n-title="steps.export.cuts.title"><input id="exportCuts" type="checkbox"> <span data-i18n="steps.export.cuts">Include cut lines in exports</span></label>
@@ -437,6 +454,8 @@
 <script src="js/cutlines.js"></script>
 <script src="js/cuts.js"></script>
 <script src="js/sheet-editor.js"></script>
+<script src="js/sheet-shapes.js"></script>
+<script src="js/photo-sheet.js"></script>
 <script src="js/tumble.js"></script>
 <script src="js/progress-chart.js"></script>
 <script src="js/activity.js"></script>

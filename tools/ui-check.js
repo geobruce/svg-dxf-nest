@@ -5,14 +5,14 @@
  *   (b) no visible text whose box is wider than what it is in (unless it scrolls on purpose or shows an ellipsis)
  *   (c) no two visible text blocks / controls / headings whose boxes intersect (toasts, menus, dialogs, the tour,
  *       the drawing and its overlays are left out)
- * Usage: node tools/ui-check.js [--root dir] [--height px] [--port 5504] [--widths 320,360] [--shots dir] [--shot-widths 889,1024] [--quick]
+ * Usage: node tools/ui-check.js [--root dir] [--height px] [--port 5504] [--widths 320,360] [--shots dir] [--shot-widths 889,1024] [--quick] [--jobs] (--jobs: with three jobs and an L-shaped sheet)
  * Needs Chrome (CHROME env var or the usual Windows / Linux / Mac paths). Serves the app itself on a local port.
  * Exit code 1 when anything is found. */
 'use strict';
 const { spawn } = require('child_process');
 const fs = require('fs'), path = require('path'), http = require('http'), os = require('os');
 const arg = (n, d) => { const i = process.argv.indexOf('--' + n); return i > 0 ? process.argv[i + 1] : d; };
-const PORT = +arg('port', 5504), SHOTS = arg('shots', ''), QUICK = process.argv.includes('--quick');
+const PORT = +arg('port', 5504), SHOTS = arg('shots', ''), QUICK = process.argv.includes('--quick'), JOBS = process.argv.includes('--jobs');
 const SHOT_W = (arg('shot-widths', '889,1024')).split(',').map(Number);
 const ROOT = path.resolve(arg('root', path.join(__dirname, '..')));
 const SIZES = [[320, 740], [360, 740], [390, 844], [480, 800], [600, 800], [768, 1024], [889, 800], [1024, 768], [1100, 800], [1280, 800], [1440, 900], [1920, 1080], [844, 390]];
@@ -101,6 +101,7 @@ const PAGE_CHECK = `(() => {
     if (process.env.DBG) { console.log(await ev(process.env.DBG)); continue; }
     await state('1-empty');
     await ev("await window.NestApp.loadExample('gussets');return 1"); await sl(1200);
+    if (JOBS) { await ev("const A=NestApp,r=SheetShapes.rings('L',{W:1000,H:900,leg:400,foot:400,corner:'tr'});A.addSheet({w:r.w,h:r.h,shape:{kind:'L',p:{W:1000,H:900,leg:400,foot:400,corner:'tr'},rings:r.rings}});A.newJob();await A.loadExample('brackets');A.newJob();A.openJob(1);A.activeJob.name='Stairs of the Janssen house, first floor';A.renderLists();return 1"); await sl(800); await state('1-jobs'); }
     await state('1-parts');
     await ev("document.getElementById('sn2').click();return 1"); await sl(600); await state('2-sheets');
     await ev("document.getElementById('sn3').click();return 1"); await sl(600); await state('3-nest-ready');

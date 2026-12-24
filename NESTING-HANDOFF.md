@@ -266,3 +266,14 @@ One node worker, 7000 evaluations; live: seeds 0-4 all on 9 sheets, mean fitness
 - Shared fits: `fitStore` in js/sheet-fill.js, `data.geoStore` in js/nest-core.js. All engines of one search share their no-fit polygons, packed as integers, at most 6 million points (about 50 MB). `cfg.fitStore:false` switches it off. Same layouts, node: staircase 35 -> 29 s, tight search on test 2 46 -> 28 s; memory of the process +15 to 45 MB on the staircase, +170 MB on test 2. Chrome, test 2, 60 s, 4 offsets: four sheets in 3 runs after 30-35 s, live in 2 after 55-60 s; test 4 equal.
   Still double: the same pair seen from the other side, and equal outer outlines drawn turned. On the staircase about another third of the fits; needs care with rounding.
 - Batches: `SheetFill.createBatch` (not used by the app). Densest sheets frozen, the parts of the emptiest (up to 50) nested again by the tight search. Staircase, five finished layouts, 280 s: 400 evaluations a batch 3 of 10 runs better, 150: 0 of 10, 400 while walking on over denser layouts 1 of 10, 1500: 0 of 8, with outlines 1.5 mm coarser 1 of 8 each; test 4: 1 of 8. Best gain 0.6%, never a sheet. Coarser outlines hardly save time.
+
+## Jobs, batch and special sheets (branch ui/jobs-and-sheets, 24 December 2026)
+Design: DESIGN-JOBS-AND-SHEETS.md. The engine is unchanged.
+- js/app.js, section "jobs": one job is open and lives in the usual globals; the others wait in `job.live` / `job.snap`.
+  Undo snapshots hold all jobs (`stateOf`, `sameJobs`, `applyHist`). Batch: `startBatch`, `batchTick` (clock in a small worker,
+  because timers of a background page are slowed down), `holdBatch`, `nextInBatch`.
+- `sheetRings(r)` / `sheetArea(r)`: always use these for a `rectSheets` entry, it may carry an outline (`r.shape`).
+- js/sheet-shapes.js (L, U, triangle), js/photo-sheet.js (photo: straighten, outline, scale). Both have tests.
+- `node tools/ui-check.js --jobs` checks the layout with three jobs. New texts: at the end of js/i18n/*.js.
+- Not checked: a real photo from a real phone, pinch zoom. No lens distortion correction. Jobs and photos are lost on reload,
+  like everything else in the app.

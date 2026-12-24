@@ -1,0 +1,48 @@
+/* Jobs: the bar under the top bar (only with two or more jobs), and the buttons for special sheets. */
+.job-bar { flex: none; display: flex; align-items: stretch; gap: 10px; padding: 8px 12px; border-bottom: 1px solid var(--line); background: var(--panel); }
+.job-bar[hidden] { display: none; }
+.job-cards { display: flex; gap: 8px; flex: 1; min-width: 0; overflow-x: auto; padding: 2px; }
+.job-card { position: relative; display: flex; flex: 0 0 250px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); }
+.job-card.on { border-color: var(--pri); box-shadow: 0 0 0 1px var(--pri); background: #fff; }
+.jc-open { display: flex; gap: 8px; align-items: center; flex: 1; min-width: 0; padding: 5px 4px 5px 6px; background: none; border: 0; text-align: left; color: inherit; border-radius: 10px; }
+.jc-open canvas { flex: none; width: 66px; height: 44px; border-radius: 5px; background: var(--line2); }
+.jc-txt { display: flex; flex-direction: column; min-width: 0; line-height: 1.3; }
+.jc-txt > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.jc-name { font-size: 13.5px; }
+.jc-l1, .jc-l2 { font-size: 11.5px; color: var(--muted); }
+.job-card.running .jc-l2 { color: var(--pri-ink); font-weight: 650; }
+.job-card.running .jc-l2::before { content: "● "; color: var(--pri-2); }
+.job-card.ok .jc-l2 { color: var(--ok); }
+.job-card.warn .jc-l2 { color: var(--bad); }
+.jc-tools { flex: none; display: flex; flex-direction: column; padding: 2px; }
+.jc-tools .icon { padding: 3px 6px; line-height: 20px; color: var(--muted); background: none; border: 0; }
+.jc-tools .icon:hover { color: var(--text); }
+.jc-input { position: absolute; left: 78px; top: 4px; right: 30px; width: auto; font-weight: 650; }
+.job-act { flex: none; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+.job-act button { white-space: nowrap; }
+.job-bar .job-act select { width: auto; flex: none; font-size: 13px; padding: 5px 6px; }
+.job-links { display: flex; flex-wrap: wrap; gap: 6px; }
+select.job-move { max-width: 130px; font-size: 12px; }
+.shape-btns { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 6px; }
+.shape-btn { display: flex; align-items: center; gap: 7px; text-align: left; }
+.shape-btn svg { flex: none; }
+.sheet-row .sheet-dims.sheet-shaped { display: grid; grid-template-columns: 1fr auto; align-items: center; column-gap: 6px; min-width: 0; }
+.sheet-shaped b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
+.sheet-shaped small { grid-row: 2; }
+.sheet-shaped button { grid-column: 2; grid-row: 1 / span 2; }
+@media (max-width: 760px) {
+  .job-bar { flex-direction: column; gap: 6px; padding: 6px 8px; }
+  .job-cards { flex: none; }
+  .job-card { flex-basis: 210px; }
+  .job-act { max-width: none; justify-content: flex-start; }
+}
+@media (max-height: 500px) and (max-width: 950px) {
+  .job-bar { flex-direction: row; padding: 3px 8px; }
+  .job-cards { flex: 1; }
+  .jc-open canvas, .jc-l1 { display: none; }
+  .job-card { flex-basis: 150px; }
+}
+@media (pointer: coarse) {
+  .job-act button, .job-act select, .job-links button, .shape-btn { min-height: 40px; }
+  .jc-tools .icon { min-width: 30px; min-height: 26px; }
+}
