@@ -2074,11 +2074,16 @@
   }
 
   // ---------- sheet-by-sheet filling (js/sheet-fill.js) ----------
+  // The searches are numbered from a fixed seed, so a job gives the same first run every time. Starting or continuing the same job
+  // again goes on with numbers not used before, or it would only repeat them. (64: more than one round uses; a multiple of 4 keeps
+  // the turns of the tight search, SheetFill.createTight)
+  const fillRounds = new Map(); // jobSig -> rounds started since the page was opened
   function fillHooks(threads) {
-    const r = run;
+    const r = run, round = fillRounds.get(r.sig) || 0;
+    fillRounds.set(r.sig, round + 1);
     return {
       threads,
-      seed: r.job.cfg.seed | 0,
+      seed: (r.job.cfg.seed | 0) + 64 * round,
       best: () => (run === r && sparrowCanStart() ? { layout: best.layout } : null),
       offer: (layout) => offerBest(layout),
       post: (w, m) => w.postMessage(m),

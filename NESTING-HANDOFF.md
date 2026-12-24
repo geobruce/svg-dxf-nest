@@ -235,3 +235,18 @@ One node worker, 7000 evaluations; live: seeds 0-4 all on 9 sheets, mean fitness
 - Elkeran 2013 (one strip): joins pairs by how far they fill each other's hollows plus how full their common hull is (our partner table is close to it); of 15 sets 7 were best with 5 to 40% of the parts paired, 8 with none. Then overlap minimisation, as sparrow does.
 - Mundim 2018: many random orders, several placement directions (we have that). 1020 bin sets; a finer grid gave better results, at about ten times the time. Read in part.
 - Check: may parts of the emptiest sheet go onto the fuller ones when they are turned flat against a neighbour? Staircase, 5 finished layouts, 343 part/sheet pairs, up to 90 angles each, exact spacing: one fits (a part of 3.1%), with the listed angles none. So turning afterwards gains nothing; angle tuning has to happen while a sheet is built (not tried; the static partner angles gave no gain on the staircase).
+
+## 2026-12-24 turning flat while filling, and more tight searches at once (Claude, local branches, not merged)
+
+- Branch nesting/turn-fit: `cfg.tightTune` (js/tight-fill.js, off). The best few spots are tried again with the part turned so that a long side lies flat against a neighbour or the sheet edge. Single searches in node, test 2, 12 seeds: hollow leaning mean last sheet 52 -> 48% (the last 8 seeds: 7 better, 1 worse), lined leaning no difference; 15 spots instead of 6 no better.
+- In Chrome (8 workers) no gain: test 2 after 90 s 48/48/48% live, 48/48/48% turned, with a third search side by side 48/48/71%; after 200 s 48/48% both. Four CutNest jobs: same sheets, score within 1.5%, mostly slightly worse. So it stays off.
+- Why test 2 always ends at 84/83/82/48: `createDriver` numbers its searches from `cfg.seed` (0), so every Start runs the same ones and the first gives this layout. Single searches of other seeds end between 36 and 70%.
+- Branch nesting/tight-team: with 8 threads or more, half of them fill, three tight searches to one normal. Test 2, 90 s, seed offsets 0/8/16/24: live 48/40/46/40%, team 48/(5 sheets)/66/66%. Worse.
+- Tool: `debug/prototypes/exact-tight/chrome16.py`, as chrome15.py plus a seed offset. Compare versions over several offsets: one offset hides the spread.
+- The same comparison after 200 s, offsets 0/8/16: live 48/66/46%, team 48/40/46%. Offset 8 gave live 40% after 90 s and 66% after 200 s in another run, so the same seeds also end differently by timing. No gain shown; the team stays out.
+
+## 2026-12-24 new starting points on every start (Claude, branch nesting/new-starts, not merged)
+
+- `createDriver` is made anew on every Start, also when Start continues a stopped run, and counted its searches from seed 0 again: continuing repeated the filling searches already done, on large jobs too. js/app.js `fillRounds` now counts the rounds per job (`jobSig`), 64 seeds apart. The first round after opening the page is as before.
+- Chrome, test 2, 8 workers, three rounds of 90 s: seeds 1,2,3 / 65,66,67 / 129,130,131 instead of 1,2,3 each time. The best is kept when a run is continued. Last sheet 48% in all rounds, old and new: no gain seen yet in this one try.
+- "New run" still throws the earlier result away (after asking); Stop and Start keeps it.
