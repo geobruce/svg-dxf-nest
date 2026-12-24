@@ -17,6 +17,7 @@
     merge: true, live: true, fillAngles: true, snug: false, sets: true, sepHoles: false, sepSmartSwap: false, sepFine: false, sepSets: false, sepGoal: false, geometrySeed: false, globalRepair: false, progressive: false, clipper2: false, shareNfp: false, persistentRepair: false, sheetFill: true, debugMode: false, fillHoles: true, preRotate: true, seedDrawn: false, patterns: true, sparrow: true, largestFirst: false, edgeAlign: true, edgeMatch: false, allowMirror: false,
     cutMode: 'off', cutGap: 2, skelGrid: 0, skelMax: 0, skelGap: 1, skelThin: false, thinTarget: 150, exportKeepouts: false, exportCuts: true, exportTexts: true,
     units: 'mm', exportInches: false,
+    offcutMin: 250, // both sides of a leftover must be at least this long to count as an offcut
     keepoutGap: null, // clearance between parts and no-cut zones; null = auto: max(part spacing, edge margin)
   };
   // nothing is stored in the browser: every visit starts with these settings and the sheet below
@@ -50,10 +51,10 @@
   const CUT_FIELDS = ['cutMode', 'cutGap', 'skelGrid', 'skelMax', 'skelGap', 'skelThin', 'thinTarget'];
   const OUTPUT_FIELDS = ['exportKeepouts', 'exportCuts', 'exportInches', 'exportTexts'];
   // length settings are stored in mm; the value is the input step in mm
-  const LEN_FIELDS = { spacing: 0.1, margin: 0.1, keepoutGap: 0.1, tolerance: 0.05, cutGap: 0.5, skelGrid: 5, skelMax: 5, skelGap: 0.5, thinTarget: 5 };
+  const LEN_FIELDS = { spacing: 0.1, margin: 0.1, keepoutGap: 0.1, offcutMin: 10, tolerance: 0.05, cutGap: 0.5, skelGrid: 5, skelMax: 5, skelGap: 0.5, thinTarget: 5 };
   const OPTIONAL_LEN = ['keepoutGap']; // blank = automatic
   const autoKeepoutGap = () => Math.max(+settings.spacing || 0, +settings.margin || 0);
-  const fields = ['units', 'spacing', 'margin', 'keepoutGap','rotations', 'allowMirror', 'placement', 'trueShape', 'partInPart', 'snug', 'sets', 'fillHoles', 'preRotate', 'seedDrawn', 'patterns', 'sparrow', 'allRotations', 'largestFirst', 'edgeAlign', 'edgeMatch', 'workers', 'population', 'mutation', 'tolerance', 'svgUnits', 'merge', 'live', 'fillAngles', 'sepHoles', 'sepSmartSwap', 'sepFine', 'sepSets', 'sepGoal', 'geometrySeed', 'globalRepair', 'progressive', 'clipper2', 'shareNfp', 'persistentRepair', 'sheetFill', 'debugMode'].concat(CUT_FIELDS, OUTPUT_FIELDS);
+  const fields = ['units', 'spacing', 'margin', 'keepoutGap', 'offcutMin','rotations', 'allowMirror', 'placement', 'trueShape', 'partInPart', 'snug', 'sets', 'fillHoles', 'preRotate', 'seedDrawn', 'patterns', 'sparrow', 'allRotations', 'largestFirst', 'edgeAlign', 'edgeMatch', 'workers', 'population', 'mutation', 'tolerance', 'svgUnits', 'merge', 'live', 'fillAngles', 'sepHoles', 'sepSmartSwap', 'sepFine', 'sepSets', 'sepGoal', 'geometrySeed', 'globalRepair', 'progressive', 'clipper2', 'shareNfp', 'persistentRepair', 'sheetFill', 'debugMode'].concat(CUT_FIELDS, OUTPUT_FIELDS);
   const NO_CHECK = ['live', 'fillHoles', 'svgUnits', 'merge', 'sparrow', 'sepHoles', 'sepSmartSwap', 'sepFine', 'sepSets', 'sepGoal', 'geometrySeed', 'globalRepair', 'progressive', 'clipper2', 'shareNfp', 'persistentRepair', 'sheetFill', 'debugMode', 'workers', 'population', 'mutation', 'largestFirst', 'edgeMatch'].concat(CUT_FIELDS, OUTPUT_FIELDS);
   // show a stored setting in its input (lengths in the display unit)
   function showField(f) {
@@ -1223,6 +1224,7 @@
     placement: settings.placement, allRotations: settings.allRotations, snug: settings.snug, sets: settings.sets !== false, fillHoles: settings.fillHoles !== false, preRotate: settings.preRotate !== false, largestFirst: !!settings.largestFirst,
     edgeAlign: !!settings.edgeAlign, edgeMatch: !!settings.edgeMatch, seedDrawn: settings.seedDrawn !== false, patterns: settings.patterns !== false, sparrow: settings.sparrow !== false, separate: settings.separate !== false, adaptive: settings.adaptive !== false,
     sepHoles: settings.sepHoles === true, sepSmartSwap: settings.sepSmartSwap === true, sepFine: settings.sepFine === true, sepSets: settings.sepSets === true, sepGoal: settings.sepGoal === true, geometrySeed: !!settings.geometrySeed, globalRepair: !!settings.globalRepair, progressive: !!settings.progressive, clipper2: !!settings.clipper2, shareNfp: !!settings.shareNfp, persistentRepair: !!settings.persistentRepair, sheetFill: settings.sheetFill !== false,
+    offcutMin: Math.max(0, +settings.offcutMin || 0),
     keepoutGap: settings.keepoutGap != null && settings.keepoutGap >= 0 ? +settings.keepoutGap : autoKeepoutGap(),
   });
   // Everything that decides what the search computes: parts (shape, quantity, orientation), sheets (size, quantity,
@@ -3252,7 +3254,7 @@
   // Each run keeps its own nesting settings, best result, paused search and graph. Only the active run lives in
   // the usual globals (settings, best, paused, chartRun, exportedOnce); switching runs swaps them. One run searches
   // at a time (switching pauses it, it can be resumed later), so every run gets all the threads.
-  const RUN_FIELDS = ['spacing', 'margin', 'keepoutGap', 'rotations', 'allowMirror', 'placement', 'trueShape', 'partInPart', 'snug', 'sets', 'fillHoles', 'preRotate', 'seedDrawn', 'patterns', 'sparrow',
+  const RUN_FIELDS = ['spacing', 'margin', 'keepoutGap', 'offcutMin', 'rotations', 'allowMirror', 'placement', 'trueShape', 'partInPart', 'snug', 'sets', 'fillHoles', 'preRotate', 'seedDrawn', 'patterns', 'sparrow',
     'allRotations', 'largestFirst', 'edgeAlign', 'edgeMatch', 'fillAngles', 'tolerance', 'population', 'mutation', 'sepHoles', 'sepSmartSwap', 'sepFine', 'sepSets', 'sepGoal', 'geometrySeed', 'globalRepair', 'progressive', 'clipper2', 'shareNfp', 'persistentRepair', 'sheetFill'].concat(CUT_FIELDS);
   const GOALS = [
     { k: 'fewest', set: { placement: 'auto', cutMode: 'off', allRotations: false, edgeMatch: false, largestFirst: false } },

@@ -93,6 +93,8 @@ I18n.add('es', {
   'steps.clear.spacing.title': 'El hueco que se deja entre dos piezas. Usa el ancho de corte de tu láser más un poco.',
   'steps.clear.margin': 'Margen de borde de chapa',
   'steps.clear.margin.title': 'El hueco que se deja entre las piezas y el borde de la chapa.',
+  'steps.clear.offcutMin': 'Retal útil más pequeño',
+  'steps.clear.offcutMin.title': 'Un sobrante solo cuenta como retal si sus dos lados miden al menos esto. El anidado busca entonces retales que se puedan usar. 0 = cuenta cualquier tamaño.',
   'steps.clear.zone': 'Distancia a zonas sin corte',
   'steps.clear.zone.title': 'Cuánto se alejan las piezas de las zonas sin corte (zonas de sujeción y exclusiones). Déjalo vacío para automático: el mayor entre la separación y el margen de borde.',
   'steps.clear.hint': 'La separación es el hueco entre dos piezas. El margen de borde es el hueco hasta el borde de la chapa. ',

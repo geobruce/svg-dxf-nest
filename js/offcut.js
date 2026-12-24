@@ -9,7 +9,10 @@
   // Scratch buffers are reused: this runs for every evaluated layout and must not churn the heap.
   let occBuf = new Uint8Array(4096), hgtBuf = new Float64Array(256), stSBuf = new Float64Array(257), stHBuf = new Float64Array(257);
   const find = (arr, v) => { let lo = 0, hi = arr.length - 1; while (lo < hi) { const m = (lo + hi) >> 1; if (arr[m] < v) lo = m + 1; else hi = m; } return lo; };
-  function largestEmpty(boxes, bx0, by0, bx1, by1) {
+  /* cfg.offcutMin (mm): an offcut only counts when both sides are at least this long. On small sheets at most half of the
+   * shorter side is asked for, so that there is always something to aim at. 0 or absent: every rectangle counts. */
+  const minSide = (cfg, W, H) => Math.min(Math.max(0, +(cfg && cfg.offcutMin) || 0), Math.min(W, H) / 2);
+  function largestEmpty(boxes, bx0, by0, bx1, by1, least = 0) {
     // boxes: [minX, minY, maxX, maxY] obstacles. Returns {area, x, y, w, h} of the largest empty rectangle inside the bounds.
     const xs = [bx0, bx1], ys = [by0, by1];
     for (const b of boxes) {
@@ -40,7 +43,7 @@
         while (sp && stH[sp - 1] > cur) {
           sp--;
           const h = stH[sp], w = x - stS[sp], a = h * w;
-          if (a > best.area) best = { area: a, x: stS[sp], y: uy[j + 1] - h, w, h };
+          if (a > best.area && w >= least && h >= least) best = { area: a, x: stS[sp], y: uy[j + 1] - h, w, h };
           start = stS[sp];
         }
         if (!sp || stH[sp - 1] < cur) { stS[sp] = start; stH[sp] = cur; sp++; }
@@ -85,12 +88,12 @@
   function measureOffcut(job, layout, opts) {
     const cfg = job.cfg || {}, spacing = cfg.spacing ?? 0, margin = cfg.margin ?? 0;
     const kGap = cfg.keepoutGap != null && isFinite(cfg.keepoutGap) ? Math.max(0, +cfg.keepoutGap) : Math.max(spacing, margin);
-    const perSheet = layout.sheets.map((sh) => measureSheet(job, sh, spacing, margin, kGap, opts?.cell || 3));
+    const perSheet = layout.sheets.map((sh) => measureSheet(job, sh, spacing, margin, kGap, opts?.cell || 3, cfg));
     let sheet = -1, best = null;
     perSheet.forEach((o, i) => { if (!best || o.area > best.area + 1e-9) { best = o; sheet = i; } });
     return { sheet, w: best?.w || 0, h: best?.h || 0, area: best?.area || 0, x: best?.x || 0, y: best?.y || 0, perSheet };
   }
-  function measureSheet(job, sh, spacing, margin, kGap, cell) {
+  function measureSheet(job, sh, spacing, margin, kGap, cell, cfg) {
     const stock = job.sheets[sh.si], W = stock.bbW, H = stock.bbH;
     const rect = !(stock.rings.length !== 1 || stock.rings[0].length !== 4 || stock.rings[0].some(([x, y]) => (x !== 0 && x !== W) || (y !== 0 && y !== H)));
     const obst = sh.placements.map((p) => ({ ring: placedRing(job, p), d: spacing }));
@@ -172,7 +175,11 @@
     }
     // largest empty rectangle of unblocked cells (histogram)
     const hgt = new Int32Array(nx), stS = new Int32Array(nx + 1), stH = new Int32Array(nx + 1);
+    const least = minSide(cfg, W, H), none = { w: 0, h: 0, area: 0, x: wx0, y: wy0 };
+    // cells: up to two cells less than asked, the stretch below may still add them; when it does not, again without that room
+    for (const need of least > 0 ? [Math.max(1, Math.ceil(least / g) - 2), Math.ceil(least / g)] : [0]) {
     let ba = 0, bi = 0, bj = 0, bw = 0, bh = 0;
+    hgt.fill(0);
     for (let j = 0; j < ny; j++) {
       for (let i = 0; i < nx; i++) hgt[i] = blocked[j * nx + i] ? 0 : hgt[i] + 1;
       let sp = 0;
@@ -182,13 +189,13 @@
         while (sp && stH[sp - 1] > cur) {
           sp--;
           const h = stH[sp], w = i - stS[sp], a = h * w;
-          if (a > ba) { ba = a; bi = stS[sp]; bj = j - h + 1; bw = w; bh = h; }
+          if (a > ba && w >= need && h >= need) { ba = a; bi = stS[sp]; bj = j - h + 1; bw = w; bh = h; }
           start = stS[sp];
         }
         if (!sp || stH[sp - 1] < cur) { stS[sp] = start; stH[sp] = cur; sp++; }
       }
     }
-    if (!ba) return { w: 0, h: 0, area: 0, x: wx0, y: wy0 };
+    if (!ba) return none;
     let r = [wx0 + bi * g, wy0 + bj * g, Math.min(wx1, wx0 + (bi + bw) * g), Math.min(wy1, wy0 + (bj + bh) * g)];
     // exact check and stretch on the real outlines
     const clear = (R) => {
@@ -200,21 +207,21 @@
         if (hx < R[0] - d || lx > R[2] + d || hy < R[1] - d || ly > R[3] + d) continue;
         for (let a = 0, n = ring.length; a < n; a++) {
           const [px, py] = ring[a], [qx, qy] = ring[(a + 1) % n];
-          if (segRectDist(px, py, qx, qy, R) < d - 1e-9) return false;
+          if (segRectDist(px, py, qx, qy, R) < Math.max(d, 1e-3) - 1e-9) return false; // (no spacing: touching is still not allowed)
         }
         if (inRing(ring, cx, cy)) return false;
       }
       for (const { ring, d } of edges) {
         for (let a = 0, n = ring.length; a < n; a++) {
           const [px, py] = ring[a], [qx, qy] = ring[(a + 1) % n];
-          if (segRectDist(px, py, qx, qy, R) < d - 1e-9) return false;
+          if (segRectDist(px, py, qx, qy, R) < Math.max(d, 1e-3) - 1e-9) return false; // (no spacing: touching is still not allowed)
         }
         if (!inRing(ring, cx, cy)) return false;
       }
       return true;
     };
     for (let guard = 0; guard < 6 && !clear(r); guard++) r = [r[0] + g * 0.5, r[1] + g * 0.5, r[2] - g * 0.5, r[3] - g * 0.5];
-    if (!clear(r)) return { w: 0, h: 0, area: 0, x: wx0, y: wy0 };
+    if (!clear(r)) continue;
     const reach = g * (Math.ceil(Math.max(spacing, margin, kGap) / g) + 2);
     for (let round = 0; round < 3; round++) for (let side = 0; side < 4; side++) {
       let lo = 0, hi = reach;
@@ -224,9 +231,11 @@
       r = at(lo);
     }
     const w = r[2] - r[0], h = r[3] - r[1];
-    return { w, h, area: w * h, x: r[0], y: r[1] };
+    if (w >= least - 0.1 && h >= least - 0.1) return { w, h, area: w * h, x: r[0], y: r[1] };
+    }
+    return none;
   }
 
-  root.Offcut = { largestEmpty, measureOffcut };
+  root.Offcut = { largestEmpty, measureOffcut, minSide };
   if (typeof module !== 'undefined' && module.exports) module.exports = root.Offcut;
 })(typeof self !== 'undefined' ? self : globalThis);

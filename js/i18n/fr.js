@@ -93,6 +93,8 @@ I18n.add('fr', {
   'steps.clear.spacing.title': 'L\'écart conservé entre deux pièces. Prenez la largeur de coupe de votre laser plus un peu.',
   'steps.clear.margin': 'Marge de bord de tôle',
   'steps.clear.margin.title': 'L\'écart conservé entre les pièces et le bord de la tôle.',
+  'steps.clear.offcutMin': 'Plus petite chute utile',
+  'steps.clear.offcutMin.title': 'Un reste ne compte comme chute que si ses deux côtés ont au moins cette longueur. L\'imbrication vise alors des chutes utilisables. 0 = toutes les tailles comptent.',
   'steps.clear.zone': 'Dégagement des zones interdites',
   'steps.clear.zone.title': 'La distance que les pièces gardent par rapport aux zones interdites (zones de fixation et exclusions). Laissez vide pour automatique : la plus grande valeur entre l\'espacement et la marge de bord.',
   'steps.clear.hint': 'L\'espacement est l\'écart entre deux pièces. La marge de bord est l\'écart jusqu\'au bord de la tôle. ',

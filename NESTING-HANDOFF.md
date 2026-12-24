@@ -213,3 +213,18 @@ Three CutNest runs of the staircase (private files), fill per sheet and offcut l
 - Chrome, 8 workers: tests 1 and 3 on one sheet (99%) after 30 and 20 s, live two sheets; test 2 four sheets after 55 s, live after 85 s (90 s runs, one each).
 - Chrome, 13 CutNest jobs, 45 s, 8 workers, one run each: the same number of sheets everywhere; fitness 7 better (up to 2.5%), 4 within 0.1%, 2 worse (03 by 0.5%, 08 by 1.1%).
 - 48 test commands pass (new: test/tight-small.test.js).
+
+## 2026-12-24 smallest useful offcut (Claude, branch nesting/min-offcut, not merged, not pushed)
+
+- cfg.offcutMin (app setting "Smallest useful offcut", 250 mm by the user's choice; engine default 0): an empty rectangle only counts as offcut when both sides are at least this long, at most half of the sheet's shorter side. Used by the fitness (largestEmpty) and by the reported offcut (measureOffcut). js/offcut.js, test/offcut.test.js.
+- Fixed: with spacing 0 measureOffcut could stretch a few mm over a part (touching was not seen as contact).
+- 48 test commands pass; the field was checked in Chrome in mm and inch.
+
+## 2026-12-24 tried on the staircase, no gain (branch nesting/swap-chains, which includes nesting/small-late; local, everything off by default)
+
+One node worker, 7000 evaluations; live: seeds 0-4 all on 9 sheets, mean fitness 44.518, 125 s.
+- cfg.smallAt: a dense sheet of small parts later instead of first: 10 sheets in 1 of 3 seeds for every version.
+- cfg.chains: swap chains across sheets. Refilling a sheet for the swapped part: 5 of about 890 chains succeed, 44.489 to 44.512. cfg.chainPush (the sheet stays, the part is pushed in with overlap): 9 of 55 succeed, 44.470, but 217 s. Test 2: within 0.2%.
+- One search of 14000 evaluations is worse than 7000: 10 sheets in 2 of 5 seeds. Several shorter searches are better.
+- cfg.anneal (now and then on from a worse order, Qin et al. 2021): 10 sheets in 1, 3 and 2 of 5 seeds (0.003, 0.01, 0.03), no better scores.
+- Read: Bennell & Oliveira 2008 (parts), Qin 2021, Sato 2019 (GPU overlap map: up to 12x on a fine grid, slower on a coarse one, never tested in a whole nesting), Babu & Babu 1999 (a strip only counts when it is large enough: the source of offcutMin).

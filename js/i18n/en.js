@@ -99,6 +99,8 @@ I18n.add('en', {
   'steps.clear.spacing.title': 'The gap kept between two parts. Use your laser\'s cut width plus a little.',
   'steps.clear.margin': 'Sheet edge margin',
   'steps.clear.margin.title': 'The gap kept between parts and the edge of the sheet.',
+  'steps.clear.offcutMin': 'Smallest useful offcut',
+  'steps.clear.offcutMin.title': 'A leftover only counts as an offcut when both sides are at least this long. The nesting then aims for offcuts you can use. 0 = every size counts.',
   'steps.clear.zone': 'No-cut zone clearance',
   'steps.clear.zone.title': 'How far parts stay from no-cut zones (fixture zones and keepouts). Leave empty for automatic: the larger of part spacing and sheet edge margin.',
   'steps.clear.hint': 'Spacing is the gap between two parts. Edge margin is the gap to the sheet edge. ',

@@ -93,6 +93,8 @@ I18n.add('nl', {
   'steps.clear.spacing.title': 'De afstand tussen twee onderdelen. Neem de snijbreedte van je laser plus een beetje extra.',
   'steps.clear.margin': 'Marge plaatrand',
   'steps.clear.margin.title': 'De afstand tussen onderdelen en de rand van de plaat.',
+  'steps.clear.offcutMin': 'Kleinste bruikbare reststuk',
+  'steps.clear.offcutMin.title': 'Een reststuk telt alleen mee als beide zijden minstens zo lang zijn. De nesting mikt dan op reststukken die u kunt gebruiken. 0 = elke maat telt.',
   'steps.clear.zone': 'Afstand tot verboden zone',
   'steps.clear.zone.title': 'Hoe ver onderdelen van verboden zones blijven (bevestigingszones en uitsparingen). Laat leeg voor automatisch: de grootste van tussenruimte en plaatmarge.',
   'steps.clear.hint': 'Tussenruimte is de afstand tussen twee onderdelen. Randmarge is de afstand tot de plaatrand. ',

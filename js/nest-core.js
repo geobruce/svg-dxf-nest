@@ -3046,7 +3046,8 @@
       const c = ss._oc;
       if (c && c.a === ss.placed && c.n === ss.placed.length) return c.v;
       const boxes = ss.placed.map((p) => [p.x + p.prep.bb.minX, p.y + p.prep.bb.minY, p.x + p.prep.bb.maxX, p.y + p.prep.bb.maxY]);
-      const e = largestEmpty(boxes, S.bb.minX, S.bb.minY, S.bb.maxX, S.bb.maxY);
+      const e = largestEmpty(boxes, S.bb.minX, S.bb.minY, S.bb.maxX, S.bb.maxY,
+        cfg.offcutMin ? SCALE * Off.minSide(cfg, (S.bb.maxX - S.bb.minX) / SCALE, (S.bb.maxY - S.bb.minY) / SCALE) : 0);
       const v = e.area / (((S.bb.maxX - S.bb.minX) * (S.bb.maxY - S.bb.minY)) || 1);
       ss._oc = { a: ss.placed, n: ss.placed.length, v };
       return v;
