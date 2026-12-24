@@ -205,7 +205,7 @@ Three CutNest runs of the staircase (private files), fill per sheet and offcut l
 - Given its sets for the 300 s run (31%), the order search fits 2 of the 8 full sheets completely and misses one part on the other 6 (30 s each); the beam is better only when it may choose from all small parts (89% against 79%).
 - cfg.smallSheets, cfg.smallPart, tightMode 'small' (off): one or two sheets of small parts first, with the beam, then the order search. 9 runs: 10 sheets in 6 of them, last sheet 50-65% in the others. Worse: our small sheet reaches about 87%, not 96%, and then uses up the small parts for nothing.
 
-## 2026-12-24 tight search for small jobs, in the app (Claude, branch nesting/exact-tight, not merged, not pushed)
+## 2026-12-24 tight search for small jobs, in the app and live (Claude, merged from nesting/exact-tight)
 
 - SheetFill.createTight: jobs of 4 to 50 parts (SMALL_JOB) get, as the first and then every second filling search, the beam filler with cfg.partners, tightGrow, edgeAlign and sizeExp 0.7, on an engine of its own. From 6 threads on it runs next to the normal filling search. Every layout goes through the main engine's adoptLayout and then offerBest. Extra angles only with 4 or more rotations. cfg.tightSmall === false switches it off. Larger jobs are scheduled as before.
 - js/partners.js now also rewards two straight sides laid together (FLUSH 0.3 of the smaller part); without that, parts without hollows never counted as partners. Two leanings in turn (seed): with these and the partner angles, or hollows only.
