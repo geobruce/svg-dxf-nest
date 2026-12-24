@@ -214,7 +214,7 @@ Three CutNest runs of the staircase (private files), fill per sheet and offcut l
 - Chrome, 13 CutNest jobs, 45 s, 8 workers, one run each: the same number of sheets everywhere; fitness 7 better (up to 2.5%), 4 within 0.1%, 2 worse (03 by 0.5%, 08 by 1.1%).
 - 48 test commands pass (new: test/tight-small.test.js).
 
-## 2026-12-24 smallest useful offcut (Claude, branch nesting/min-offcut, not merged, not pushed)
+## 2026-12-24 smallest useful offcut (Claude, live, merged from nesting/min-offcut)
 
 - cfg.offcutMin (app setting "Smallest useful offcut", 250 mm by the user's choice; engine default 0): an empty rectangle only counts as offcut when both sides are at least this long, at most half of the sheet's shorter side. Used by the fitness (largestEmpty) and by the reported offcut (measureOffcut). js/offcut.js, test/offcut.test.js.
 - Fixed: with spacing 0 measureOffcut could stretch a few mm over a part (touching was not seen as contact).
