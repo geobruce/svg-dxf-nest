@@ -15,6 +15,7 @@
 (function (root) {
   'use strict';
   const CL = root.ClipperLib || (typeof require === 'function' ? require('../lib/clipper.js') : null);
+  const Roles = root.PartRoles || (typeof require === 'function' ? require('./part-roles.js') : null);
   const SC = 1000;
   const CELLS = 1200; // raster cells along the longer side of the sheet
   const DEPTH = 8; // microns: deeper overlap of two grown outlines than this is refused (the NFP can be a little off)
@@ -130,7 +131,17 @@
       const byType = new Map();
       for (const p of pool) { if (!byType.has(p.t)) byType.set(p.t, []); byType.get(p.t).push(p); }
       const types = [...byType.keys()].sort((a, b) => a - b);
-      const area = (t) => data.types[t].area;
+      // opts.joins: pairs that count as one part here (js/part-roles.js), numbered after the types; both parts must be in the pool
+      const nReal = data.types.length, joins = o.joins || [];
+      const area = (t) => (t < nReal ? data.types[t].area : joins[t - nReal].area);
+      const uses = (t) => (t < nReal ? [t] : joins[t - nReal].members.map((m) => m.t));
+      const left = (st, t) => {
+        if (t < nReal) return (st.used.get(t) || 0) < byType.get(t).length;
+        const [a, b] = uses(t), have = (x) => (byType.has(x) ? byType.get(x).length : 0) - (st.used.get(x) || 0);
+        return a === b ? have(a) > 1 : have(a) > 0 && have(b) > 0;
+      };
+      const mean = (list, t) => { const u = uses(t); return u.reduce((s, x) => s + list[x] * area(x), 0) / area(t); };
+      joins.forEach((j, i) => { if (uses(nReal + i).every((x) => byType.has(x))) types.push(nReal + i); });
       const bySize = types.slice().sort((a, b) => area(b) - area(a) || a - b);
       const usable = new Map(types.map((t) => [t, core.allowedOn(t, si)]));
       const done = [];
@@ -148,12 +159,12 @@
       function partner(st, t) {
         let here = 0, later = 0;
         for (const p of st.placed) here = Math.max(here, G[p.t * nT + t]);
-        for (const u of types) if ((st.used.get(u) || 0) + (u === t ? 1 : 0) < byType.get(u).length) later = Math.max(later, G[u * nT + t]);
+        for (const u of types) if (u < nReal && (st.used.get(u) || 0) + (u === t ? 1 : 0) < byType.get(u).length) later = Math.max(later, G[u * nT + t]);
         return Math.max(-1, Math.min(1, (here - later) / area(t)));
       }
       // pairStart: the first part is one of the strongest pairs, so that its partner is wanted next
       if (o.pairStart && G) {
-        const strong = types.map((t) => ({ t, g: Math.max(...types.map((u) => (u !== t || byType.get(t).length > 1 ? G[u * nT + t] : 0))) * (0.5 + rnd()) }))
+        const strong = types.filter((t) => t < nReal).map((t) => ({ t, g: Math.max(...types.filter((u) => u < nReal).map((u) => (u !== t || byType.get(t).length > 1 ? G[u * nT + t] : 0))) * (0.5 + rnd()) }))
           .sort((a, b) => b.g - a.g);
         start.only = strong[0].t;
       }
@@ -161,7 +172,7 @@
       while (beam.length) {
         const kids = [];
         for (const st of beam) {
-          let list = bySize.filter((t) => (st.used.get(t) || 0) < byType.get(t).length);
+          let list = bySize.filter((t) => left(st, t));
           if (st.only !== undefined) list = [st.only];
           const nBig = Math.ceil(nextParts * 0.6);
           if (list.length > nextParts) { // the biggest first, then the rest shuffled; taken until enough of them fit
@@ -194,9 +205,10 @@
               }
               if (!top) continue;
               any = true;
-              const a = area(t), hard = o.hard ? o.hard[t] * a : 0;
+              const a = area(t), hard = o.hard ? mean(o.hard, t) * a : 0;
               let frac = top.c / s.len;
-              if (o.mates && o.reserve) frac += o.reserve * partner(st, t);
+              if (o.role) frac += mean(o.role, t);
+              if (o.mates && o.reserve && t < nReal) frac += o.reserve * partner(st, t);
               mine.push({
                 st, t, B, x: top.x, y: top.y,
                 rank: frac + (o.rankHard || 0) * hard / 1e6 + (o.noise ? o.noise * rnd() : 0),
@@ -219,13 +231,18 @@
           if (seen.has(sig)) continue;
           seen.add(sig);
           if (overlaps(k.st.ss.placed, k.B, k.x, k.y)) continue;
-          const ss = copy(k.st.ss), occ = k.st.occ.slice(), n = k.st.used.get(k.t) || 0, id = byType.get(k.t)[n].id;
-          inner.addPlaced(ss, id, k.t, k.B, k.x, k.y);
+          const ss = copy(k.st.ss), occ = k.st.occ.slice(), used = new Map(k.st.used);
+          const at = { t: k.t, angle: k.B.angle, flip: !!k.B.flip, x: k.x, y: k.y };
+          const added = (k.t < nReal ? [at] : Roles.spread(joins[k.t - nReal], at)).map((p) => {
+            const n = used.get(p.t) || 0;
+            used.set(p.t, n + 1);
+            return { id: byType.get(p.t)[n].id, t: p.t, angle: p.angle, flip: p.flip, x: p.x, y: p.y };
+          });
+          if (k.t >= nReal) filler.joined = (filler.joined || 0) + 1;
+          inner.addPlaced(ss, added[0].id, k.t, k.B, k.x, k.y);
           paint(K, occ, k.B.rings, k.x, k.y, 1);
-          const used = new Map(k.st.used);
-          used.set(k.t, n + 1);
-          next.push({ ss, occ, used, key, score: k.score, value: k.st.value + (o.value ? o.value[k.t] : area(k.t)),
-            placed: k.st.placed.concat({ id, t: k.t, angle: k.B.angle, flip: !!k.B.flip, x: k.x, y: k.y }) });
+          next.push({ ss, occ, used, key, score: k.score, value: k.st.value + added.reduce((s, p) => s + (o.value ? o.value[p.t] : area(p.t)), 0),
+            placed: k.st.placed.concat(added) });
         }
         // a state whose kids were all left out has ended too: it still counts as a finished sheet
         for (const st of beam) if (st.placed.length) keep(st);

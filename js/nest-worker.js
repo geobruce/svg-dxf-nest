@@ -19,7 +19,7 @@
  * check -> {type: 'checked', result: {fits: [bool per type], why: [string per type]}, nOri}
  * Placements carry angle and flip as the truth; r is the index into the type's orientation list,
  * or -1 for an angle found by edge matching (cfg.edgeMatch) that is not in the list. */
-importScripts('profiler.js', '../lib/clipper.js', 'geometry.js', 'minkowski.js', 'ga.js', 'polyomino.js', 'ring-pattern.js', 'offcut.js', 'nest-core.js', 'sparrow-bridge.js', 'separate.js', 'tight-fill.js', 'partners.js', 'sheet-fill.js');
+importScripts('profiler.js', '../lib/clipper.js', 'geometry.js', 'minkowski.js', 'ga.js', 'polyomino.js', 'ring-pattern.js', 'offcut.js', 'nest-core.js', 'sparrow-bridge.js', 'separate.js', 'part-roles.js', 'tight-fill.js', 'partners.js', 'sheet-fill.js');
 try { importScripts('nearest.js'); } catch (_) { /* JS distance fallback */ }
 importScripts('search-lab.js');
 let core = null, initData = null, sepJob = null, lab = null, filling = null, fillClip = null;

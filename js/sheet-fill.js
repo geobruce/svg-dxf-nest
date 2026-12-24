@@ -121,6 +121,7 @@
     const extra = cfg.bigAngles ? bigAngles(data, info) : mates && cfg.partnerAngles !== false ? { contact: {}, angles: Mates.angles(mates, data,
       (t) => Array.from({ length: exact.nOri[t] }, (x, o) => { const p = exact.prep(t, o); return { angle: p.angle, flip: !!p.flip }; }), cfg.partnerAngles || 8) } : null;
     if (extra) one.extraAngles = extra.angles;
+    const free = !!extra || (!!cfg.join && (cfg.rotations | 0) >= 4); // parts may sit at any angle
     // cfg.sheetFillTolerance: coarser outlines while filling. The engine only simplifies outward, and every sheet that is kept
     // is checked on the true outlines, so this can cost room but not validity.
     if (cfg.sheetFillTolerance) one.cfg.tolerance = cfg.sheetFillTolerance;
@@ -132,7 +133,25 @@
      * search then gets cfg.tightShare of a sheet's budget. The beam works on the filling engine (the same geometry cache) and
      * has its own random stream. Its work is counted in feasible regions looked at, TIGHT_CALLS of them as one evaluation. */
     const Tight = cfg.tightFill ? root.TightFill || (typeof require === 'function' ? require('./tight-fill.js') : null) : null;
-    const filler = Tight && Tight.create(Core, data, engine);
+    // cfg.join: pairs that fill each other well count as one part in some runs of the beam filler (js/part-roles.js); every run
+    // chooses again which ones, so no pair stays joined. The joined outlines need an engine that knows them.
+    const Roles = cfg.join || cfg.roleOrder ? root.PartRoles || (typeof require === 'function' ? require('./part-roles.js') : null) : null;
+    const joinList = cfg.join && (cfg.rotations | 0) >= 4 && mates && Tight ? Roles.joins(engine, data, mates, { least: cfg.joinLeast }) : [];
+    let beamEngine = engine;
+    if (joinList.length) {
+      const c = input();
+      Object.assign(c.cfg, one.cfg, { sets: false });
+      if (one.extraAngles) c.extraAngles = one.extraAngles;
+      for (const j of joinList) { c.types.push({ rings: j.rings, area: j.area, orient: {}, noFill: true }); c.counts.push(0); }
+      beamEngine = Core.create({ ...c, labClip: opts.clip });
+    }
+    // cfg.roleOrder: the kinds of part in the order they go on a sheet, as 'LWCRSJ'; earlier kinds are placed first
+    const roles = cfg.roleOrder ? data.types.map((t) => Roles.of(t, data.sheets[queue[0]].area)) : null;
+    const roleRank = roles && roles.map((r) => Math.max(0, cfg.roleOrder.indexOf(r)));
+    const roleBonus = roles && roleRank.map((k) => (cfg.roleWeight === undefined ? 0.3 : cfg.roleWeight) * (1 - k / Math.max(1, cfg.roleOrder.length - 1)));
+    // cfg.roleSoft (0..1): the order only shifts a part's weight by this share instead of deciding
+    const lean = (t) => weight(t) * (roleRank && cfg.roleSoft ? 1 - cfg.roleSoft * roleRank[t] / Math.max(1, cfg.roleOrder.length - 1) : 1);
+    const filler = Tight && Tight.create(Core, data, beamEngine);
     let tightState = (Math.imul(seed + 7, 1597334677) + 1) >>> 0, tightWork = 0, looking = false; // looking: past the first pass
     const tightRandom = () => (tightState = (Math.imul(tightState, 1664525) + 1013904223) >>> 0) / 4294967296;
     // another orientation gene for a part: mostly one of the usual ones, for the parts with more angles also one of those
@@ -174,7 +193,7 @@
       if (Sep.usable(P.job)) return null;
       const on = new Set(cand.placements.map((p) => p.id));
       const layout = P.core.adoptLayout([{ si: cand.si, placements: cand.placements }], parts.filter((p) => !on.has(p.id)).map((p) => p.id), queue,
-        { counts, anyAngle: !!extra });
+        { counts, anyAngle: free });
       if (!layout) return null;
       let ticks = 0, result = null;
       const start = Date.now(), steps = cfg.fillPushSteps || PUSH_STEPS;
@@ -186,7 +205,7 @@
       used += Math.round((cfg.fillPushCost || PUSH_COST) * steps / PUSH_STEPS); // it takes its share of the planned work
       const sheet = result && result.sheets[0];
       if (!sheet || !extras.every((p) => sheet.placements.some((q) => q.id === p.id))) return null;
-      const fixed = exact.fitSheet(flat(sheet), cand.si, { counts, anyAngle: !!extra });
+      const fixed = exact.fitSheet(flat(sheet), cand.si, { counts, anyAngle: free });
       if (!fixed) return null;
       stats.pushed++;
       const ids = new Set(fixed.map((p) => p.id));
@@ -228,7 +247,7 @@
     const flat = (sheet) => sheet.placements.map((p) => ({ id: p.id, t: p.t, angle: p.angle, flip: p.flip, x: p.xi, y: p.yi }));
     // exact check of a whole layout; null when it is not valid (or not better than maxFitness)
     const adopt = (sheets, maxFitness) => exact.adoptLayout(sheets.map((s) => ({ si: s.si, placements: s.placements })), [], queue,
-      { counts, anyAngle: !!extra, maxFitness });
+      { counts, anyAngle: free, maxFitness });
 
     // one mutation of an order: parts to the front part of the order, or another rotation
     function mutate(order) {
@@ -246,7 +265,7 @@
     /* The fullest sheet of kind si that can be made from the pool. Returns up to 3 candidates with different part sets,
      * best first: {si, placements, score, fill, ids}. */
     function* fillSheet(pool, si, budget, anchor, dense) {
-      let cur = pool.slice().sort((a, b) => weight(b.t) - weight(a.t) || a.id - b.id);
+      let cur = pool.slice().sort((a, b) => (roleRank && !cfg.roleSoft ? roleRank[a.t] - roleRank[b.t] : 0) || lean(b.t) - lean(a.t) || a.id - b.id);
       if (anchor !== undefined) {
         const big = cur.slice(0, Math.min(cur.length, 8));
         const pick = big[anchor % big.length];
@@ -270,7 +289,7 @@
           if (old >= 0 ? score > cands[old].score : cands.length < 3 || score > cands[cands.length - 1].score) {
             // checked on its own before it can be kept, so that a frozen sheet is never invalid (a set can graze the spacing
             // by a few microns)
-            const fixed = exact.fitSheet(flat(sheet), si, { counts, anyAngle: !!extra });
+            const fixed = exact.fitSheet(flat(sheet), si, { counts, anyAngle: free });
             ok = !!fixed;
             if (fixed) {
               if (old >= 0) cands.splice(old, 1);
@@ -299,7 +318,10 @@
       const values = data.types.map((t, i) => value(i)), hard = info.map((x) => x.hard);
       const runs = cfg.tightRuns || 3;
       for (let k = 0; k < runs; k++) {
-        yield* beamInto(pool, si, cands, Object.assign({ rnd: tightRandom, value: values, hard, mates, reserve: cfg.partnerReserve === undefined ? 0.3 : cfg.partnerReserve, pairStart: cfg.partnerStart !== false && k % 2 === 1, width: cfg.tightWidth || 3,
+        // every run: none, some or most of the pairs joined
+        const part = joinList.length ? [0.5, 0, 0.9][k % 3] * cfg.join : 0;
+        const joined = part ? joinList.map((j) => (tightRandom() < part ? j : { area: 0, members: [{ t: -1 }, { t: -1 }] })) : undefined;
+        yield* beamInto(pool, si, cands, Object.assign({ role: roleBonus, joins: joined, rnd: tightRandom, value: values, hard, mates, reserve: cfg.partnerReserve === undefined ? 0.3 : cfg.partnerReserve, pairStart: cfg.partnerStart !== false && k % 2 === 1, width: cfg.tightWidth || 3,
           perState: cfg.tightPerState || 2 }, TIGHT_RUNS[k % TIGHT_RUNS.length]));
         if (cands.length && cands[0].ids.size === pool.length) break; // everything is on it
       }
@@ -322,7 +344,7 @@
         const key = found.placed.map((p) => p.t).sort((a, b) => a - b).join(',');
         const old = cands.findIndex((c) => c.key === key);
         if (old >= 0 ? !(score > cands[old].score) : cands.length >= 3 && !(score > cands[cands.length - 1].score)) continue;
-        const fixed = exact.fitSheet(found.placed, si, { counts, anyAngle: !!extra });
+        const fixed = exact.fitSheet(found.placed, si, { counts, anyAngle: free });
         if (!fixed) { stats.rejected++; continue; }
         if (old >= 0) cands.splice(old, 1);
         const list = found.placed;
@@ -500,12 +522,12 @@
   const smallJob = (data) => data.cfg.tightSmall !== false && partCount(data) <= SMALL_JOB;
   function createTight(Core, data, core, queue, opts) {
     if (reason(data, queue)) return null;
-    // two leanings in turn: parts lined up along their long sides, or only parts that fill each other's hollows
+    // two leanings in turn: parts lined up along their long sides, or only parts that fill each other's hollows (with such pairs joined for a while: cfg.join)
     const lined = (opts.seed & 3) < 2, angles = (data.cfg.rotations | 0) >= 4, counts = countsOf(data);
     const own = structuredClone({ types: data.types, sheets: data.sheets, counts, cfg: data.cfg });
     for (const t of own.types) delete t._base; // outlines grown the other way
     Object.assign(own.cfg, { tightGrow: true, tightFill: true, tightMode: 'all', tightShare: 0.1, sizeExp: 0.7, partners: true, partnerMs: PARTNER_MS,
-      edgeAlign: data.cfg.edgeAlign || angles, partnerAngles: angles && lined ? 8 : false, partnerFlush: lined ? undefined : 0, allRotations: false, patterns: false, snug: false });
+      edgeAlign: data.cfg.edgeAlign || angles, partnerAngles: angles && lined ? 8 : false, partnerFlush: lined ? undefined : 0, join: angles && !lined ? 1 : 0, allRotations: false, patterns: false, snug: false });
     const search = create(Core, own, Core.create(own), queue, { seed: opts.seed, clip: opts.clip, evals: opts.evals || TIGHT_EVALS });
     if (!search) return null;
     let limit = Infinity;

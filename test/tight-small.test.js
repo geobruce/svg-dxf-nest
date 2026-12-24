@@ -21,16 +21,18 @@ function run(data, seed, evals) {
   return found;
 }
 {
-  const data = job(), a = run(data, 1, 300), b = run(data, 1, 300);
+  for (const seed of [1, 3]) { // 3: the leaning with joined pairs
+  const data = job(), a = run(data, seed, 300), b = run(data, seed, 300);
   assert(a.length, 'a layout');
   a.forEach((v, i) => { assert(Bench.validate(data, v, 0.01).ok && !v.unplaced.length); if (i) assert(v.fitness < a[i - 1].fitness); });
   assert.deepStrictEqual(a.map((v) => v.fitness), b.map((v) => v.fitness));
   assert(data.types.every((t) => !t._base), 'the job is left as it was');
   console.log('tight search: valid, better each time, repeatable,', a.at(-1).sheets.length, 'sheets');
+  }
 }
 // (the rectangle, type 3, looks the same after half a turn: two rotations are 0 and 90 for it, as everywhere in the engine)
 for (const [name, cfg, orient, ok] of [['2 rotations', { rotations: 2 }, {}, (p) => p.angle % (p.t === 3 ? 90 : 180) === 0], ['own rotation limit', {}, { rotations: 1 }, (p) => p.angle % 360 === 0]]) {
-  const got = run(job(Object.assign({ preRotate: false }, cfg), orient), 1, 120).flatMap((v) => v.sheets.flatMap((s) => s.placements));
+  const got = [1, 3].flatMap((seed) => run(job(Object.assign({ preRotate: false }, cfg), orient), seed, 120)).flatMap((v) => v.sheets.flatMap((s) => s.placements));
   assert(got.length && got.every((p) => ok(p) && !p.flip), name);
   console.log('limits kept:', name);
 }
@@ -53,4 +55,22 @@ for (const [name, cfg, orient, ok] of [['2 rotations', { rotations: 2 }, {}, (p)
   const g = Core.tightGrow([sq], 1000, 25)[0], xs = g.map((p) => p.X);
   assert(Math.max(...xs) <= 51002 && Math.min(...xs) >= -1002 && CL.Clipper.Area(g) > 51000 * 51000);
   console.log('partners and exact growth: ok');
+}
+{ // joined pairs (js/part-roles.js): two interlocking parts become one outline, its members lie clear of each other at any turn
+  const Roles = require('../js/part-roles.js'), Partners = require('../js/partners.js'), NC = require('../js/nest-core.js');
+  const L = [[0, 0], [600, 0], [600, 200], [200, 200], [200, 600], [0, 600]], S = [[0, 0], [390, 0], [390, 390], [0, 390]];
+  const types = [L, S].map((r) => ({ rings: [r], area: Bench.area ? Bench.area(r) : Math.abs(r.reduce((s, a, i) => { const b = r[(i + 1) % r.length]; return s + a[0] * b[1] - b[0] * a[1]; }, 0)) / 2, orient: {} }));
+  const data = { types, counts: [1, 1], sheets: [{ bbW: 2000, bbH: 2000, area: 4e6, rings: [[[0, 0], [2000, 0], [2000, 2000], [0, 2000]]] }],
+    cfg: { spacing: 2, margin: 2, tolerance: 0.3, rotations: 4, trueShape: true, tightGrow: true, sets: false, patterns: false } };
+  const core = NC.create(data), list = Roles.joins(core, data, Partners.table(core, data, {}));
+  assert.strictEqual(list.length, 1); assert(list[0].full > 0.95, 'fills the hollow');
+  for (const at of [{ angle: 0, flip: false }, { angle: 37, flip: false }, { angle: 211.5, flip: false }]) {
+    const placed = Roles.spread(list[0], { ...at, x: 1000000, y: 1000000 }).map((p, id) => ({ id, ...p }));
+    assert(core.fitSheet(placed, 0, { counts: [1, 1], anyAngle: true }), 'members clear at ' + at.angle);
+  }
+  assert.strictEqual(Roles.of({ rings: [[[0, 0], [900, 0], [900, 100], [0, 100]]], area: 9e4 }, 4e6), 'S');
+  // the browser worker loads the files in turn: a file that looks one up while loading must come after it
+  const order = [...require('fs').readFileSync(require('path').join(__dirname, '../js/nest-worker.js'), 'utf8').matchAll(/'([\w-]+\.js)'/g)].map((m) => m[1]);
+  assert(order.indexOf('part-roles.js') > order.indexOf('ga.js') && order.indexOf('part-roles.js') < order.indexOf('tight-fill.js'), 'worker load order');
+  console.log('joined pairs: clear at every turn, loaded in time');
 }
