@@ -42,23 +42,30 @@
 .pho-field input { width: 100%; min-height: 36px; font: inherit; font-size: 15px; padding: 4px 8px; border: 1px solid var(--line); border-radius: 6px; background: #fff; color: var(--text); }
 .pho-field input[type=range] { padding: 0; border: 0; background: transparent; accent-color: var(--head); }
 .pho-field input:disabled { opacity: .5; }
-.pho-turn, .pho-more, .pho-adddist { align-self: flex-start; }
-.pho-more.on { background: var(--sel) !important; }
+.pho-turn, .pho-swap, .pho-adddist { align-self: flex-start; }
+.pho-rect { display: flex; flex-direction: column; gap: 10px; border-left: 3px solid var(--line); padding-left: 10px; }
+.pho-lead:empty { display: none; }
+.pho .pho-brushes button.on[data-tool=plus] { background: var(--ok); }
+.pho .pho-brushes button.on[data-tool=minus] { background: var(--bad); }
+.pho-prevrow { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.pho-pair.bad { border-color: var(--bad); background: var(--bad-bg); }
+.pho-busy { position: absolute; left: 50%; top: 10px; transform: translateX(-50%); display: flex; align-items: center; gap: 9px; white-space: nowrap; background: var(--panel); border-radius: 999px; padding: 7px 14px; font-weight: 650; box-shadow: 0 2px 10px rgba(0,0,0,.35); pointer-events: none; }
+.pho-busy i { width: 15px; height: 15px; border-radius: 50%; border: 3px solid var(--line); border-top-color: var(--pri-2); animation: pho-spin .8s linear infinite; }
+@keyframes pho-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .pho-busy i { animation-duration: 3s; } }
 .pho-prevbox { display: flex; flex-direction: column; gap: 4px; }
-.pho-prev { max-width: 100%; max-height: 240px; align-self: flex-start; border: 1px solid var(--line); border-radius: 6px; background: #3b4042; }
+.pho-prev { max-width: 100%; max-height: 260px; align-self: center; }
 .pho-seg { display: flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
 .pho .pho-seg button { flex: 1; border: 0; border-radius: 0; background: #fff; color: var(--text); min-height: 40px; }
 .pho .pho-seg button + button { border-left: 1px solid var(--line); }
 .pho .pho-seg button.on { background: var(--head); color: #fff; font-weight: 650; }
-.pho-findbox { display: flex; flex-direction: column; gap: 8px; }
 .pho-tools { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
-.pho-known { font-weight: 700; color: var(--ok); background: var(--ok-bg); border-radius: 8px; padding: 8px 10px; }
 .pho-nophoto, .pho-warn { color: var(--warn); background: var(--warn-bg); border-radius: 8px; padding: 8px 10px; }
 .pho-tap { font-weight: 650; background: var(--sel-bg); border-radius: 8px; padding: 8px 10px; }
 .pho-pairs { display: flex; flex-direction: column; gap: 8px; }
 .pho-pairs:empty { display: none; }
 .pho-pair { display: grid; grid-template-columns: 1fr auto; gap: 4px 8px; align-items: end; border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; }
-.pho-now { font-size: 12.5px; text-align: right; }
+.pho-off { font-size: 12.5px; text-align: right; }
 .pho-result { font-weight: 700; font-size: 15px; }
 
 .pho-foot { display: flex; align-items: center; gap: 10px; padding: 8px 12px calc(8px + env(safe-area-inset-bottom)); border-top: 1px solid var(--line); }
@@ -86,8 +93,9 @@
   .pho-body { flex-direction: column; }
   .pho-stage { flex: 1.35 1 0; }
   .pho-side { width: auto; flex: 1 1 0; min-height: 0; border-left: 0; border-top: 1px solid var(--line); }
-  .gm.pho[data-step="1"] .pho-stage { flex: 1 1 0; }
-  .pho-prev { max-height: 160px; }
+  .gm.pho[data-step="1"] .pho-stage, .gm.pho[data-step="3"] .pho-stage { flex: 1 1 0; }
+  .gm.pho[data-step="3"] .pho-side { flex: 1.25 1 0; }
+  .pho-prev { max-height: 220px; }
   .pho-msg { font-size: 12px; }
 }
 
@@ -100,5 +108,5 @@
   .pho-stage { flex: 1 1 0; }
   .pho-side { width: min(300px, 42vw); flex: none; border-left: 1px solid var(--line); border-top: 0; padding: 8px 10px; }
   .pho-foot { padding-top: 4px; padding-bottom: calc(4px + env(safe-area-inset-bottom)); }
-  .pho-prev { max-height: 130px; }
+  .pho-prev { max-height: 180px; }
 }

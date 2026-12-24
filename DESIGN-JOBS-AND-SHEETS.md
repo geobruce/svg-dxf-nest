@@ -25,14 +25,12 @@ A `rectSheets` entry may carry an outline:
 ### Photo of a remnant (js/photo-sheet.js)
 `PhotoSheet.open({}, onDone)`, `onDone({kind:'photo', p, rings, w, h, qty, name})`. Pure maths exported for tests.
 1. Photo: choose a file, drop it, or take one with the phone.
-2. Straighten: drag four corners onto something that is a rectangle in reality and lies on the sheet's plane: the sheet
-   itself, a floor tile, or an A4 paper laid on the material (needed for a hide: it has no corners). Give its size
-   (A4/Letter/own size/unknown). Known size = correct proportions and scale at once. "Taken straight from above" skips this.
-3. Outline: "Find outline" (click on the material, slider for how much colour difference is allowed) or click the points
-   one by one; then drag points, click an edge to add a point, delete a point. Works for a hide and for a polygon.
-4. Scale: click two points, type the distance. An optional second pair, in another direction, corrects the proportions
-   (needed if the size in step 2 was unknown). Already filled in when step 2 gave the size; checking is offered.
-   A margin "keep the outline this much inside" (default 0) for photos that are not exact.
+2. Outline, on the photo itself, so any shape works. It appears by itself: a small model (lib/photo-model, loaded when the
+   dialog opens) finds the object, a min cut on colours sharpens the edge. Corrections: a rough loop around the piece, two
+   brushes (belongs / does not belong), dragging, adding and deleting points. Without the model: the loop.
+3. Size and angle: measured distances between two points. One = scale, two in different directions = proportions, three or
+   more = camera angle (pinhole camera looking at a plane). Four or a wide triangle is safer than three. Or: something
+   rectangular in the picture (A4, the sheet itself), or taken straight from above.
 
 ## Jobs
 job = `{id, name, state, runs, activeRun, ...}`. Exactly one job is open; the existing variables (`items`, `groups`, `sources`,

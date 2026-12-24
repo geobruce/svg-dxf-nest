@@ -275,5 +275,7 @@ Design: DESIGN-JOBS-AND-SHEETS.md. The engine is unchanged.
 - `sheetRings(r)` / `sheetArea(r)`: always use these for a `rectSheets` entry, it may carry an outline (`r.shape`).
 - js/sheet-shapes.js (L, U, triangle), js/photo-sheet.js (photo: straighten, outline, scale). Both have tests.
 - `node tools/ui-check.js --jobs` checks the layout with three jobs. New texts: at the end of js/i18n/*.js.
-- Not checked: a real photo from a real phone, pinch zoom. No lens distortion correction. Jobs and photos are lost on reload,
-  like everything else in the app.
+- Photo outline: tried on six real photos (private, examples/remmanents, do not publish): right by itself on five; the tread
+  plate in a bin takes the plates behind it along (two brush strokes). lib/photo-model is 20 MB, needs http (not file://).
+- Not checked: a real phone, EXIF of a real camera file. No lens distortion correction. Exactly three distances can fit two
+  camera angles (the dialog warns). Jobs and photos are lost on reload, like everything else in the app.
