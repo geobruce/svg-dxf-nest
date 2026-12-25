@@ -390,13 +390,24 @@
   }
 
   // classify crossing pairs: separate outlines that overlap (union them) vs an inner outline poking out
+  const layerOf = new WeakMap(); // point array of a ring or chain -> its layer in the drawing
+  // a shape that crosses the edge of a part on another layer belongs to it (a pocket that runs out over the edge, see
+  // Shapes.buildParts): not a mistake. Two holes in one part that cross stay one: so neither may lie in another shape,
+  // apart from one outline around everything (the sheet)
+  function runsOut(rings, a, b) {
+    const x = layerOf.get(rings[a]), y = layerOf.get(rings[b]);
+    if (x == null || y == null || x === y) return false;
+    const big = Math.abs(Geo.area(rings[a])) >= Math.abs(Geo.area(rings[b])) ? a : b;
+    const around = rings.filter((r, i) => i !== a && i !== b && insideSampled(rings[big], r));
+    return !around.length || (around.length === 1 && rings.every((r) => r === around[0] || insideSampled(r, around[0])));
+  }
   function classifyPairs(rings, pairs, o, CL) {
     const overlap = [], holeCross = [];
     pairs.forEach((hits, k) => {
       const [a, b] = k.split('|').map(Number);
       if (CL && interArea(CL, rings[a], rings[b]) < o.minOverlapArea) return;
       const rec = { a, b, hits };
-      if (insideSampled(rings[a], rings[b]) || insideSampled(rings[b], rings[a])) holeCross.push(rec); else overlap.push(rec);
+      if (insideSampled(rings[a], rings[b]) || insideSampled(rings[b], rings[a])) holeCross.push(rec); else if (!runsOut(rings, a, b)) overlap.push(rec);
     });
     return { overlap, holeCross };
   }
@@ -465,9 +476,10 @@
     const rings = [];
     for (const c of J.closed) {
       const pts = Shapes.dedupeRing ? Shapes.dedupeRing(c.pts) : c.pts;
-      if (pts.length >= 3) { rings.push(pts); if (curves && c.curve) curves.set(pts, c.curve); }
+      if (pts.length >= 3) { rings.push(pts); layerOf.set(pts, c.layer); if (curves && c.curve) curves.set(pts, c.curve); }
     }
     const open = J.open.filter((c) => c.pts.length >= 2);
+    for (const c of open) layerOf.set(c.pts, c.layer);
     if (curves) for (const c of open) if (c.curve) curves.set(c.pts, c.curve);
     return { rings, open };
   }
@@ -541,7 +553,7 @@
 
     // what buildParts will see, once the above is cleaned
     const C1 = [];
-    cl.forEach((c, i) => { if (alive[i]) C1.push({ pts: c.pts, closed: c.closed }); });
+    cl.forEach((c, i) => { if (alive[i]) C1.push({ pts: c.pts, closed: c.closed, layer: contours[i].layer }); });
     const J = joined(C1, o.joinTol);
     const rings = J.rings; // zero-area rings kept: a symmetric bow-tie has net area 0 but must be reported
     const ringBB = rings.map(bb);
@@ -905,7 +917,7 @@
         log.push({ kind: 'remove-small', changed: n0 - rings.length - open.length, size });
       }
       // rings and chains the fixes left as they were keep their exact curves (a closed gap becomes a line)
-      const withCurve = (pts, closed) => { const o = { pts, closed }; const cv = cmap.get(pts); if (cv && root.Curves) o.curve = root.Curves.withClosed(cv, closed); return o; };
+      const withCurve = (pts, closed) => { const o = { pts, closed }; if (layerOf.get(pts) != null) o.layer = layerOf.get(pts); const cv = cmap.get(pts); if (cv && root.Curves) o.curve = root.Curves.withClosed(cv, closed); return o; };
       C = rings.map((pts) => withCurve(pts, true)).concat(open.map((pts) => withCurve(pts, false)));
     }
     const res = Object.assign({}, raw, { contours: C, unitScale, repairs: ((raw && raw.repairs) || []).concat(log) });

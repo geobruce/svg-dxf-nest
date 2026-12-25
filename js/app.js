@@ -32,7 +32,8 @@
   // Sheets saved before the mode existed: 'manual' if they have keepouts, else 'none'.
   const KO_MODES = ['none', 'auto', 'manual'];
   const koModeOf = (h) => (KO_MODES.includes(h.koMode) ? h.koMode : (h.keepouts && h.keepouts.length ? 'manual' : 'none'));
-  let rectSheets = [{ id: 'r1', w: 1000, h: 500, qty: 1, grain: null, koMode: 'none' }];
+  const FIRST_SHEET = { id: 'r1', w: 1000, h: 500, qty: 1, grain: null, koMode: 'none' };
+  let rectSheets = [Object.assign({}, FIRST_SHEET)];
   // guided steps (session only)
   let clearancesOk = false, exportedOnce = false;
   let nextId = 1;
@@ -166,6 +167,8 @@
     // one file at a time: repair the drawing first (if the check found problems), then ask how it is
     // meant (sheet outline, shapes inside holes, texts), since that is only clear once the outlines are closed
     const queue = srcs.filter((s) => flagged.includes(s) || hasQuestions(s));
+    // several files: one dialog with a picture of each, one answer for all, and the choice of separate jobs
+    if (srcs.length > 1 && (queue.length > 1 || ImportOptions.materials(srcs.map((s) => s.name)))) { askMany(srcs); return; }
     const nextFile = () => {
       const s = queue.shift();
       if (!s || !sources.has(s.id)) { if (s) nextFile(); return; }
@@ -204,19 +207,23 @@
   // questions the options dialog would ask for this file
   const hasQuestions = (src) => !!(src.nestInfo && (src.nestInfo.single || src.nestInfo.inHoles)) || textCount(src.raw) > 0;
 
-  // preview of the file with the questions that apply (sheet outline, shapes inside holes, texts)
-  function askOptions(src, done) {
+  // what the options dialog needs to know about one file
+  function optionsInfo(src, isSheet) {
     const initial = Object.assign({}, src.opts);
     // the outer outline is a part unless the user says it is the sheet
-    if (!src.optsAsked) initial.outerAsSheet = false;
-    const cache = new Map();
+    if (!src.optsAsked) initial.outerAsSheet = !!isSheet;
+    let cache = new Map(), of = src.raw;
     const base = baseName(src.name);
-    ImportOptions.open({
+    return {
       name: src.name, current: src.opts, initial, texts: textCount(src.raw),
-      build: (o) => { const k = [o.nested, !!o.outerAsSheet, o.texts].join('|'); if (!cache.has(k)) cache.set(k, interpret(src.raw, o)); return cache.get(k); },
+      build: (o) => { if (of !== src.raw) { cache = new Map(); of = src.raw; } const k = [o.nested, !!o.outerAsSheet, o.texts].join('|'); if (!cache.has(k)) cache.set(k, interpret(src.raw, o)); return cache.get(k); },
       color: (ti) => colorFor(src.colorBase + ti),
       partName: (ti, types) => (types > 1 ? `${base} #${ti + 1}` : base),
-    }, (ans) => {
+    };
+  }
+  // preview of the file with the questions that apply (sheet outline, shapes inside holes, texts)
+  function askOptions(src, done) {
+    ImportOptions.open(optionsInfo(src), (ans) => {
       if (!sources.has(src.id)) { if (done) done(); return; }
       if (ans) src.optsAsked = true;
       if (ans && !sameOpts(ans, src.opts)) {
@@ -225,6 +232,45 @@
         rebuildSource(src, HL('hist.importOpts', { name: src.name }));
       }
       if (done) done();
+    });
+  }
+
+  // the same for several files at once: one step of undo for all answers and the jobs made
+  function askMany(srcs) {
+    const mat = ImportOptions.materials(srcs.map((s) => s.name));
+    const splits = [{ id: 'one', names: null }];
+    if (mat && mat.sure) splits.unshift({ id: 'material', names: mat.labels.map((l) => (l || T('io.jobs.other')).slice(0, 60)) });
+    // (two files of one name in different folders each get their own job)
+    const seen = new Map();
+    splits.push({ id: 'file', names: srcs.map((s) => { const b = baseName(s.name).slice(0, 54), n = (seen.get(b) || 0) + 1; seen.set(b, n); return n > 1 ? `${b} (${n})` : b; }) });
+    // the same rectangle around the shapes of every file is the sheet they were laid out on: that answer is filled in
+    const sheetOf = (s) => { const n = s.nestInfo; if (!n || !n.single || !n.outer || !n.outer.rect) return null; const r = interpret(s.raw, Object.assign({}, s.opts, { outerAsSheet: true })).sheet; return r ? [r.w, r.h].map(Math.round).sort((a, b) => a - b).join('x') : null; };
+    const size = sheetOf(srcs[0]), allSheets = !!size && srcs.every((s) => sheetOf(s) === size);
+    ImportOptions.openMany({
+      splits, split: splits[0].id,
+      files: srcs.map((src) => Object.assign(optionsInfo(src, allSheets), {
+        problems: () => ImportPanel.status(src).problems,
+        check: (done) => ImportPanel.open(src, (s) => rebuildSource(s, null, true), done),
+      })),
+    }, (ans) => {
+      const live = srcs.filter((s) => sources.has(s.id));
+      if (ans) srcs.forEach((src, i) => {
+        if (!live.includes(src)) return;
+        src.optsAsked = true;
+        if (sameOpts(ans.answers[i], src.opts)) return;
+        src.opts = ans.answers[i];
+        ImportPanel.analyze(src);
+        rebuildSource(src, null, true);
+      });
+      const ids = new Set(live.map((s) => s.id));
+      // the drawings bring their own sheets: the example sheet the app starts with would only get in the way
+      if (items.some((it) => it.srcSheet && ids.has(it.srcId)) && rectSheets.length === 1 && rectSheets[0].id === 'r1' && jeq(rectSheets[0], FIRST_SHEET)) rectSheets = [];
+      const names = ans && (splits.find((s) => s.id === ans.split) || {}).names;
+      const made = names ? sortIntoJobs(srcs.map((s, i) => [s, names[i]]).filter(([s]) => live.includes(s))) : 0;
+      renderLists(); updateSteps();
+      commit(HL('hist.importOptsN', { n: srcs.length }));
+      if (made > 1) toast(T('toast.jobSorted', { n: made }));
+      else if (ans && best) toast(T('toast.rebuilt.again'));
     });
   }
 
@@ -269,7 +315,7 @@
 
   // the raw drawing of a file changed (fix or undo) or is read differently (options): replace that file's
   // parts in the list, and add, update or remove the shape sheet that comes from its outer outline
-  function rebuildSource(src, label) {
+  function rebuildSource(src, label, quiet) {
     const { parts, nestInfo, sheet } = partsFromRaw(src.raw, src.opts);
     src.nestInfo = nestInfo;
     const mine = items.filter((it) => it.srcId === src.id && !it.srcSheet);
@@ -295,6 +341,7 @@
         Object.assign(it, { isSheet: true, srcSheet: true, qty: 1, baseQty: 1 });
       }
     } else if (oldSheet) items = items.filter((it) => it !== oldSheet);
+    if (quiet) return;
     renderLists();
     commit(label || HL('hist.rebuild', { name: src.name }));
     toast(T('toast.rebuilt', { file: src.name, n: parts.length }) + (sheet ? T('toast.rebuilt.sheet') : '.') + (best ? ' ' + T('toast.rebuilt.again') : ''));
@@ -3539,6 +3586,23 @@
     renderLists();
     commit(HL('hist.jobSplit'));
     toast(T('toast.jobSplit', { n: lists.length }));
+  }
+  // imported files go to the job of their name ([[source, job name]]): one that is there already, else a new one. When the
+  // open job held nothing else, the first files stay in it. Returns the number of jobs used.
+  function sortIntoJobs(pairs) {
+    const by = new Map();
+    for (const [s, name] of pairs) { if (!by.has(name)) by.set(name, new Set()); by.get(name).add(s.id); }
+    const ids = new Set(pairs.map(([s]) => s.id));
+    let free = items.every((it) => ids.has(it.srcId));
+    const pre = free && activeJob.name && !by.has(activeJob.name) ? activeJob.name + ' · ' : ''; // an empty job the user named
+    for (const [n, set] of by) {
+      const name = (pre + n).slice(0, 60), there = jobs.find((j) => jobName(j) === name);
+      if (there === activeJob) { free = false; continue; }
+      if (!there && free) { activeJob.name = name; free = false; continue; }
+      const j = moveItems(items.filter((it) => set.has(it.srcId)), there || null, true);
+      if (j && !there) j.name = name;
+    }
+    return by.size;
   }
   function moveSelect(list) {
     const s = mk('select', { className: 'job-move', title: T('jobs.move.title') });

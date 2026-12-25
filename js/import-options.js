@@ -13,7 +13,15 @@
  *   info.build(opts)    -> {parts, types, sheet, looseTexts, nested}; parts are not merged, each with
  *                          outer, holes, extras, origin, w, h, texts? and ti (index of its part type)
  *   info.color(ti), info.partName(ti, types)   colour and name the parts list will use for that part type
- *   cb(opts)            "Use this"; cb(null) on Cancel / close (the current interpretation stays) */
+ *   cb(opts)            "Use this"; cb(null) on Cancel / close (the current interpretation stays)
+ *
+ * ImportOptions.openMany(many, cb): several files in one dialog. A small picture of every file, a click shows it
+ * large; an answer counts for all files (or only for the one shown), and the files can be divided over jobs.
+ *   many.files          [info as above, + problems() -> number of points the geometry check found, check(done)
+ *                       opens that check (null: none)]
+ *   many.splits         [{id, names: job name per file, or null for one job}], many.split = id to pre-select
+ *   cb({answers: [opts per file], split: id}) or cb(null)
+ * ImportOptions.materials(names) -> job names by material and thickness read from the file names */
 (function (root) {
   'use strict';
   const NS = 'http://www.w3.org/2000/svg';
@@ -29,18 +37,22 @@
 
   function build() {
     const back = document.createElement('div');
-    back.className = 'gm-back'; back.hidden = true;
+    back.className = 'gm-back io-back'; back.hidden = true;
     back.innerHTML =
       '<div class="gm io" role="dialog" aria-label="Preview and options" data-i18n-aria="io.title">' +
         '<div class="gm-head"><b data-i18n="io.title">Preview / options</b><span class="gm-file io-file"></span><span class="gm-size io-size"></span><button class="icon gm-x" title="Cancel (keeps the current choice)" aria-label="Close" data-i18n-title="io.x.title" data-i18n-aria="io.close">×</button></div>' +
         '<div class="gm-body">' +
           '<div class="gm-left io-left"><svg class="gm-prev io-prev" xmlns="' + NS + '"><g class="io-draw"></g></svg>' +
             '<div class="io-tip" hidden></div>' +
-            '<div class="gm-prevbar"><button class="ghost small io-fit" title="Show the whole drawing" data-i18n="view.fit" data-i18n-title="io.fit.title">Fit</button>' +
-            '<span class="muted" data-i18n="io.legend">Every shape to cut has its own colour. Scroll to zoom, drag to move, point at a shape to see its name.</span></div></div>' +
+            '<div class="gm-prevbar"><span class="io-nav" hidden><button class="ghost small io-prevf" data-i18n-title="io.prev" data-i18n-aria="io.prev">◀</button> <button class="ghost small io-nextf" data-i18n-title="io.next" data-i18n-aria="io.next">▶</button></span><button class="ghost small io-fit" title="Show the whole drawing" data-i18n="view.fit" data-i18n-title="io.fit.title">Fit</button>' +
+            '<span class="muted" data-i18n="io.legend">Every shape to cut has its own colour. Scroll to zoom, drag to move, point at a shape to see its name.</span></div>' +
+            '<div class="io-files" hidden></div></div>' +
           '<div class="gm-right io-right">' +
+            '<div class="io-jobs"></div>' +
             '<div class="io-qs"></div>' +
             '<div class="io-sum"></div>' +
+            '<div class="io-total"></div>' +
+            '<button class="ghost small io-check" type="button" hidden></button>' +
             '<p class="hint io-foot" data-i18n-html="io.foot">You can change this later with the <b>Preview / options</b> button on the file in step 1.</p>' +
             '<div class="io-btns"><button class="primary io-use" data-i18n="io.use">Use this</button><button class="ghost io-cancel" data-i18n="io.cancel">Cancel</button></div>' +
           '</div>' +
@@ -50,17 +62,29 @@
     if (root.I18n) root.I18n.apply(back);
     const q = (s) => back.querySelector(s);
     dom = { back, file: q('.io-file'), size: q('.io-size'), svg: q('.io-prev'), draw: q('.io-draw'), tip: q('.io-tip'), qs: q('.io-qs'), sum: q('.io-sum'), use: q('.io-use'), cancel: q('.io-cancel'), foot: q('.io-foot') };
+    Object.assign(dom, { files: q('.io-files'), nav: q('.io-nav'), prev: q('.io-prevf'), next: q('.io-nextf'), check: q('.io-check'), jobs: q('.io-jobs'), total: q('.io-total') });
+    dom.prev.addEventListener('click', () => step(-1));
+    dom.next.addEventListener('click', () => step(1));
+    dom.check.addEventListener('click', () => {
+      const f = cur && cur.info;
+      if (!f || !f.check) return;
+      cur.busy = true;
+      // the key press or click that closes the check must not reach this dialog
+      f.check(() => setTimeout(() => { if (cur) { cur.busy = false; show(cur.i, true); } }, 0));
+    });
     q('.gm-x').addEventListener('click', () => finish(null));
     dom.cancel.addEventListener('click', () => finish(null));
-    dom.use.addEventListener('click', () => finish(Object.assign({}, cur.ans)));
+    dom.use.addEventListener('click', () => finish(result()));
     back.addEventListener('pointerdown', (e) => { if (e.target === back) finish(null); });
     window.addEventListener('keydown', (e) => {
-      if (!cur) return;
+      if (!cur || cur.busy) return;
       if (e.key === 'Escape') finish(null);
+      else if (cur.many && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) { e.preventDefault(); step(e.key === 'ArrowRight' ? 1 : -1); }
       else if (e.key === 'Enter' && !e.isComposing && !(e.target && /^(TEXTAREA|SELECT)$/.test(e.target.tagName))) {
         // a focused choice button picks that choice; anywhere else Enter = "Use this"
         if (e.target && e.target.closest && e.target.closest('.io-qs button')) return;
-        e.preventDefault(); finish(Object.assign({}, cur.ans));
+        if (cur.many && e.target && e.target.closest && e.target.closest('.io button:not(.io-use)')) return;
+        e.preventDefault(); finish(result());
       }
     });
     q('.io-fit').addEventListener('click', () => { if (cur) { cur.view = Object.assign({}, cur.full); applyView(); } });
@@ -158,11 +182,11 @@
     for (const t of res.looseTexts || []) textEl(t, 0, 0, g, 'io-text loose');
   }
 
-  function questionsFor(res) {
+  function questionsFor(res, info) {
     const q = [];
     if (res.nested && res.nested.single) q.push('outerAsSheet');
     if (res.nested && res.nested.inHoles) q.push('nested');
-    if (cur.info.texts) q.push('texts');
+    if ((info || cur.info).texts) q.push('texts');
     return q;
   }
 
@@ -176,6 +200,113 @@
     return T('io.hint.texts', { n: cur.info.texts });
   }
 
+  // ---- several files ----
+  const result = () => (cur.many ? { answers: cur.files.map((f) => Object.assign({}, f.ans)), split: cur.split } : Object.assign({}, cur.ans));
+  function step(d) { if (cur && cur.many) show((cur.i + d + cur.files.length) % cur.files.length); }
+  function show(i, redo) {
+    const f = cur.files[i];
+    cur.i = i; cur.info = f.info; cur.ans = f.ans;
+    if (redo) f.thumbFor = null;
+    sizeOf();
+    render();
+    home();
+    const c = dom.files.children[i];
+    if (c) c.scrollIntoView({ block: 'nearest' });
+  }
+  function choose(k, v) {
+    if (cur.many && cur.scope === 'all') {
+      for (const f of cur.files) if (f === cur.files[cur.i] || questionsFor(f.info.build(f.ans), f.info).includes(k)) f.ans[k] = v;
+    } else { if (cur.ans[k] === v) return; cur.ans[k] = v; }
+    render();
+  }
+  function radioRow(box, opts, value, pick) {
+    const row = document.createElement('div'); row.className = 'io-opts';
+    for (const [v, label] of opts) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      const on = value === v;
+      b.className = 'io-opt' + (on ? ' on' : '');
+      b.setAttribute('role', 'radio'); b.setAttribute('aria-checked', on);
+      b.textContent = label;
+      b.addEventListener('click', () => pick(v));
+      row.appendChild(b);
+    }
+    box.appendChild(row);
+  }
+  function questionBox(title, hint) {
+    const box = document.createElement('div');
+    box.className = 'io-q'; box.setAttribute('role', 'radiogroup'); box.setAttribute('aria-label', title);
+    const h = document.createElement('b'); h.textContent = title;
+    box.appendChild(h);
+    if (hint) { const p = document.createElement('p'); p.className = 'io-hint'; p.textContent = hint; box.appendChild(p); }
+    return box;
+  }
+  function thumb(f, res) {
+    const svg = document.createElementNS(NS, 'svg'), b = bounds(res);
+    svg.setAttribute('viewBox', `${b.x - b.w * 0.02} ${b.y - b.h * 0.02} ${b.w * 1.04} ${b.h * 1.04}`);
+    if (res.sheet) el('path', { d: ring(res.sheet.outer, res.sheet.origin[0], res.sheet.origin[1]) + 'Z', class: 'io-sheet' }, svg);
+    res.parts.slice().sort((a, c) => c.w * c.h - a.w * a.h).forEach((p) => el('path', { d: [p.outer].concat(p.holes).map((r) => ring(r, p.origin[0], p.origin[1]) + 'Z').join(''), fill: f.info.color(p.ti), 'fill-rule': 'evenodd', class: 'io-shape' }, svg));
+    return svg;
+  }
+  function renderMany() {
+    let total = 0;
+    cur.files.forEach((f, i) => {
+      const res = f.info.build(f.ans), key = JSON.stringify(f.ans), bad = f.info.problems ? f.info.problems() : 0;
+      f.pieces = res.parts.length; total += f.pieces;
+      let c = dom.files.children[i];
+      if (!c) {
+        c = document.createElement('button'); c.type = 'button'; c.className = 'io-file-card';
+        c.addEventListener('click', () => show(i));
+        c.append(document.createElement('div'), document.createElement('b'), document.createElement('small'));
+        dom.files.appendChild(c);
+      }
+      if (f.thumbFor !== key) { c.children[0].replaceChildren(thumb(f, res)); f.thumbFor = key; }
+      c.children[1].textContent = f.info.name.replace(/\.(svg|dxf|nsp)$/i, '');
+      c.children[2].textContent = T('io.sum.pieces', { n: f.pieces }) + (bad ? ' · ⚠' : '');
+      c.title = f.info.name + (bad ? '\n' + T('io.check', { n: bad }) : '');
+      c.classList.toggle('on', i === cur.i); c.classList.toggle('warn', !!bad);
+      c.setAttribute('aria-pressed', i === cur.i);
+    });
+    const bad = cur.info.problems ? cur.info.problems() : 0;
+    dom.check.hidden = !bad || !cur.info.check;
+    dom.check.textContent = '⚠ ' + T('io.check', { n: bad });
+    dom.file.textContent = `${cur.i + 1} / ${cur.files.length} · ${cur.info.name}`;
+    dom.jobs.innerHTML = '';
+    const box = questionBox(T('io.q.jobs'), T('io.hint.jobs'));
+    const count = (s) => (s.names ? new Set(s.names).size : 1);
+    radioRow(box, cur.many.splits.map((s) => [s.id, T('io.q.jobs.' + s.id, { n: count(s) })]), cur.split, (v) => { cur.split = v; render(); });
+    const sp = cur.many.splits.find((s) => s.id === cur.split);
+    if (sp && sp.names) {
+      const by = new Map();
+      sp.names.forEach((n, i) => { const g = by.get(n) || { files: 0, pieces: 0 }; g.files++; g.pieces += cur.files[i].pieces; by.set(n, g); });
+      const ul = document.createElement('ul'); ul.className = 'io-joblist';
+      for (const [n, g] of by) { const li = document.createElement('li'), b = document.createElement('b'); b.textContent = n; li.append(b, ` · ${T('io.files', { n: g.files })} · ${T('io.sum.pieces', { n: g.pieces })}`); ul.appendChild(li); }
+      box.appendChild(ul);
+    }
+    dom.jobs.appendChild(box);
+    const all = document.createElement('div'); all.className = 'io-sum';
+    all.textContent = T('io.total', { files: T('io.files', { n: cur.files.length }), pieces: T('io.sum.pieces', { n: total }) });
+    dom.total.replaceChildren(all);
+  }
+
+  /* The job each file belongs to, from its name: the name without its sheet number (sheet-01_birch-ply-18mm ->
+   * birch-ply-18mm). When that leaves every file with a name of its own (side_18mm, door_18mm, back_6mm), only the
+   * thickness counts. null: no thickness in the names, or all the same. sure: files really share a material. */
+  function materials(names) {
+    const THICK = /(?:^|[^\dx×.,])(\d+(?:[.,]\d+)?)[\s-]*mm(?![a-z])/i;
+    const NUMBER = /(^|[_\s-])(?:(?:sheet|plate|board|nest|page|part|plaat|blad|platte|chapa|tablero|hoja|t[oô]le|panneau|feuille|no|nr)[_\s-]*)?\d+(?![\d.,]*[\s-]*mm)(?=$|[_\s-])/gi;
+    const bases = names.map((n) => n.replace(/\.[a-z]{3}$/i, '').replace(/\s*\(\d+\)$/, ''));
+    const thick = bases.map((b) => { const m = b.match(THICK); return m ? m[1].replace(',', '.') + ' mm' : ''; });
+    if (new Set(thick).size < 2 && !thick[0]) return null;
+    let labels = bases.map((b) => b.replace(NUMBER, '$1').replace(/([_\s-])[_\s-]+/g, '$1').replace(/^[_\s-]+|[_\s-]+$/g, '') || b);
+    if (new Set(labels.map((l) => l.toLowerCase())).size === names.length) labels = thick;
+    const kinds = new Set(labels.map((l) => l.toLowerCase())).size;
+    if (kinds < 2) return null;
+    const first = new Map(); // one spelling per material
+    labels = labels.map((l) => { const k = l.toLowerCase(); if (!first.has(k)) first.set(k, l); return first.get(k); });
+    return { labels, sure: kinds < names.length };
+  }
+
   function render() {
     const res = cur.res = cur.info.build(cur.ans);
     const qs = questionsFor(res);
@@ -186,25 +317,16 @@
       p.textContent = T('io.none');
       dom.qs.appendChild(p);
     }
+    if (cur.many && qs.length) {
+      const box = questionBox(T('io.scope'));
+      box.classList.add('io-scope');
+      radioRow(box, [['all', T('io.scope.all', { n: cur.files.length })], ['one', T('io.scope.one')]], cur.scope, (v) => { cur.scope = v; render(); });
+      dom.qs.appendChild(box);
+    }
     for (const k of qs) {
       const Q = QUESTIONS[k];
-      const box = document.createElement('div');
-      box.className = 'io-q';
-      box.setAttribute('role', 'radiogroup');
-      const h = document.createElement('b'); h.textContent = T(Q.title);
-      const hint = document.createElement('p'); hint.className = 'io-hint'; hint.textContent = hintFor(k, res);
-      const row = document.createElement('div'); row.className = 'io-opts';
-      for (const [v, label] of Q.opts) {
-        const b = document.createElement('button');
-        b.type = 'button';
-        const on = cur.ans[k] === v;
-        b.className = 'io-opt' + (on ? ' on' : '');
-        b.setAttribute('role', 'radio'); b.setAttribute('aria-checked', on);
-        b.textContent = T(label);
-        b.addEventListener('click', () => { if (cur.ans[k] === v) return; cur.ans[k] = v; render(); });
-        row.appendChild(b);
-      }
-      box.append(h, hint, row);
+      const box = questionBox(T(Q.title), hintFor(k, res));
+      radioRow(box, Q.opts.map(([v, label]) => [v, T(label)]), cur.ans[k], (v) => choose(k, v));
       dom.qs.appendChild(box);
     }
     // summary
@@ -213,30 +335,53 @@
     if (res.sheet) bits.push(T('io.sum.sheet', { size: U.size(res.sheet.w, res.sheet.h, { digits: U.isInch() ? 2 : 0 }) }));
     if (cur.info.texts) bits.push(cur.ans.texts === 'info' ? T('io.sum.textsInfo', { n: cur.info.texts }) : T('io.sum.textsOut'));
     dom.sum.textContent = bits.join(' · ');
-    dom.use.hidden = !qs.length;
-    dom.foot.hidden = !qs.length;
-    dom.cancel.textContent = qs.length ? T('io.cancel') : T('io.close');
+    const ask = !!cur.many || qs.length > 0;
+    dom.use.hidden = !ask;
+    dom.foot.hidden = !ask;
+    dom.cancel.textContent = ask ? T('io.cancel') : T('io.close');
     const b = bounds(res);
     dom.size.textContent = U.size(b.w, b.h);
     draw();
+    if (cur.many) renderMany();
   }
 
-  function open(info, cb) {
+  // size of the outer outline, for the sheet question
+  function sizeOf() {
+    cur.asSheet = cur.info.build(Object.assign({}, cur.ans, { outerAsSheet: true }));
+    cur.sheetSize = cur.asSheet.sheet ? { w: cur.asSheet.sheet.w, h: cur.asSheet.sheet.h } : null;
+  }
+  function home() {
+    cur.full = fitBox(bounds(cur.asSheet.sheet ? cur.asSheet : cur.res));
+    cur.view = Object.assign({}, cur.full);
+    applyView();
+  }
+  function start(c) {
     if (!dom) build();
     if (root.I18n) root.I18n.apply(dom.back); // the language may have changed since the dialog was built
     if (cur) finish(null);
-    cur = { info, cb, ans: Object.assign({}, info.initial || info.current), view: null, full: null, res: null };
-    dom.file.textContent = info.name;
-    // size of the outer outline, for the sheet question
-    const asSheet = info.build(Object.assign({}, cur.ans, { outerAsSheet: true }));
-    cur.sheetSize = asSheet.sheet ? { w: asSheet.sheet.w, h: asSheet.sheet.h } : null;
+    cur = c;
+    const many = !!cur.many;
+    dom.back.firstElementChild.classList.toggle('many', many);
+    dom.files.hidden = dom.nav.hidden = !many;
+    dom.files.innerHTML = dom.jobs.innerHTML = dom.total.innerHTML = '';
+    dom.check.hidden = true;
     dom.back.hidden = false;
+  }
+  function openMany(many, cb) {
+    start({ many, cb, files: many.files.map((info) => ({ info, ans: Object.assign({}, info.initial || info.current) })), i: 0, scope: 'all', split: many.split, view: null, full: null, res: null });
+    show(0);
+    dom.use.focus({ preventScroll: true });
+    dom.qs.parentNode.scrollTop = 0;
+  }
+
+  function open(info, cb) {
+    start({ info, cb, ans: Object.assign({}, info.initial || info.current), view: null, full: null, res: null });
+    dom.file.textContent = info.name;
+    sizeOf();
     render();
-    cur.full = fitBox(bounds(asSheet.sheet ? asSheet : cur.res));
-    cur.view = Object.assign({}, cur.full);
-    applyView();
+    home();
     (dom.use.hidden ? dom.cancel : dom.use).focus();
   }
 
-  root.ImportOptions = { open, isOpen: () => !!cur };
+  root.ImportOptions = { open, openMany, materials, isOpen: () => !!cur };
 })(typeof self !== 'undefined' ? self : globalThis);

@@ -106,6 +106,8 @@ The bar at the top shows four steps: **Parts → Sheets → Nest → Export**. E
   - *Is the outer outline your sheet?* (default: no, it's a part). If yes, it becomes a shape sheet and the shapes inside become the parts.
   - *Shapes inside holes*: keep each outline whole (logos, signs, deep nesting) or cut them as separate parts.
   - *Texts*: DXF TEXT and MTEXT can be kept as information: drawn on their part in the view, the report and the exports (layer `INFO`), never cut and never part of the nesting.
+  - **Several files at once** share one dialog: a small picture of every file (click one, or use the arrow keys, to see it large), and each answer counts for all files, or only for the one shown. When every file has the same rectangle around its shapes, that is filled in as the sheet. The files can go to separate jobs: one per material, read from the file names (`sheet-01_birch-ply-18mm.dxf` goes to job `birch-ply-18mm`), one per file, or all in one.
+  - A pocket drawn on its own DXF layer that runs out over the edge of a part stays with that part.
   - Enter confirms, Esc cancels. The **Preview / options** button on the file in step 1 reopens it at any time.
 
 ### Parts

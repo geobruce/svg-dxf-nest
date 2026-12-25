@@ -4,6 +4,8 @@
  *    and a contour inside that hole is a separate part again (part-in-part drawings);
  *    with opts.nested = 'keep' every outer outline keeps everything inside it as one part instead
  *    (logos, layered drawings): empty holes stay holes, filled holes become cut lines
+ *  - a shape that sticks out over the edge of a bigger one drawn on another layer (a pocket the cutter runs out of)
+ *    stays with that part as a cut line; on the same layer, or without layers, they are two parts
  *  - open lines (engraving, ...) travel with the part they are drawn on
  *  - opts.outerAsSheet: when there is exactly one outermost outline, it becomes result.sheet
  *    ({outer, origin, w, h, area, texts?}) and everything inside moves up one level (part outlines are
@@ -19,16 +21,16 @@
   // Contours may carry .curve (the exact arcs / Béziers, see curves.js): joined chains get the joined curve,
   // as long as one of their pieces has curves (straight pieces are added as lines)
   function joinOpen(contours, tol) {
-    const closed = [], open = [], openCurve = [];
+    const closed = [], open = [], openCurve = [], openLayer = [];
     const t2 = tol * tol;
     for (const c of contours) {
       if (c.pts.length < 2) continue;
       if (c.closed) { if (c.pts.length >= 3) closed.push(c); continue; }
       if (c.pts.length > 2 && Geo.dist2(c.pts[0], c.pts[c.pts.length - 1]) <= t2) {
-        const o = { pts: c.pts.slice(0, -1), closed: true };
+        const o = { pts: c.pts.slice(0, -1), closed: true, layer: c.layer };
         if (c.curve && Curves) o.curve = Curves.withClosed(c.curve, true);
         closed.push(o);
-      } else { open.push(c.pts.slice()); openCurve.push(c.curve || null); }
+      } else { open.push(c.pts.slice()); openCurve.push(c.curve || null); openLayer.push(c.layer); }
     }
     const anyCurve = !!Curves && openCurve.some(Boolean);
     const curveOf = (i) => openCurve[i] || Curves.polyline(open[i], false);
@@ -81,7 +83,7 @@
         chain.reverse();
         if (curve) curve = Curves.reverse(curve);
       }
-      const o = { pts: chain, closed: false };
+      const o = { pts: chain, closed: false, layer: openLayer[i] };
       if (chain.length > 3 && Geo.dist2(chain[0], chain[chain.length - 1]) <= t2) {
         chain.pop();
         o.closed = true;
@@ -119,7 +121,7 @@
     opts = opts || {};
     const tol = opts.joinTolerance || 0.05;
     const j = joinOpen(contours, tol);
-    const closed = j.closed.map((c) => ({ pts: dedupeRing(c.pts), curve: c.curve || null })).filter((c) => c.pts.length >= 3);
+    const closed = j.closed.map((c) => ({ pts: dedupeRing(c.pts), curve: c.curve || null, layer: c.layer })).filter((c) => c.pts.length >= 3);
     for (const c of closed) { c.area = Math.abs(Geo.area(c.pts)); c.bb = Geo.bbox(c.pts); }
     const minArea = opts.minArea || 1e-4;
     let cs = closed.filter((c) => c.area > minArea).sort((a, b) => b.area - a.area);
@@ -147,6 +149,8 @@
       cs = cs.filter((c) => c !== s);
       for (const c of cs) { if (c.parent === s) c.parent = null; c.depth--; }
     }
+    const riders = takeRiders(cs);
+    if (riders.length) { const gone = new Set(riders.map((x) => x.c)); cs = cs.filter((c) => !gone.has(c)); }
     const keep = opts.nested === 'keep';
     const topOf = (c) => { while (c.parent) c = c.parent; return c; };
     let tops, idx, parts;
@@ -171,6 +175,7 @@
         else { p.extras.push({ pts: c.pts, closed: true }); p.cv.extras.push(c.curve); }
       }
     }
+    for (const { c, host } of riders) { const hp = parts[idx.get(host)]; hp.extras.push({ pts: c.pts, closed: true }); hp.cv.extras.push(c.curve); }
     let dropped = 0;
     for (const o of j.open) {
       // open geometry belongs to the smallest closed contour containing its first point;
@@ -231,6 +236,33 @@
     }
     if (opts.texts) res.looseTexts = looseTexts;
     return res;
+  }
+
+  // Shapes that cross the edge of a bigger outline on another layer: [{c, host}], with whatever lies inside them.
+  // Points are pulled in a little, so that shapes that only touch do not count.
+  function takeRiders(cs) {
+    const tops = cs.filter((c) => c.depth === 0), out = [], taken = new Set();
+    if (!tops.some((c) => c.layer != null && c.layer !== tops[0].layer)) return out;
+    for (let i = tops.length - 1; i > 0; i--) { // smallest first
+      const c = tops[i], m = [(c.bb.minX + c.bb.maxX) / 2, (c.bb.minY + c.bb.maxY) / 2], n = c.pts.length;
+      let probe = null, host = null, most = 0;
+      for (let k = i - 1; k >= 0; k--) {
+        const o = tops[k];
+        if (o.layer == null || c.layer == null || o.layer === c.layer || o.area <= c.area || c.bb.minX >= o.bb.maxX || c.bb.maxX <= o.bb.minX || c.bb.minY >= o.bb.maxY || c.bb.maxY <= o.bb.minY) continue;
+        if (!probe) {
+          probe = [m];
+          c.pts.forEach((p, q) => { const e = c.pts[(q + 1) % n]; for (const t of [0, 0.25, 0.5, 0.75]) { const x = p[0] + (e[0] - p[0]) * t, y = p[1] + (e[1] - p[1]) * t; probe.push([x + (m[0] - x) * 0.02, y + (m[1] - y) * 0.02]); } });
+        }
+        const hits = probe.reduce((s, p) => s + (Geo.pointInPolygon(p, o.pts) ? 1 : 0), 0);
+        if (hits > most) { most = hits; host = o; }
+      }
+      if (host) { taken.add(c); out.push({ c, host }); }
+    }
+    const root = (c) => { while (c.parent) c = c.parent; return c; };
+    const by = new Map(out.map((x) => [x.c, x]));
+    for (const x of out) while (by.has(x.host)) x.host = by.get(x.host).host; // a rider on a rider goes to the part below
+    if (out.length) for (const c of cs) if (c.parent && taken.has(root(c))) out.push({ c, host: by.get(root(c)).host });
+    return out;
   }
 
   // smallest closed contour containing p, mapped to the part it belongs to
@@ -303,10 +335,26 @@
     }
     return out.length >= 3 ? out : pts;
   }
+  // the holes and cut lines lie in the same places too (two panels of one size can be drilled differently):
+  // compared by their boxes, because a turned circle starts at another point
+  function sameInside(rep, p, a, N) {
+    const box = (pts) => { const b = Geo.bbox(pts); return [b.minX, b.minY, b.maxX, b.maxY]; };
+    const o = norm(corners(p.outer)), tol = 0.15;
+    const same = (A, B) => {
+      const left = B.map((r) => box(r.map((q) => [q[0] - o.x0, q[1] - o.y0])));
+      return A.every((r) => {
+        const b = box(turn(r, a).map((q) => [q[0] - N.x0, q[1] - N.y0]));
+        const i = left.findIndex((c) => c.every((v, k) => Math.abs(v - b[k]) <= tol));
+        if (i >= 0) left.splice(i, 1);
+        return i >= 0;
+      });
+    };
+    return same(rep.holes, p.holes) && same(rep.extras.map((e) => e.pts), p.extras.map((e) => e.pts));
+  }
   function sameShape(rep, p) {
     const R = corners(rep.outer), P = norm(corners(p.outer)).pts;
     if (R.length !== P.length) return null;
-    for (const a of [0, 180, 90, 270]) if (samePts(norm(turn(R, a)).pts, P)) return { a };
+    for (const a of [0, 180, 90, 270]) { const N = norm(turn(R, a)); if (samePts(N.pts, P) && sameInside(rep, p, a, N)) return { a }; }
     if (samePts(norm(R.map(([x, y]) => [-x, y])).pts, P)) return 'mirror';
     return null;
   }
