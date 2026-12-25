@@ -308,6 +308,9 @@ const t0 = Date.now();
         if (task.out.some((id) => !L.sheets[task.k].placements.some((p) => p.id === id))) bad++;
       }
       check(n > 0 && n < 200 && !bad, 'pour: parts of the donor to other sheets, no try twice, and the tries end', n, bad);
+      // any angle only with "Free rotations": else parts stay at the rotation steps
+      const freeTries = (fr) => { const j = Object.assign({}, pj, { cfg: Object.assign({}, pj.cfg, { freeRotation: fr }) }), m = new Set(), r = SB.mulberry(2); let x, c = 0, k = 0; while ((x = SB.pourTask(j, L, m, r, [])) && k++ < 200) if (x.free) c++; return c; };
+      check(freeTries(false) === 0 && freeTries(true) > 0, 'pour: parts turn freely only with Free rotations', freeTries(false), freeTries(true));
       check(!SB.pourBetter(pj, L, L) && SB.pourBetter(pj, L, null), 'pour: a layout is no step on from itself');
       // a layout with less on the emptiest sheet and a worse fitness: refused as the best, kept as the working layout
       const next = Object.assign({}, L, { fitness: L.fitness + 1, sheets: L.sheets.map((x, k) => (k === d.k ? Object.assign({}, x, { placements: x.placements.slice(1) }) : k === (d.k ? 0 : 1) ? Object.assign({}, x, { placements: x.placements.concat(L.sheets[d.k].placements[0]) }) : x)) });

@@ -1202,7 +1202,7 @@
       }
       const more = u.area - out.reduce((s, x) => s + x.area, 0);
       if (used + more > PLAN.pourDens * A || (g < 300 && more > PLAN.pourGain * A)) continue; // (small steps: larger ones hardly ever fit)
-      const free = rnd() < 0.5, key = 'p' + sh.si + ':' + units.filter((x) => !out.includes(x)).concat(u).map((x) => x.t).sort((a, b) => a - b).join(',') + (free ? 'f' : '');
+      const free = rnd() < 0.5 && !!(job.cfg && job.cfg.freeRotation), key = 'p' + sh.si + ':' + units.filter((x) => !out.includes(x)).concat(u).map((x) => x.t).sort((a, b) => a - b).join(',') + (free ? 'f' : '');
       if (mem.has(key) || running.some((r) => r.key === key)) continue;
       mem.add(key);
       return { kind: 'swap', pour: true, free, k, si: sh.si, extras: [u.id], out: out.map((x) => x.id), key, sig: key, seconds: 10 };
