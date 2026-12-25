@@ -119,8 +119,21 @@ bad('tri', { mode: 'sides', a: 100, b: 300, c: 100 }, 'b', 'sides', 200);
 bad('tri', { mode: 'sides', a: 500, b: 200, c: 300 }, 'a', 'sides', 500);
 bad('tri', { mode: 'right', a: 100, b: 0 }, 'b', 'pos', null);
 
+// a circle: touches its box on all sides, never sticks out of the real circle, at most 0.1 mm inside it
+for (const d of [80, 600, 1000, 2500]) {
+  const r = Shapes.rings('round', { d }), ring = r.rings[0];
+  assert.ok(Math.abs(r.w - d) < 1e-5 && Math.abs(r.h - d) < 1e-5, 'circle box ' + d);
+  ring.forEach((q, i) => {
+    const z = ring[(i + 1) % ring.length], R = d / 2;
+    assert.ok(Math.hypot(q[0] - R, q[1] - R) < R + 1e-5 && Math.hypot((q[0] + z[0]) / 2 - R, (q[1] + z[1]) / 2 - R) > R - 0.11, 'circle outline ' + d);
+  });
+}
+bad('round', { d: 0 }, 'd', 'pos', null);
+bad('round', { d: NaN }, 'd', 'num', null);
+assert.strictEqual(Shapes.label('round', { d: 600 }), 'Circle 600 mm');
+
 // defaults and names
-for (const k of ['L', 'U', 'tri']) assert.ok(!Shapes.rings(k, Shapes.defaults(k)).error, 'defaults ' + k);
+for (const k of ['L', 'U', 'tri', 'round']) assert.ok(!Shapes.rings(k, Shapes.defaults(k)).error, 'defaults ' + k);
 for (const mode of ['sides', 'right']) assert.ok(!Shapes.rings('tri', { ...Shapes.defaults('tri'), mode }).error, 'defaults ' + mode);
 assert.strictEqual(Shapes.label('L', { ...L, corner: 'tr' }), 'L 1000 × 600 mm');
 assert.strictEqual(Shapes.label('tri', { mode: 'right', a: 800, b: 500 }), 'Triangle 800 × 500 mm');

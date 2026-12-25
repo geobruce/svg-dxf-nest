@@ -54,7 +54,7 @@
       <button id="btnDebugPkg" class="ghost" type="button" title="Download one .zip with the parts, settings, sheets, current nesting, a screenshot and the progress graph, to send with a bug report" data-i18n="btn.debugPkg" data-i18n-title="btn.debugPkg.title">📦 Debug package</button></div>
     </div>
   </div>
-  <input id="fileInput" type="file" accept=".svg,.dxf,.zip,image/svg+xml,application/zip" multiple hidden>
+  <input id="fileInput" type="file" accept=".svg,.dxf,.nsp,.zip,image/svg+xml,application/zip" multiple hidden>
 </header>
 
 <div id="gridBack" class="gm-back" hidden>
@@ -72,9 +72,9 @@
       <h2 class="pane-h"><span data-i18n="steps.parts.title">Parts</span> <span id="partCount" class="muted"></span><span id="partRemain" class="remain"></span></h2>
       <button id="btnOpen2" class="drop-zone" type="button" title="Choose SVG or DXF files on your computer" data-i18n-title="steps.parts.import.title">
         <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 16V4M7 9l5-5 5 5M4 20h16"/></svg>
-        <b data-i18n="files.drop">Drop SVG / DXF files</b><span class="muted" data-i18n="files.choose">or click to choose</span>
+        <b data-i18n="files.drop">Drop SVG / DXF / NSP files</b><span class="muted" data-i18n="files.choose">or click to choose</span>
       </button>
-      <div id="dropHint" class="hint" data-i18n-html="steps.parts.drop">Or drop <b>.svg</b> or <b>.dxf</b> files anywhere in the window.<br>Each closed outline becomes a part; anything inside it belongs to it.</div>
+      <div id="dropHint" class="hint" data-i18n-html="steps.parts.drop">Or drop <b>.svg</b>, <b>.dxf</b> or <b>.nsp</b> files anywhere in the window.<br>Each closed outline becomes a part; anything inside it belongs to it.</div>
       <div class="pane-sub" data-i18n="files.list">Files in this job</div>
       <div id="fileList" class="file-list"></div>
       <div class="job-links">
@@ -261,6 +261,7 @@
             <button type="button" class="ghost small shape-btn" data-shape="L"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M4 4h7v9h9v7H4z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg><span data-i18n="shape.L">L shape</span></button>
             <button type="button" class="ghost small shape-btn" data-shape="U"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M4 4h5v10h6V4h5v16H4z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg><span data-i18n="shape.U">U shape</span></button>
             <button type="button" class="ghost small shape-btn" data-shape="tri"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M4 20L10 4l10 16z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg><span data-i18n="shape.tri">Triangle</span></button>
+            <button type="button" class="ghost small shape-btn" data-shape="round"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M12 4a8 8 0 100 16 8 8 0 000-16z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg><span data-i18n="shape.round">Circle</span></button>
             <button type="button" class="ghost small shape-btn" data-shape="photo"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M3 7h4l2-3h6l2 3h4v12H3zM12 9.5a3.5 3.5 0 100 7 3.5 3.5 0 000-7z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg><span data-i18n="shape.photo">From a photo</span></button>
           </div>
           <div class="row std-sheet"><select id="partSheet" aria-label="Use a part as sheet" data-i18n-aria="sheets.fromPart"></select></div>
@@ -422,7 +423,7 @@
   <button id="btnSVG2"></button><button id="btnDXF2"></button><button id="btnReport2"></button>
 </div>
 
-<div id="dropOverlay" class="drop-overlay" hidden><div><b id="dropTitle" data-i18n="drop.overlay">Drop SVG / DXF files to import</b><span id="dropSub" data-i18n="drop.sub">They are added to the parts list.</span></div></div>
+<div id="dropOverlay" class="drop-overlay" hidden><div><b id="dropTitle" data-i18n="drop.overlay">Drop SVG / DXF / NSP files to import</b><span id="dropSub" data-i18n="drop.sub">They are added to the parts list.</span></div></div>
 <div id="toast" class="toast" hidden></div>
 
 <script src="js/profiler.js"></script>
@@ -437,6 +438,7 @@
 <script src="js/curves.js"></script>
 <script src="js/import-svg.js"></script>
 <script src="js/import-dxf.js"></script>
+<script src="js/import-nsp.js"></script>
 <script src="js/shapes.js"></script>
 <script src="js/geom-check.js"></script>
 <script src="js/import-panel.js"></script>

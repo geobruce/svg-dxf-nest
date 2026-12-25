@@ -1,4 +1,4 @@
-/* Shape wizard: sheets shaped as an L, a U or a triangle (see DESIGN-JOBS-AND-SHEETS.md).
+/* Shape wizard: sheets shaped as an L, a U, a triangle or a circle (see DESIGN-JOBS-AND-SHEETS.md).
  *
  * SheetShapes.rings(kind, p) -> {rings: [outer], w, h} | {error: {field, key, v}}
  *   Pure. mm, y down, outline starts at 0,0, no repeated last point. key is an I18n key, v a length in mm or null.
@@ -8,12 +8,13 @@
  *          W, H = overall size on screen. left/right = the two legs in screen order (left and right, or top and bottom).
  *   'tri'  {mode: 'height', base, height, apex} | {mode: 'sides', a, b, c} (a bottom, b left, c right)
  *          | {mode: 'right', a, b} (a bottom, b upright)
+ *   'round' {d}   a circle with diameter d, as a polygon that stays inside it (at most 0.1 mm)
  * SheetShapes.defaults(kind), SheetShapes.label(kind, p)
  * SheetShapes.open({kind, p, qty, edit}, onDone)   onDone({kind, p, rings, w, h, qty, name}), only on confirm */
 (function (root) {
   'use strict';
   const EPS = 1e-6, MIN_H = 1e-3, MAX_QTY = 9999;
-  const KINDS = ['L', 'U', 'tri'];
+  const KINDS = ['L', 'U', 'tri', 'round'];
   const CORNERS = ['tr', 'tl', 'br', 'bl'];
   const OPENS = ['top', 'right', 'bottom', 'left'];
   const MODES = ['height', 'sides', 'right'];
@@ -32,6 +33,7 @@
     'kind.L': ['L shape', 'L-vorm', 'Forme en L', 'Forma en L'],
     'kind.U': ['U shape', 'U-vorm', 'Forme en U', 'Forma en U'],
     'kind.tri': ['Triangle', 'Driehoek', 'Triangle', 'Triángulo'],
+    'kind.round': ['Circle', 'Cirkel', 'Cercle', 'Círculo'],
     'preview': ['Drawing', 'Tekening', 'Dessin', 'Dibujo'],
     'qty': ['Quantity', 'Aantal', 'Quantité', 'Cantidad'],
     'corner': ['Missing corner', 'Ontbrekende hoek', 'Coin manquant', 'Esquina que falta'],
@@ -72,6 +74,7 @@
     'f.c': ['Right side', 'Rechterzijde', 'Côté droit', 'Lado derecho'],
     'f.ra': ['Bottom side', 'Onderste zijde', 'Côté du bas', 'Lado de abajo'],
     'f.rb': ['Upright side', 'Staande zijde', 'Côté vertical', 'Lado vertical'],
+    'f.d': ['Diameter', 'Diameter', 'Diamètre', 'Diámetro'],
     'err.num': ['Type a number.', 'Vul een getal in.', 'Saisissez un nombre.', 'Escribe un número.'],
     'err.pos': ['Must be more than 0.', 'Moet groter zijn dan 0.', 'Doit être supérieur à 0.', 'Debe ser mayor que 0.'],
     'err.leg': ['Must be less than the width ({v}).', 'Moet kleiner zijn dan de breedte ({v}).', 'Doit être inférieur à la largeur ({v}).', 'Debe ser menor que el ancho ({v}).'],
@@ -190,6 +193,11 @@
       }
       return finish(pts);
     }
+    if (kind === 'round') {
+      if ((e = positive(p, ['d']))) return e;
+      const r = p.d / 2, n = 4 * Math.max(12, Math.min(90, Math.ceil(Math.PI / Math.acos(Math.max(0, 1 - 0.1 / r)) / 4)));
+      return finish(Array.from({ length: n }, (_, i) => { const a = (2 * Math.PI * i) / n; return [r * Math.cos(a), r * Math.sin(a)]; }));
+    }
     return fail('kind', 'err.num');
   }
 
@@ -199,6 +207,7 @@
     const n = (v) => round(v * k);
     if (kind === 'L') return { W: n(1000), H: n(600), leg: n(400), foot: n(300), corner: 'tr' };
     if (kind === 'U') return { W: n(1000), H: n(600), lenL: n(600), lenR: n(600), left: n(250), right: n(250), base: n(250), open: 'top' };
+    if (kind === 'round') return { d: n(1000) };
     return { mode: 'height', base: n(1000), height: n(600), apex: n(500), a: n(1000), b: n(800), c: n(700) };
   }
 
@@ -207,8 +216,9 @@
   const withUnit = (mm) => num(mm) + ' ' + unit();
 
   function label(kind, p) {
-    const name = kind === 'tri' ? T('kind.tri') : kind;
+    const name = kind === 'L' || kind === 'U' ? kind : T('kind.' + kind);
     const r = rings(kind, p);
+    if (kind === 'round' && !r.error) return `${name} ${num(p.d)} ${unit()}`;
     return r.error ? name : `${name} ${num(r.w)} × ${num(r.h)} ${unit()}`;
   }
 
@@ -236,6 +246,8 @@
       add('left', [0, yl], [p.left, yl], [0, -1]);
       add('right', [f.cw - p.right, yr], [f.cw, yr], [0, -1]);
       add('base', [mid, f.ch - p.base], [mid, f.ch], null);
+    } else if (kind === 'round') {
+      out.push({ f: 'd', a: [0, p.d / 2], b: [p.d, p.d / 2], n: null });
     } else {
       const v = triPoints(p), A = v[0], B = v[1], C = v[2];
       const x0 = Math.min(0, C[0]);
@@ -292,6 +304,7 @@
       const side = open === 'left' || open === 'right';
       return icon('U', { W: side ? 72 : 100, H: side ? 100 : 72, left: 28, right: 28, base: 28, open });
     },
+    round: () => icon('round', { d: 84 }),
     tri: (mode) => icon('tri', mode === 'right' ? { mode: 'right', a: 100, b: 72 } : { mode: 'height', base: 100, height: 72, apex: mode === 'sides' ? 30 : 50 }),
   };
 
@@ -314,7 +327,7 @@
     return row;
   }
 
-  const fieldsOf = (kind, p) => (kind === 'L' ? ['W', 'H', 'leg', 'foot'] : kind === 'U' ? [sideways(p.open) ? 'H' : 'W', 'lenL', 'lenR', 'left', 'right', 'base'] : TRI_FIELDS[p.mode]);
+  const fieldsOf = (kind, p) => (kind === 'L' ? ['W', 'H', 'leg', 'foot'] : kind === 'U' ? [sideways(p.open) ? 'H' : 'W', 'lenL', 'lenR', 'left', 'right', 'base'] : kind === 'round' ? ['d'] : TRI_FIELDS[p.mode]);
 
   function fieldName(kind, p, f) {
     if (kind === 'U') {
@@ -331,7 +344,7 @@
     const kind = cur.kind, v = cur.vals[kind], p = {};
     if (kind === 'L') p.corner = v.corner;
     else if (kind === 'U') p.open = v.open;
-    else p.mode = v.mode;
+    else if (kind === 'tri') p.mode = v.mode;
     for (const f of fieldsOf(kind, v)) p[f] = v[f].mm;
     return p;
   }
@@ -350,7 +363,7 @@
   function renderTabs() {
     cur.dom.tabs.textContent = '';
     const row = choices(cur.dom.tabs, 'tab', KINDS, cur.kind, (b, k) => {
-      b.appendChild(k === 'L' ? ICON.L('tr') : k === 'U' ? ICON.U('top') : ICON.tri('height'));
+      b.appendChild(k === 'L' ? ICON.L('tr') : k === 'U' ? ICON.U('top') : k === 'tri' ? ICON.tri('height') : ICON.round());
       h('span', {}, b, T('kind.' + k));
     }, (k) => {
       if (k === cur.kind) return;
@@ -400,7 +413,7 @@
     const kind = cur.kind, v = cur.vals[kind], form = cur.dom.form;
     form.textContent = '';
     cur.focus = null;
-    renderOrient(form);
+    if (kind !== 'round') renderOrient(form);
     const grid = h('div', { class: 'shp-fields' }, form);
     for (const f of fieldsOf(kind, v)) {
       // the apex can lie left of the base: phone number pads have no minus sign
@@ -435,7 +448,7 @@
     let shown = cur.shown[cur.kind];
     const v = cur.vals[cur.kind];
     if (!shown || shown.p.mode !== (cur.kind === 'tri' ? v.mode : undefined) || shown.p.corner !== (cur.kind === 'L' ? v.corner : undefined) || shown.p.open !== (cur.kind === 'U' ? v.open : undefined)) {
-      const p = Object.assign(defaults(cur.kind), cur.kind === 'L' ? { corner: v.corner } : cur.kind === 'U' ? { open: v.open } : { mode: v.mode });
+      const p = Object.assign(defaults(cur.kind), cur.kind === 'L' ? { corner: v.corner } : cur.kind === 'U' ? { open: v.open } : cur.kind === 'tri' ? { mode: v.mode } : null);
       if (cur.kind === 'U' && (v.open === 'left' || v.open === 'right')) Object.assign(p, { W: p.H, H: p.W });
       shown = { p, res: rings(cur.kind, p) };
     }

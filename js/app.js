@@ -178,7 +178,7 @@
   //   colorBase: part type i of this file is drawn in colorFor(colorBase + i) (preview and parts list)
   const sources = new Map();
   let nextSrc = 1;
-  const baseName = (name) => name.replace(/\.(svg|dxf)$/i, '');
+  const baseName = (name) => name.replace(/\.(svg|dxf|nsp)$/i, '');
   const textCount = (raw) => (raw.texts && raw.texts.length ? (raw.report && raw.report.texts) || raw.texts.length : 0);
   const defaultOpts = (raw) => ({ nested: 'separate', outerAsSheet: false, texts: textCount(raw) ? 'info' : 'drop' });
   const sameOpts = (a, b) => a.nested === b.nested && !!a.outerAsSheet === !!b.outerAsSheet && a.texts === b.texts;
@@ -226,9 +226,10 @@
   }
 
   function importText(name, text, o) {
+    const isNSP = parseNSP.is(name, text); // (CypNest)
     const isDXF = /\.dxf$/i.test(name) || (!/<svg/i.test(text.slice(0, 2000)) && /SECTION/.test(text.slice(0, 5000)));
     const tol = 0.05;
-    const raw = isDXF ? parseDXF(text, { tolerance: tol }) : parseSVG(text, { tolerance: tol, unitlessMM: parseFloat(settings.svgUnits) });
+    const raw = isNSP ? parseNSP(text, { tolerance: tol }) : isDXF ? parseDXF(text, { tolerance: tol }) : parseSVG(text, { tolerance: tol, unitlessMM: parseFloat(settings.svgUnits) });
     const src = { id: nextSrc++, name, text, raw, hist: [], opts: Object.assign(defaultOpts(raw), (o && o.opts) || {}), colorBase: nextId };
     const { parts, dropped, nestInfo, sheet } = partsFromRaw(raw, src.opts);
     src.nestInfo = nestInfo;
@@ -4154,7 +4155,7 @@
       'view.svg      the nesting view as it was on screen, as a standalone SVG',
       'screenshot.png  the same view as an image',
       'graph.png     the progress graph as an image',
-      'sources/      the imported SVG / DXF files', '',
+      'sources/      the imported SVG / DXF / NSP files', '',
       'Reopening this situation in the app: drop this .zip on the app, or put it in the app\'s debug/ folder and open',
       '  ' + location.origin + location.pathname + '?package=debug/' + stampName, '',
       'Replaying in Node (needs js/nest-core.js of the app):',
@@ -4459,7 +4460,7 @@
   window.addEventListener('dragover', (e) => e.preventDefault());
   window.addEventListener('drop', (e) => {
     e.preventDefault(); dragDepth = 0; $('dropOverlay').hidden = true;
-    const files = [...(e.dataTransfer ? e.dataTransfer.files : [])].filter((f) => /\.(svg|dxf|zip)$/i.test(f.name) || f.type === 'image/svg+xml');
+    const files = [...(e.dataTransfer ? e.dataTransfer.files : [])].filter((f) => /\.(svg|dxf|nsp|zip)$/i.test(f.name) || f.type === 'image/svg+xml');
     if (files.length) importFiles(files); else toast(T('toast.onlySvgDxf'));
   });
 
