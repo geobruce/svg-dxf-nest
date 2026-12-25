@@ -12,7 +12,7 @@
 
   // ---------- state ----------
   const DEFAULTS = {
-    spacing: 2, margin: 2, rotations: 4, placement: 'auto', trueShape: true, partInPart: true, allRotations: false,
+    spacing: 2, margin: 2, rotations: 4, freeRotation: false, placement: 'auto', trueShape: true, partInPart: true, allRotations: false,
     workers: Allocator.defaultWorkers(cores, navigator.deviceMemory, matchMedia('(pointer: coarse)').matches), population: 10, mutation: 10, tolerance: 0.3, svgUnits: '0.2645833333',
     merge: true, live: true, fillAngles: true, snug: false, sets: true, sepHoles: false, sepSmartSwap: false, sepFine: false, sepSets: false, sepGoal: false, geometrySeed: false, globalRepair: false, progressive: false, clipper2: false, shareNfp: false, persistentRepair: false, sheetFill: true, debugMode: false, fillHoles: true, preRotate: true, seedDrawn: false, patterns: true, sparrow: true, largestFirst: false, edgeAlign: true, edgeMatch: false, allowMirror: false,
     cutMode: 'off', cutGap: 2, skelGrid: 0, skelMax: 0, skelGap: 1, skelThin: false, thinTarget: 150, exportKeepouts: false, exportCuts: true, exportTexts: true,
@@ -54,7 +54,7 @@
   const LEN_FIELDS = { spacing: 0.1, margin: 0.1, keepoutGap: 0.1, offcutMin: 10, tolerance: 0.05, cutGap: 0.5, skelGrid: 5, skelMax: 5, skelGap: 0.5, thinTarget: 5 };
   const OPTIONAL_LEN = ['keepoutGap']; // blank = automatic
   const autoKeepoutGap = () => Math.max(+settings.spacing || 0, +settings.margin || 0);
-  const fields = ['units', 'spacing', 'margin', 'keepoutGap', 'offcutMin','rotations', 'allowMirror', 'placement', 'trueShape', 'partInPart', 'snug', 'sets', 'fillHoles', 'preRotate', 'seedDrawn', 'patterns', 'sparrow', 'allRotations', 'largestFirst', 'edgeAlign', 'edgeMatch', 'workers', 'population', 'mutation', 'tolerance', 'svgUnits', 'merge', 'live', 'fillAngles', 'sepHoles', 'sepSmartSwap', 'sepFine', 'sepSets', 'sepGoal', 'geometrySeed', 'globalRepair', 'progressive', 'clipper2', 'shareNfp', 'persistentRepair', 'sheetFill', 'debugMode'].concat(CUT_FIELDS, OUTPUT_FIELDS);
+  const fields = ['units', 'spacing', 'margin', 'keepoutGap', 'offcutMin','rotations', 'freeRotation', 'allowMirror', 'placement', 'trueShape', 'partInPart', 'snug', 'sets', 'fillHoles', 'preRotate', 'seedDrawn', 'patterns', 'sparrow', 'allRotations', 'largestFirst', 'edgeAlign', 'edgeMatch', 'workers', 'population', 'mutation', 'tolerance', 'svgUnits', 'merge', 'live', 'fillAngles', 'sepHoles', 'sepSmartSwap', 'sepFine', 'sepSets', 'sepGoal', 'geometrySeed', 'globalRepair', 'progressive', 'clipper2', 'shareNfp', 'persistentRepair', 'sheetFill', 'debugMode'].concat(CUT_FIELDS, OUTPUT_FIELDS);
   const NO_CHECK = ['live', 'fillHoles', 'svgUnits', 'merge', 'sparrow', 'sepHoles', 'sepSmartSwap', 'sepFine', 'sepSets', 'sepGoal', 'geometrySeed', 'globalRepair', 'progressive', 'clipper2', 'shareNfp', 'persistentRepair', 'sheetFill', 'debugMode', 'workers', 'population', 'mutation', 'largestFirst', 'edgeMatch'].concat(CUT_FIELDS, OUTPUT_FIELDS);
   // show a stored setting in its input (lengths in the display unit)
   function showField(f) {
@@ -66,6 +66,7 @@
       el.step = Units.step(LEN_FIELDS[f]);
     }
     else el.value = settings[f];
+    if (f === 'freeRotation') $('rotations').disabled = !!settings[f]; // any angle: the number does not count
     if (f === 'keepoutGap' || f === 'spacing' || f === 'margin') $('keepoutGap').placeholder = T('auto') + ': ' + Units.inp(autoKeepoutGap(), 2);
   }
   for (const f of fields) {
@@ -82,6 +83,8 @@
       if (OUTPUT_FIELDS.includes(f)) return;
       if (f === 'debugMode') { applyDebug(); return; } // (takes effect with the next start)
       if (!['live', 'svgUnits', 'merge'].includes(f)) restartNeeded();
+      if (f === 'freeRotation') showField(f);
+      if (f === 'freeRotation' || f === 'rotations') renderLists(true); // ("Default (...)" of the parts)
       if (f === 'allowMirror') renderLists(true); // the mirror buttons of the rows follow the global setting
       if (!NO_CHECK.includes(f)) scheduleCheck();
     });
@@ -398,11 +401,12 @@
   const jobOrient = (it, noFit) => {
     const o = normOrient(it), flip = effFlip(it); // the job gets the effective value
     const extra = !noFit && it.fitAngles && it.fitAngles.length ? it.fitAngles.slice() : null;
-    const fill = settings.fillAngles !== false && settings.trueShape !== false && it.qty >= FILL_MIN && o.rotations == null && o.grain == null && (settings.rotations | 0) >= 2
+    const fill = settings.fillAngles !== false && settings.trueShape !== false && it.qty >= FILL_MIN && o.rotations == null && o.grain == null && (settings.freeRotation || (settings.rotations | 0) >= 2)
       ? GA.fillAngles([it.outer].concat(it.holes), { partInPart: settings.partInPart !== false }) : null;
     if (o.rotations == null && o.grain == null && !flip && !extra && !(fill && fill.length)) return null;
     const r = { rotations: o.rotations, flip, grain: o.grain };
     if (extra) r.extraAngles = extra;
+    if (extra && settings.freeRotation && o.rotations == null && o.grain == null) r.free = true;
     if (fill && fill.length) r.fillAngles = fill;
     return r;
   };
@@ -519,7 +523,7 @@
     s.setAttribute('aria-label', T('ori.rotation'));
     const opt = (v, t) => s.appendChild(mk('option', { value: v, textContent: t }));
     if (!same) opt('mixed', T('ori.mixed'));
-    opt('g', T('tbl.rot.default', { n: Math.max(1, settings.rotations | 0) })); opt('1', T('ori.rot.none')); opt('2', T('ori.rot.2')); opt('4', T('ori.rot.4')); opt('8', T('ori.rot.8'));
+    opt('g', T('tbl.rot.default', { n: settings.freeRotation ? T('rot.free') : Math.max(1, settings.rotations | 0) })); opt('1', T('ori.rot.none')); opt('2', T('ori.rot.2')); opt('4', T('ori.rot.4')); opt('8', T('ori.rot.8'));
     if (same && k0 === 'c') opt('c', T('tbl.rot.custom', { n: os[0].rotations }));
     s.value = same ? k0 : 'mixed';
     s.addEventListener('change', () => {
@@ -1291,11 +1295,11 @@
 
   // ---------- nesting run ----------
   const jobCfg = () => ({
-    spacing: +settings.spacing || 0, margin: +settings.margin || 0, rotations: Math.max(1, settings.rotations | 0),
+    spacing: +settings.spacing || 0, margin: +settings.margin || 0, rotations: settings.freeRotation ? 4 : Math.max(1, settings.rotations | 0), freeRotation: !!settings.freeRotation, // (free: the search starts from quarter turns and long edges, the solver and the push step turn parts to any angle)
     trueShape: settings.trueShape, partInPart: settings.partInPart, tolerance: Math.max(0, +settings.tolerance || 0),
     placement: settings.placement, allRotations: settings.allRotations, snug: settings.snug, sets: settings.sets !== false, fillHoles: settings.fillHoles !== false, preRotate: settings.preRotate !== false, largestFirst: !!settings.largestFirst,
-    edgeAlign: !!settings.edgeAlign, edgeMatch: !!settings.edgeMatch, seedDrawn: settings.seedDrawn !== false, patterns: settings.patterns !== false, sparrow: settings.sparrow !== false, pour: settings.sparrow !== false, separate: settings.separate !== false, adaptive: settings.adaptive !== false,
-    sepHoles: settings.sepHoles === true, sepSmartSwap: settings.sepSmartSwap === true, sepFine: settings.sepFine === true, sepSets: settings.sepSets === true, sepGoal: settings.sepGoal === true, geometrySeed: !!settings.geometrySeed, globalRepair: !!settings.globalRepair, progressive: !!settings.progressive, clipper2: !!settings.clipper2, shareNfp: !!settings.shareNfp, persistentRepair: !!settings.persistentRepair, sheetFill: settings.sheetFill !== false,
+    edgeAlign: !!(settings.edgeAlign || settings.freeRotation), edgeMatch: !!settings.edgeMatch, seedDrawn: settings.seedDrawn !== false, patterns: settings.patterns !== false, sparrow: settings.sparrow !== false, pour: settings.sparrow !== false, separate: settings.separate !== false, adaptive: settings.adaptive !== false,
+    sepHoles: settings.sepHoles === true, sepSmartSwap: settings.sepSmartSwap === true, sepFine: settings.sepFine === true || !!settings.freeRotation, sepSets: settings.sepSets === true, sepGoal: settings.sepGoal === true, geometrySeed: !!settings.geometrySeed, globalRepair: !!settings.globalRepair, progressive: !!settings.progressive, clipper2: !!settings.clipper2, shareNfp: !!settings.shareNfp, persistentRepair: !!settings.persistentRepair, sheetFill: settings.sheetFill !== false,
     offcutMin: Math.max(0, +settings.offcutMin || 0),
     keepoutGap: settings.keepoutGap != null && settings.keepoutGap >= 0 ? +settings.keepoutGap : autoKeepoutGap(),
   });
@@ -3016,7 +3020,7 @@
     const title = files.length ? 'Nesting report: ' + files.slice(0, 3).join(', ') + (files.length > 3 ? ` and ${files.length - 3} more` : '') : 'Nesting report';
     const c = b.job.cfg;
     const settingsSummary = {
-      'Part spacing': Units.fmtU(c.spacing, { digits: Units.isInch() ? 3 : 2 }), 'Sheet edge margin': Units.fmtU(c.margin, { digits: Units.isInch() ? 3 : 2 }), 'Rotations': String(c.rotations),
+      'Part spacing': Units.fmtU(c.spacing, { digits: Units.isInch() ? 3 : 2 }), 'Sheet edge margin': Units.fmtU(c.margin, { digits: Units.isInch() ? 3 : 2 }), 'Rotations': c.freeRotation ? 'any angle' : String(c.rotations),
       'Placement': { auto: 'Gravity along the long side', gravity: 'Gravity left', 'gravity-y': 'Gravity top', box: 'Smallest box' }[c.placement] || c.placement,
       'True-shape nesting': c.trueShape ? 'yes' : 'no (bounding boxes)', 'Parts inside holes': c.partInPart ? 'yes' : 'no',
       'Largest parts first': c.largestFirst ? 'yes' : 'no', 'Curve tolerance': Units.fmtU(c.tolerance, { digits: Units.isInch() ? 4 : 3 }),
@@ -3341,7 +3345,7 @@
   // Each run keeps its own nesting settings, best result, paused search and graph. Only the active run lives in
   // the usual globals (settings, best, paused, chartRun, exportedOnce); switching runs swaps them. One run searches
   // at a time (switching pauses it, it can be resumed later), so every run gets all the threads.
-  const RUN_FIELDS = ['spacing', 'margin', 'keepoutGap', 'offcutMin', 'rotations', 'allowMirror', 'placement', 'trueShape', 'partInPart', 'snug', 'sets', 'fillHoles', 'preRotate', 'seedDrawn', 'patterns', 'sparrow',
+  const RUN_FIELDS = ['spacing', 'margin', 'keepoutGap', 'offcutMin', 'rotations', 'freeRotation', 'allowMirror', 'placement', 'trueShape', 'partInPart', 'snug', 'sets', 'fillHoles', 'preRotate', 'seedDrawn', 'patterns', 'sparrow',
     'allRotations', 'largestFirst', 'edgeAlign', 'edgeMatch', 'fillAngles', 'tolerance', 'population', 'mutation', 'sepHoles', 'sepSmartSwap', 'sepFine', 'sepSets', 'sepGoal', 'geometrySeed', 'globalRepair', 'progressive', 'clipper2', 'shareNfp', 'persistentRepair', 'sheetFill'].concat(CUT_FIELDS);
   const GOALS = [
     { k: 'fewest', set: { placement: 'auto', cutMode: 'off', allRotations: false, edgeMatch: false, largestFirst: false } },
@@ -3840,7 +3844,7 @@
       const nm = mk('td', {}, mk('b', { textContent: runName(x.r) }));
       if (x === bestRow && done.length > 1) nm.appendChild(mk('span', { className: 'best', textContent: T('cmp.best') }));
       const c = x.cfg;
-      const setup = [T('cmp.gap', { v: Units.fmtU(+c.spacing || 0, { digits: Units.isInch() ? 3 : 1 }) }), T('cmp.rot', { n: c.rotations }), c.cutMode !== 'off' ? T('cmp.cut') : null].filter(Boolean).join(' · ');
+      const setup = [T('cmp.gap', { v: Units.fmtU(+c.spacing || 0, { digits: Units.isInch() ? 3 : 1 }) }), (c.freeRotation ? T('cmp.rotFree') : T('cmp.rot', { n: c.rotations })), c.cutMode !== 'off' ? T('cmp.cut') : null].filter(Boolean).join(' · ');
       const b = x.res.b;
       tr.append(nm, mk('td', { className: 'muted', textContent: setup }),
         mk('td', { textContent: b ? String(b.layout.sheets.length) : '–' }),
@@ -4368,7 +4372,7 @@
    * example runs), so leftovers from earlier experiments can't spoil it. Threads, live view,
    * merging and SVG units are the user's machine/display preferences and are left alone. */
   const TESTED = {
-    spacing: 2, margin: 5, rotations: 4, placement: 'auto', trueShape: true, partInPart: true,
+    spacing: 2, margin: 5, rotations: 4, freeRotation: false, placement: 'auto', trueShape: true, partInPart: true,
     snug: true, sets: true, fillHoles: true, preRotate: true, seedDrawn: true, patterns: true, sparrow: true, allRotations: false, largestFirst: false, edgeAlign: false, edgeMatch: false, allowMirror: false, population: 10, mutation: 10, tolerance: 0.3,
     sepHoles: false, sepSmartSwap: false, sepFine: false, sepSets: false, sepGoal: false, geometrySeed: false, globalRepair: false, progressive: false, clipper2: false, shareNfp: false, persistentRepair: false, sheetFill: true,
   };

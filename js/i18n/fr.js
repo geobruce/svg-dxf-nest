@@ -128,6 +128,7 @@ I18n.add('fr', {
   'steps.opt.zonesNote': 'Les zones interdites se définissent pour chaque tôle à l\'étape 2.',
   'steps.opt.adv': 'Imbrication avancée',
   'steps.opt.rotations': 'Rotations',
+  'steps.opt.freeRot': 'Rotation libre', 'steps.opt.freeRot.title': 'Les pièces peuvent tourner à n\'importe quel angle, pas seulement aux pas de rotation. Les pièces avec leur propre réglage de rotation ou de fil le gardent.', 'rot.free': 'libre', 'cmp.rotFree': 'rotation libre',
   'steps.opt.rotations.title': '1 = pas de rotation, 2 = 0/180°, 4 = tous les 90°, 8 = tous les 45°…',
   'steps.opt.placement': 'Placement',
   'steps.opt.placement.auto': 'Gravité le long du grand côté',

@@ -128,6 +128,7 @@ I18n.add('es', {
   'steps.opt.zonesNote': 'Las zonas sin corte se definen en cada chapa en el paso 2.',
   'steps.opt.adv': 'Anidado avanzado',
   'steps.opt.rotations': 'Rotaciones',
+  'steps.opt.freeRot': 'Rotación libre', 'steps.opt.freeRot.title': 'Las piezas pueden girar a cualquier ángulo, no solo a los pasos de rotación. Las piezas con su propio ajuste de rotación o de veta lo conservan.', 'rot.free': 'libre', 'cmp.rotFree': 'rotación libre',
   'steps.opt.rotations.title': '1 = sin rotación, 2 = 0/180°, 4 = cada 90°, 8 = cada 45°…',
   'steps.opt.placement': 'Colocación',
   'steps.opt.placement.auto': 'Gravedad a lo largo del lado largo',

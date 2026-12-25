@@ -713,7 +713,7 @@
   /* May the part take any angle (no grain, no rotation count of its own, no extra angles)? Only such parts join sets (cfg.sets in
    * nest-core.js), whose members sit at angles that are not in their own orientation list. */
   GA.freeTurn = function (orient) {
-    if (!orient) return true;
+    if (!orient || orient.free) return true; // (free: cfg.freeRotation, for a part that also has an angle from the fit check)
     const g = orient.grain;
     return !orient.rotations && (g === null || g === undefined || g === '') && !(Array.isArray(orient.extraAngles) && orient.extraAngles.length);
   };

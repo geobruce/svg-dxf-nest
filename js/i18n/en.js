@@ -135,6 +135,7 @@ I18n.add('en', {
   'steps.opt.zonesNote': 'No-cut zones are set on each sheet in step 2.',
   'steps.opt.adv': 'Advanced nesting',
   'steps.opt.rotations': 'Rotations',
+  'steps.opt.freeRot': 'Free rotations', 'steps.opt.freeRot.title': 'Parts may turn to any angle, not only to the rotation steps. Parts with their own rotation or grain setting keep it.', 'rot.free': 'free', 'cmp.rotFree': 'free rotation',
   'steps.opt.rotations.title': '1 = no rotation, 2 = 0/180°, 4 = every 90°, 8 = every 45°…',
   'steps.opt.placement': 'Placement',
   'steps.opt.placement.auto': 'Gravity along the long side',

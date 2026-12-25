@@ -128,6 +128,7 @@ I18n.add('nl', {
   'steps.opt.zonesNote': 'Verboden zones stel je per plaat in bij stap 2.',
   'steps.opt.adv': 'Geavanceerd nesten',
   'steps.opt.rotations': 'Rotaties',
+  'steps.opt.freeRot': 'Vrije rotatie', 'steps.opt.freeRot.title': 'Onderdelen mogen in elke hoek draaien, niet alleen in de rotatiestappen. Onderdelen met een eigen rotatie of nerfrichting houden die.', 'rot.free': 'vrij', 'cmp.rotFree': 'vrije rotatie',
   'steps.opt.rotations.title': '1 = niet draaien, 2 = 0/180°, 4 = elke 90°, 8 = elke 45°…',
   'steps.opt.placement': 'Plaatsing',
   'steps.opt.placement.auto': 'Zwaartekracht langs de lange zijde',

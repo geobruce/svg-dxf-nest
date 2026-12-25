@@ -619,6 +619,7 @@
     const j2 = Object.assign({}, job, { queue: msg.sheetQueue });
     const T = toInput(j2, core.oris, msg.layout || null, !!msg.extra, false, 'single');
     const info = { seen: 0, fits: 0, tried: 0, adopted: 0, rejected: {}, width: null, items: T.input.items.length, ms: 0 };
+    if (msg.free) freeItems(j2, T);
     let best = msg.bestFitness === undefined || msg.bestFitness === null ? Infinity : msg.bestFitness, shortest = Infinity;
     const reject = (why) => { why = String(why).replace(/[0-9.]+/g, '#'); info.rejected[why] = (info.rejected[why] || 0) + 1; };
     wasm.run(JSON.stringify(T.input), msg.seconds, String(msg.seed), T.clearance, 'standard', (text) => {
@@ -1038,6 +1039,7 @@
     const ids = idsOf(units), sub = Object.assign({}, job, { instances: job.instances.filter((i) => ids.has(i.id)), queue: [si] });
     const T = toInput(sub, core.oris, layout, !!o.extra, true);
     if (!fitsStrip(T)) throw new Error('a unit does not fit the height of the sheet');
+    if (o.free) freeItems(sub, T);
     let stop = false, got = null;
     wasm.run(JSON.stringify(T.input), o.seconds, String(o.seed), T.clearance, 'standard', (text) => {
       if (stop) return;
@@ -1078,7 +1080,7 @@
       for (let q = 0; q < queue.length && rest.length; q++) {
         const si = queue[q], rc = plainRect(job, si), A = (rc.x1 - rc.x0 - 2 * m) * (rc.y1 - rc.y0 - 2 * m);
         const pick = pickUnits(rest, A);
-        const first = stripRun(job, core, wasm, base, pick, si, { seconds: msg.seconds, seed: nextSeed(), extra: msg.extra });
+        const first = stripRun(job, core, wasm, base, pick, si, { seconds: msg.seconds, seed: nextSeed(), extra: msg.extra, free: msg.free });
         if (!first) throw new Error('no strip');
         const L = first.F.length, take = (units, pl) => { const ids = idsOf(units); return pl.filter((p) => ids.has(p.id)); };
         let chosen, content;
@@ -1094,7 +1096,7 @@
           for (let a = 0; a < tries; a++) {
             const B = pick.filter((u) => !out.has(u.id) && at.get(u.id) < over * L);
             if (B.length <= chosen.length) break;
-            const run = stripRun(job, core, wasm, base, B, si, { seconds: 10, seed: nextSeed(), extra: msg.extra, stopLen: L });
+            const run = stripRun(job, core, wasm, base, B, si, { seconds: 10, seed: nextSeed(), extra: msg.extra, free: msg.free, stopLen: L });
             const fit = run && run.len <= L + 1e-6 ? core.fitSheet(run.pl, si) : null;
             if (fit) {
               if (B.reduce((s, u) => s + u.area, 0) > chosen.reduce((s, u) => s + u.area, 0)) { chosen = B; content = fit; }
@@ -1237,6 +1239,8 @@
     };
     // adaptive threads (js/allocator.js): hooks.maxRun() -> seconds, the longest a run may take while other techniques compete for the threads (else no limit)
     const capSec = (sec) => { const m = typeof hooks.maxRun === 'function' ? hooks.maxRun() : 0; return m > 0 ? Math.min(sec, m) : sec; };
+    // "Free rotations": every other run of a worker without a list of angles (far more to search: in the same time often less tight than the good angles of the list)
+    const freeRun = (w) => !!(job.cfg && job.cfg.freeRotation) && (w.index + w.runs) % 2 === 1;
     const D = { mode: modeOf(job).mode, plan: newPlan(), focus: null, idleSince: null, methods, strip: { runs: 0, wins: 0, fails: 0 }, lastWin: null };
     D.plan.byLast = !!methods.worst;
     const pourOn = !!(job.cfg && job.cfg.pour) && !methods.worst, pourMem = new Set(), pourRnd = mulberry(((job.cfg && job.cfg.seed) | 0) + 1);
@@ -1275,7 +1279,7 @@
           if (hooks.trivial() && w.runs > 0) continue; // (a trivial search ends after sparrow's first run)
           w.busy = true; w.improved = false; w.kind = 'single';
           emit('start', w);
-          hooks.post(w, { type: 'solve', layout: b.layout, seconds: capSec(runSeconds(w.runs, w.index)), extra: extraAngles(w.runs, w.index), seed: hooks.seed(), bestFitness: b.layout.fitness, sheetQueue: job.queue });
+          hooks.post(w, { type: 'solve', layout: b.layout, seconds: capSec(runSeconds(w.runs, w.index)), extra: extraAngles(w.runs, w.index), free: freeRun(w), seed: hooks.seed(), bestFitness: b.layout.fitness, sheetQueue: job.queue });
         } else if (methods.worst) {
           const task = work(b);
           if (!task) continue;
@@ -1283,19 +1287,19 @@
           emit('start', w);
           if (task.kind === 'strip') {
             D.plan.stripDone = true; D.strip.runs++;
-            hooks.post(w, { type: 'solveStrip', layout: b.layout, seconds: capSec(PLAN.stripSeconds), tries: 1, extra: extraAngles(w.runs, w.index), seed: hooks.seed(), bestFitness: b.layout.fitness, sheetQueue: job.queue });
+            hooks.post(w, { type: 'solveStrip', layout: b.layout, seconds: capSec(PLAN.stripSeconds), tries: 1, extra: extraAngles(w.runs, w.index), free: freeRun(w), seed: hooks.seed(), bestFitness: b.layout.fitness, sheetQueue: job.queue });
             continue;
           }
           const kept = task.k >= 0 && b.layout.sheets[task.k] ? D.plan.work.get(workKey(b.layout, task.k)) : null;
           const top = rankSheets(job, b.layout).find((r) => !recFor(job, b.layout, D.plan, r.k).done); // (what the status line names: the worst sheet that is not done)
           D.focus = top ? { k: top.k, eff: top.eff, kind: task.kind } : null;
-          hooks.post(w, { type: 'solveSheet', layout: b.layout, task, work: kept || null, seconds: capSec(task.seconds || 10), stallMs: PLAN.stallS * 1000, extra: extraAngles(w.runs, w.index), seed: hooks.seed(), bestFitness: b.layout.fitness, sheetQueue: job.queue });
+          hooks.post(w, { type: 'solveSheet', layout: b.layout, task, work: kept || null, seconds: capSec(task.seconds || 10), stallMs: PLAN.stallS * 1000, extra: extraAngles(w.runs, w.index), free: freeRun(w), seed: hooks.seed(), bestFitness: b.layout.fitness, sheetQueue: job.queue });
         } else {
           if (stripOk() && stripWorker(w, ws)) {
             D.strip.runs++;
             w.busy = true; w.improved = false; w.kind = 'multi'; w.task = { kind: 'strip', key: 'strip' + D.strip.runs, k: -1 }; w.base = b.layout; w.pending = null; D.idleSince = null;
             emit('start', w);
-            hooks.post(w, { type: 'solveStrip', layout: b.layout, seconds: capSec(PLAN.stripSeconds), tries: D.strip.runs === 1 ? 0 : 1, extra: extraAngles(w.runs, w.index), seed: hooks.seed(), bestFitness: b.layout.fitness, sheetQueue: job.queue });
+            hooks.post(w, { type: 'solveStrip', layout: b.layout, seconds: capSec(PLAN.stripSeconds), tries: D.strip.runs === 1 ? 0 : 1, extra: extraAngles(w.runs, w.index), free: freeRun(w), seed: hooks.seed(), bestFitness: b.layout.fitness, sheetQueue: job.queue });
             continue;
           }
           const pour = (w.index + w.runs) % PLAN.pourMix !== 0 || !methods.fill || !nextTask(job, b.layout, D.plan, running(ws)) ? drawPour(b) : null;
@@ -1311,7 +1315,7 @@
           if (!task) continue;
           w.busy = true; w.improved = false; w.kind = 'multi'; w.task = task; w.base = b.layout; w.pending = null; D.idleSince = null;
           emit('start', w);
-          hooks.post(w, { type: 'solveSheet', layout: b.layout, task, seconds: capSec(task.seconds), extra: extraAngles(w.runs, w.index), seed: hooks.seed(), bestFitness: b.layout.fitness, sheetQueue: job.queue });
+          hooks.post(w, { type: 'solveSheet', layout: b.layout, task, seconds: capSec(task.seconds), extra: extraAngles(w.runs, w.index), free: freeRun(w), seed: hooks.seed(), bestFitness: b.layout.fitness, sheetQueue: job.queue });
         }
       }
       if (D.mode === 'multi' && ws.length) { // nothing to try for a while, or nothing won for a while: the threads go back to the nesting search

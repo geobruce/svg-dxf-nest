@@ -175,6 +175,9 @@ input.qty { width: 58px; }
 .grid label { display: flex; flex-wrap: wrap; align-items: baseline; gap: 3px 4px; font-size: 12px; color: #374151; min-width: 0; }
 .grid label > input[type=number], .grid label > select { flex: 1 0 100%; }
 .grid label.check { grid-column: span 2; flex-wrap: nowrap; align-items: center; gap: 6px; font-size: 13px; }
+.rot-cell { grid-column: span 2; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 0 12px; align-items: end; }
+.grid .rot-cell > label.check { grid-column: auto; padding-bottom: 6px; }
+.rot-cell input:disabled { opacity: .5; }
 .unit { color: var(--muted); }
 .credits { padding: 12px 14px; font-size: 11px; color: var(--muted); }
 .credits a { color: inherit; }
