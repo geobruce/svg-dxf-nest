@@ -129,7 +129,7 @@ I18n.add('fr', {
   'steps.opt.adv': 'Imbrication avancée',
   'steps.opt.rotations': 'Rotations',
   'steps.opt.freeRot': 'Rotation libre', 'steps.opt.freeRot.title': 'Les pièces peuvent tourner à n\'importe quel angle, pas seulement aux pas de rotation. Les pièces avec leur propre réglage de rotation ou de fil le gardent.', 'rot.free': 'libre', 'cmp.rotFree': 'rotation libre',
-  'steps.opt.rotations.title': '1 = pas de rotation, 2 = 0/180°, 4 = tous les 90°, 8 = tous les 45°…',
+  'steps.opt.rotations.title': 'Nombre de directions essayées pour une pièce, réparties sur un tour complet :\n1 = jamais tournée, exactement comme dessinée\n2 = comme dessinée et à l\'envers (0 et 180°)\n4 = tous les 90° (par défaut)\n8 = tous les 45°, et ainsi de suite jusqu\'à 360 (chaque 1°)\nPlus de directions peuvent serrer davantage, mais la recherche dure plus longtemps.\nÀ partir de 2, ce sont les directions principales, pas une limite stricte : une pièce peut aussi prendre un autre angle si cela convient mieux, par exemple avec son plus long côté droit ou associée à une autre pièce.\nUne pièce doit garder strictement ses directions ? Réglez la rotation de cette pièce dans la liste des pièces.\nRotation libre : tous les angles sont permis et ce nombre n\'est pas utilisé.',
   'steps.opt.placement': 'Placement',
   'steps.opt.placement.auto': 'Gravité le long du grand côté',
   'steps.opt.placement.gravity': 'Gravité à gauche',

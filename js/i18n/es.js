@@ -129,7 +129,7 @@ I18n.add('es', {
   'steps.opt.adv': 'Anidado avanzado',
   'steps.opt.rotations': 'Rotaciones',
   'steps.opt.freeRot': 'Rotación libre', 'steps.opt.freeRot.title': 'Las piezas pueden girar a cualquier ángulo, no solo a los pasos de rotación. Las piezas con su propio ajuste de rotación o de veta lo conservan.', 'rot.free': 'libre', 'cmp.rotFree': 'rotación libre',
-  'steps.opt.rotations.title': '1 = sin rotación, 2 = 0/180°, 4 = cada 90°, 8 = cada 45°…',
+  'steps.opt.rotations.title': 'En cuántas direcciones se prueba una pieza, repartidas en una vuelta completa:\n1 = nunca girada, tal como está dibujada\n2 = como está dibujada y al revés (0 y 180°)\n4 = cada 90° (por defecto)\n8 = cada 45°, y así hasta 360 (cada 1°)\nMás direcciones pueden ajustar mejor, pero la búsqueda tarda más.\nA partir de 2 son las direcciones principales, no un límite estricto: una pieza también puede tomar otro ángulo si encaja mejor, por ejemplo con su lado más largo recto o unida a otra pieza.\n¿Una pieza debe respetar estrictamente sus direcciones? Ajusta la rotación de esa pieza en la lista de piezas.\nRotación libre: se permite cualquier ángulo y este número no se usa.',
   'steps.opt.placement': 'Colocación',
   'steps.opt.placement.auto': 'Gravedad a lo largo del lado largo',
   'steps.opt.placement.gravity': 'Gravedad a la izquierda',

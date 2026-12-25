@@ -129,7 +129,7 @@ I18n.add('nl', {
   'steps.opt.adv': 'Geavanceerd nesten',
   'steps.opt.rotations': 'Rotaties',
   'steps.opt.freeRot': 'Vrije rotatie', 'steps.opt.freeRot.title': 'Onderdelen mogen in elke hoek draaien, niet alleen in de rotatiestappen. Onderdelen met een eigen rotatie of nerfrichting houden die.', 'rot.free': 'vrij', 'cmp.rotFree': 'vrije rotatie',
-  'steps.opt.rotations.title': '1 = niet draaien, 2 = 0/180°, 4 = elke 90°, 8 = elke 45°…',
+  'steps.opt.rotations.title': 'In hoeveel richtingen een onderdeel geprobeerd mag worden, gelijk verdeeld over een hele draai:\n1 = nooit draaien, precies zoals getekend\n2 = zoals getekend en ondersteboven (0 en 180°)\n4 = elke 90° (standaard)\n8 = elke 45°, enzovoort tot 360 (elke 1°)\nMeer richtingen kan strakker passen, maar het zoeken duurt langer.\nVanaf 2 zijn dit de hoofdrichtingen, geen harde grens: een onderdeel mag ook een andere hoek krijgen als dat beter past, bijvoorbeeld met de langste zijde recht of samen met een ander onderdeel.\nMoet een onderdeel zich strikt aan zijn richtingen houden? Stel dan de rotatie van dat onderdeel in bij de onderdelenlijst.\nVrije rotatie: elke hoek mag en dit getal wordt niet gebruikt.',
   'steps.opt.placement': 'Plaatsing',
   'steps.opt.placement.auto': 'Zwaartekracht langs de lange zijde',
   'steps.opt.placement.gravity': 'Zwaartekracht links',

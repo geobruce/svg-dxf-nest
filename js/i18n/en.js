@@ -136,7 +136,7 @@ I18n.add('en', {
   'steps.opt.adv': 'Advanced nesting',
   'steps.opt.rotations': 'Rotations',
   'steps.opt.freeRot': 'Free rotations', 'steps.opt.freeRot.title': 'Parts may turn to any angle, not only to the rotation steps. Parts with their own rotation or grain setting keep it.', 'rot.free': 'free', 'cmp.rotFree': 'free rotation',
-  'steps.opt.rotations.title': '1 = no rotation, 2 = 0/180°, 4 = every 90°, 8 = every 45°…',
+  'steps.opt.rotations.title': 'In how many directions a part may be tried, spread evenly over a full turn:\n1 = never turned, exactly as drawn\n2 = as drawn and upside down (0 and 180°)\n4 = every 90° (default)\n8 = every 45°, and so on up to 360 (every 1°)\nMore directions can fit tighter, but the search takes longer.\nFrom 2 up these are the main directions, not a hard limit: a part may also get another angle when that fits better, for example with its longest side straight or paired with another part.\nMust a part keep to its directions strictly? Set the rotation of that part in the parts list.\nFree rotations: every angle is allowed and this number is not used.',
   'steps.opt.placement': 'Placement',
   'steps.opt.placement.auto': 'Gravity along the long side',
   'steps.opt.placement.gravity': 'Gravity left',
