@@ -6,6 +6,7 @@
  *    (logos, layered drawings): empty holes stay holes, filled holes become cut lines
  *  - a shape that sticks out over the edge of a bigger one drawn on another layer (a pocket the cutter runs out of)
  *    stays with that part as a cut line; on the same layer, or without layers, they are two parts
+ *  - part.layers {outer, holes, extras}: the layer each line was drawn on (DXF), left out when there are none
  *  - open lines (engraving, ...) travel with the part they are drawn on
  *  - opts.outerAsSheet: when there is exactly one outermost outline, it becomes result.sheet
  *    ({outer, origin, w, h, area, texts?}) and everything inside moves up one level (part outlines are
@@ -158,24 +159,24 @@
       // even-odd: depth 0 is a part outline, depth 1 a hole in it, depth 2 a separate part
       // lying inside that hole (cut free, e.g. part-in-part layouts), depth 3 its hole, ...
       tops = cs.filter((c) => c.depth % 2 === 0);
-      parts = tops.map((t) => ({ outer: t.pts, holes: [], extras: [], bb: Object.assign({}, t.bb), cv: { outer: t.curve, holes: [], extras: [] } }));
+      parts = tops.map((t) => ({ outer: t.pts, holes: [], extras: [], bb: Object.assign({}, t.bb), cv: { outer: t.curve, holes: [], extras: [] }, ly: { outer: t.layer, holes: [], extras: [] } }));
       idx = new Map(tops.map((t, i) => [t, i]));
-      for (const c of cs) if (c.depth % 2 === 1) { const p = parts[idx.get(c.parent)]; p.holes.push(c.pts); p.cv.holes.push(c.curve); }
+      for (const c of cs) if (c.depth % 2 === 1) { const p = parts[idx.get(c.parent)]; p.holes.push(c.pts); p.cv.holes.push(c.curve); p.ly.holes.push(c.layer); }
     } else {
       // keep each outer outline whole: everything inside it stays with it. An empty hole is still a
       // hole (other parts may nest in it); a hole with shapes inside, and those shapes, become cut
       // lines of the part, and the nesting treats that area as solid so nothing lands on them.
       tops = cs.filter((c) => c.depth === 0);
-      parts = tops.map((t) => ({ outer: t.pts, holes: [], extras: [], bb: Object.assign({}, t.bb), cv: { outer: t.curve, holes: [], extras: [] } }));
+      parts = tops.map((t) => ({ outer: t.pts, holes: [], extras: [], bb: Object.assign({}, t.bb), cv: { outer: t.curve, holes: [], extras: [] }, ly: { outer: t.layer, holes: [], extras: [] } }));
       idx = new Map(tops.map((t, i) => [t, i]));
       for (const c of cs) {
         if (c.depth === 0) continue;
         const p = parts[idx.get(topOf(c))];
-        if (c.depth === 1 && !c.children.length) { p.holes.push(c.pts); p.cv.holes.push(c.curve); }
-        else { p.extras.push({ pts: c.pts, closed: true }); p.cv.extras.push(c.curve); }
+        if (c.depth === 1 && !c.children.length) { p.holes.push(c.pts); p.cv.holes.push(c.curve); p.ly.holes.push(c.layer); }
+        else { p.extras.push({ pts: c.pts, closed: true }); p.cv.extras.push(c.curve); p.ly.extras.push(c.layer); }
       }
     }
-    for (const { c, host } of riders) { const hp = parts[idx.get(host)]; hp.extras.push({ pts: c.pts, closed: true }); hp.cv.extras.push(c.curve); }
+    for (const { c, host } of riders) { const hp = parts[idx.get(host)]; hp.extras.push({ pts: c.pts, closed: true }); hp.cv.extras.push(c.curve); hp.ly.extras.push(c.layer); }
     let dropped = 0;
     for (const o of j.open) {
       // open geometry belongs to the smallest closed contour containing its first point;
@@ -187,7 +188,7 @@
         if (Geo.pointInPolygon(p, t.pts)) { host = t; ha = t.area; }
       }
       if (host) host = keep ? topOf(host) : host.depth % 2 === 1 ? host.parent : host;
-      if (host) { const hp = parts[idx.get(host)]; hp.extras.push({ pts: o.pts, closed: false }); hp.cv.extras.push(o.curve || null); } else dropped++;
+      if (host) { const hp = parts[idx.get(host)]; hp.extras.push({ pts: o.pts, closed: false }); hp.cv.extras.push(o.curve || null); hp.ly.extras.push(o.layer); } else dropped++;
     }
     // texts (information only, never cut) go with the smallest part around their base point
     const looseTexts = [];
@@ -214,6 +215,10 @@
         const shc = (c) => (c ? Curves.translate(c, -bx, -by) : null);
         p.curves = { outer: shc(cv.outer), holes: cv.holes.map(shc), extras: cv.extras.map(shc) };
       }
+      const ly = p.ly;
+      delete p.ly;
+      const named = (l) => (l == null || l === '' || l === '0' ? null : l);
+      if ([ly.outer].concat(ly.holes, ly.extras).some(named)) p.layers = { outer: named(ly.outer), holes: ly.holes.map(named), extras: ly.extras.map(named) };
       if (p.texts) p.texts = p.texts.map((t) => shText(t, bx, by));
       p.origin = [bx, by];
       p.w = p.bb.maxX - p.bb.minX; p.h = p.bb.maxY - p.bb.minY;
@@ -291,7 +296,8 @@
     const r = (v) => Math.round(v * 20) / 20;
     let per = 0;
     for (let i = 0; i < p.outer.length; i++) per += Math.sqrt(Geo.dist2(p.outer[i], p.outer[(i + 1) % p.outer.length]));
-    const s = [r(p.area), r(per), r(p.w), r(p.h), p.holes.length, p.extras.length, p.outer.length].join('|');
+    let s = [r(p.area), r(per), r(p.w), r(p.h), p.holes.length, p.extras.length, p.outer.length].join('|');
+    if (p.layers) s += '|' + [p.layers.outer].concat(p.layers.holes, p.layers.extras).map(String).sort().join('\u0002'); // (a drill hole is not a through hole)
     // parts with different labels (texts kept as information) are different parts
     return p.texts && p.texts.length ? s + '|' + p.texts.map((t) => t.str).sort().join('\u0001') : s;
   }
@@ -340,16 +346,17 @@
   function sameInside(rep, p, a, N) {
     const box = (pts) => { const b = Geo.bbox(pts); return [b.minX, b.minY, b.maxX, b.maxY]; };
     const o = norm(corners(p.outer)), tol = 0.15;
-    const same = (A, B) => {
-      const left = B.map((r) => box(r.map((q) => [q[0] - o.x0, q[1] - o.y0])));
-      return A.every((r) => {
+    const same = (A, B, la, lb) => {
+      const left = B.map((r, i) => box(r.map((q) => [q[0] - o.x0, q[1] - o.y0])).concat(lb ? lb[i] : null));
+      return A.every((r, n) => {
         const b = box(turn(r, a).map((q) => [q[0] - N.x0, q[1] - N.y0]));
-        const i = left.findIndex((c) => c.every((v, k) => Math.abs(v - b[k]) <= tol));
+        const i = left.findIndex((c) => c[4] === (la ? la[n] : null) && b.every((v, k) => Math.abs(v - c[k]) <= tol));
         if (i >= 0) left.splice(i, 1);
         return i >= 0;
       });
     };
-    return same(rep.holes, p.holes) && same(rep.extras.map((e) => e.pts), p.extras.map((e) => e.pts));
+    const L = rep.layers || {}, M = p.layers || {};
+    return same(rep.holes, p.holes, L.holes, M.holes) && same(rep.extras.map((e) => e.pts), p.extras.map((e) => e.pts), L.extras, M.extras);
   }
   function sameShape(rep, p) {
     const R = corners(rep.outer), P = norm(corners(p.outer)).pts;

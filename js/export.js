@@ -3,7 +3,9 @@
  * Parts that carry their drawing's exact curves (part.curves, see js/curves.js) are written with them: SVG arcs
  * and Béziers, DXF CIRCLE / ARC / ELLIPSE / SPLINE and LWPOLYLINE bulges, mirrored, turned and moved like the
  * part. The nesting itself works on the flattened outline (within 0.05 mm of the curve). opts.curves = false
- * writes the flattened outlines instead. */
+ * writes the flattened outlines instead.
+ * DXF: every line of a part goes on the layer it had in the drawing (part.layers), so drill and pocket layers keep their
+ * meaning for the machine; without layers (SVG files, layer 0) on layer PARTS. */
 (function (root) {
   'use strict';
   const Geo = root.Geo;
@@ -46,6 +48,7 @@
         const closed = [part.outer].concat(part.holes).map(tf);
         const extras = part.extras.map((e) => ({ pts: tf(e.pts), closed: e.closed }));
         const rec = { name: part.name, closed, extras };
+        if (part.layers) rec.layers = { closed: [part.layers.outer].concat(part.layers.holes), extras: part.layers.extras };
         const cv = opts.curves !== false && Curves ? part.curves : null;
         if (cv) {
           // the same placement as an affine map: x' = R(angle) · mirror · x + (x, y)
@@ -140,6 +143,15 @@
 
     // ---- tables ----
     const LAYERS = [['0', 7], ['SHEETS', 8], ['PARTS', 7], ['KEEPOUT', 1], ['CUT-REMNANT', 3], ['CUT-SKELETON', 4], ['INFO', 8]];
+    // the drawing's own layers: names compared without case, characters DXF does not allow replaced
+    const known = new Map(LAYERS.map(([n]) => [n.toUpperCase(), n])), COLORS = [1, 5, 3, 6, 30, 4, 2, 140, 200, 94];
+    const layerName = (n) => {
+      if (!n) return 'PARTS';
+      const s = String(n).replace(/[<>\/\\":;?*|=,`\x00-\x1f]/g, '_').slice(0, 200), k = s.toUpperCase();
+      if (!known.has(k)) { known.set(k, dxfStr(s)); LAYERS.push([dxfStr(s), COLORS[(known.size - 8) % COLORS.length]]); }
+      return known.get(k);
+    };
+    for (const p of g.parts) if (p.layers) { p.layers.closed.forEach(layerName); p.layers.extras.forEach(layerName); }
     const hModel = H(), hPaper = H();
     const table = (name, records, extra) => {
       const th = H();
@@ -215,9 +227,9 @@
     for (const kp of g.remnant) poly(kp, false, 'CUT-REMNANT');
     for (const kp of g.skeleton) poly(kp, false, 'CUT-SKELETON');
     for (const p of g.parts) {
-      const cv = p.curves;
-      p.closed.forEach((r, i) => { if (cv && cv.closed[i]) curve(Curves.withClosed(cv.closed[i], true), 'PARTS'); else poly(r, true, 'PARTS'); });
-      p.extras.forEach((e, i) => { if (cv && cv.extras[i]) curve(Curves.withClosed(cv.extras[i], e.closed), 'PARTS'); else poly(e.pts, e.closed, 'PARTS'); });
+      const cv = p.curves, ly = p.layers || { closed: [], extras: [] };
+      p.closed.forEach((r, i) => { const l = layerName(ly.closed[i]); if (cv && cv.closed[i]) curve(Curves.withClosed(cv.closed[i], true), l); else poly(r, true, l); });
+      p.extras.forEach((e, i) => { const l = layerName(ly.extras[i]); if (cv && cv.extras[i]) curve(Curves.withClosed(cv.extras[i], e.closed), l); else poly(e.pts, e.closed, l); });
     }
     // texts on layer INFO (information only). DXF is y up, so the screen angle changes sign.
     for (const t of g.texts) {

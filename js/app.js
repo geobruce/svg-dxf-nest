@@ -322,7 +322,7 @@
     const oldSheet = items.find((it) => it.srcId === src.id && it.srcSheet);
     if (editingHolder && (mine.includes(editingHolder) || editingHolder === oldSheet)) closeEditor();
     const base = baseName(src.name);
-    const geom = (p) => ({ outer: p.outer, holes: p.holes, extras: p.extras, curves: p.curves || null, w: p.w, h: p.h, area: p.area, texts: p.texts && p.texts.length ? p.texts : null, drawn: p.drawn && p.drawn.length ? p.drawn : null });
+    const geom = (p) => ({ outer: p.outer, holes: p.holes, extras: p.extras, curves: p.curves || null, layers: p.layers || null, w: p.w, h: p.h, area: p.area, texts: p.texts && p.texts.length ? p.texts : null, drawn: p.drawn && p.drawn.length ? p.drawn : null });
     if (mine.length && parts.length === mine.length) {
       // same number of parts: keep names, quantities, orientation and group; only the geometry changes.
       // New objects are used so a layout that is still on screen keeps the old shapes it was made from.
@@ -334,7 +334,7 @@
       parts.forEach((p, i) => addItem(p, parts.length > 1 ? `${base} #${i + 1}` : base, group, Math.min(at + i, items.length), { file: src.name, srcId: src.id, color: colorFor(src.colorBase + i) }));
     }
     if (sheet) {
-      const g = Object.assign(geom(sheet), { holes: [], extras: [], curves: null });
+      const g = Object.assign(geom(sheet), { holes: [], extras: [], curves: null, layers: null });
       if (oldSheet) items[items.indexOf(oldSheet)] = Object.assign({}, oldSheet, g);
       else {
         const it = addItem(g, `${base} (sheet)`, null, null, { file: src.name, srcId: src.id });
@@ -361,6 +361,7 @@
     const mult = g && g.mult > 0 ? g.mult : 1;
     const it = { id, name, file: extra.file || null, group: group || null, outer: p.outer, holes: p.holes, extras: p.extras, w: p.w, h: p.h, area: p.area, qty, baseQty: qty / mult, isSheet: false, color: extra.color || colorFor(id) };
     if (p.texts && p.texts.length) it.texts = p.texts; // information only: drawn and exported, never cut or nested
+    if (p.layers) it.layers = p.layers; // the layer of every line in the drawing: the DXF export puts them back
     if (p.curves) it.curves = p.curves; // the drawing's exact arcs and Béziers per ring: the export writes these (js/curves.js)
     if (extra.orient) it.orient = Object.assign({}, extra.orient);
     if (extra.srcId) it.srcId = extra.srcId;
@@ -373,9 +374,9 @@
 
   // Split a part into the shapes inside it (e.g. when a frame/border was drawn around everything)
   function explode(item) {
-    const cv = item.curves || null;
+    const cv = item.curves || null, ly = item.layers || { holes: [], extras: [] };
     const withCurve = (o, c) => (c ? Object.assign({}, o, { curve: c }) : o);
-    const contours = item.holes.map((h, i) => withCurve({ pts: h, closed: true }, cv && cv.holes[i])).concat(item.extras.map((e, i) => withCurve(e, cv && cv.extras[i])));
+    const contours = item.holes.map((h, i) => withCurve({ pts: h, closed: true, layer: ly.holes[i] }, cv && cv.holes[i])).concat(item.extras.map((e, i) => withCurve(Object.assign({}, e, { layer: ly.extras[i] }), cv && cv.extras[i])));
     const r = Shapes.buildParts(contours, { joinTolerance: 0.05, texts: item.texts && item.texts.length ? item.texts : null });
     let parts = settings.merge ? Shapes.mergeIdentical(r.parts) : r.parts;
     if (!parts.length) { toast(T('toast.nothingInside')); return; }
@@ -4571,7 +4572,7 @@
   const sameJobs = (a, b) => a.jobs.length === b.jobs.length && a.jobs.every((j, i) => j.id === b.jobs[i].id && j.name === b.jobs[i].name)
     && a.jobs.every((j) => { const x = stateOf(a, j.id), y = stateOf(b, j.id); return x === y || sameSnap(x, y); });
   const TRANSIENT = new Set(['placed', 'fitWhy', 'fitTurn', 'fitAngles', 'oriOpen', 'fresh']); // derived or display-only
-  const GEOMETRY = new Set(['outer', 'holes', 'extras', 'texts', 'curves']);
+  const GEOMETRY = new Set(['outer', 'holes', 'extras', 'texts', 'curves', 'layers']);
   const jeq = (a, b) => JSON.stringify(a) === JSON.stringify(b);
   function sameItem(a, b) {
     for (const k of new Set(Object.keys(a).concat(Object.keys(b)))) {
