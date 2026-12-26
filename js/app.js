@@ -181,6 +181,7 @@
   // ---- import sources: the raw drawing of each imported file is kept so the geometry check can repair it ----
   // id -> {id, name, raw, hist: [earlier raws], issues, stats, gapTol?, opts, optsAsked?, nestInfo, colorBase}
   //   opts: how the drawing is read: {nested: 'separate' | 'keep', outerAsSheet: bool, texts: 'info' | 'drop'}
+  //         noSheet: the user removed the sheet read from the outer outline (the parts inside it stay parts)
   //   colorBase: part type i of this file is drawn in colorFor(colorBase + i) (preview and parts list)
   const sources = new Map();
   let nextSrc = 1;
@@ -188,6 +189,8 @@
   const textCount = (raw) => (raw.texts && raw.texts.length ? (raw.report && raw.report.texts) || raw.texts.length : 0);
   const defaultOpts = (raw) => ({ nested: 'separate', outerAsSheet: false, texts: textCount(raw) ? 'info' : 'drop' });
   const sameOpts = (a, b) => a.nested === b.nested && !!a.outerAsSheet === !!b.outerAsSheet && a.texts === b.texts;
+  // other answers for a file: a sheet that was removed stays away as long as the outline is still "the sheet"
+  const newOpts = (ans, old) => Object.assign({ nested: ans.nested, outerAsSheet: ans.outerAsSheet, texts: ans.texts }, old.noSheet && ans.outerAsSheet ? { noSheet: true } : {});
   // nested: 'separate' (shapes inside holes are their own parts) | 'keep' (each outline stays whole)
   // outerAsSheet: the one outline around everything becomes a shape sheet; texts: 'info' keeps them on the parts
   function interpret(raw, opts) {
@@ -202,7 +205,7 @@
     const r = interpret(raw, opts);
     let parts = r.parts;
     if (settings.merge) parts = Shapes.mergeIdentical(parts); else parts.forEach((p) => { p.qty = 1; p.drawn = p.origin ? [[p.origin[0], p.origin[1], 0]] : null; });
-    return { parts, dropped: r.droppedOpen, nestInfo: r.nested, sheet: r.sheet || null };
+    return { parts, dropped: r.droppedOpen, nestInfo: r.nested, sheet: (!opts.noSheet && r.sheet) || null };
   }
   // questions the options dialog would ask for this file
   const hasQuestions = (src) => !!(src.nestInfo && (src.nestInfo.single || src.nestInfo.inHoles)) || textCount(src.raw) > 0;
@@ -227,7 +230,7 @@
       if (!sources.has(src.id)) { if (done) done(); return; }
       if (ans) src.optsAsked = true;
       if (ans && !sameOpts(ans, src.opts)) {
-        src.opts = ans;
+        src.opts = newOpts(ans, src.opts);
         ImportPanel.analyze(src); // the text note depends on the answer
         rebuildSource(src, HL('hist.importOpts', { name: src.name }));
       }
@@ -258,7 +261,7 @@
         if (!live.includes(src)) return;
         src.optsAsked = true;
         if (sameOpts(ans.answers[i], src.opts)) return;
-        src.opts = ans.answers[i];
+        src.opts = newOpts(ans.answers[i], src.opts);
         ImportPanel.analyze(src);
         rebuildSource(src, null, true);
       });
@@ -658,6 +661,8 @@
   function removeItems(list, label) {
     const ids = new Set(list.map((x) => x.id));
     if (editingHolder && ids.has(editingHolder.id)) closeEditor();
+    // the sheet of a file: a later repair or other options must not bring it back
+    for (const x of list) { const src = x.srcSheet && sources.get(x.srcId); if (src) src.opts = Object.assign({}, src.opts, { noSheet: true }); }
     items = items.filter((x) => !ids.has(x.id));
     for (const id of ids) selected.delete(id);
     renderLists();
@@ -1105,12 +1110,11 @@
       info.innerHTML = `<small class="dim">${esc(T('sheet.shape'))} · ${Units.size(it.w, it.h, { digits: Units.isInch() ? 2 : 0 })}</small>`;
       info.appendChild(grainLabel(it.grain, (v) => { it.grain = v; renderLists(); commit(HL('hist.shapeSheetGrain', { name: it.name })); }));
       sub.appendChild(info);
-      const un = document.createElement('button'); un.className = 'icon'; un.textContent = '×'; un.title = T('sheet.usePart');
+      const un = document.createElement('button'); un.className = 'icon'; un.textContent = '×'; un.title = T(it.srcSheet ? 'sheet.remove' : 'sheet.usePart');
       un.addEventListener('click', () => {
+        // the outer outline of a file: only the sheet goes, the shapes inside it stay parts
+        if (it.srcSheet) { removeItems([it], HL('hist.remove', { name: it.name })); return; }
         if (editingHolder === it) closeEditor();
-        const src = it.srcSheet && sources.get(it.srcId);
-        // the outer outline of a file: read the file again with "it's a part" (the shapes become its holes)
-        if (src) { src.opts = Object.assign({}, src.opts, { outerAsSheet: false }); rebuildSource(src, HL('hist.sheetAsPart', { name: src.name })); return; }
         it.isSheet = false; renderLists();
         commit(HL('hist.usedAsPart', { name: it.name }));
       });
