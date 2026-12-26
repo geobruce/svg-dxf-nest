@@ -12,7 +12,7 @@
 
   // ---------- state ----------
   const DEFAULTS = {
-    spacing: 2, margin: 2, rotations: 4, freeRotation: false, placement: 'auto', trueShape: true, partInPart: true, allRotations: false,
+    spacing: 10, margin: 20, rotations: 4, freeRotation: false, placement: 'auto', trueShape: true, partInPart: true, allRotations: false,
     workers: Allocator.defaultWorkers(cores, navigator.deviceMemory, matchMedia('(pointer: coarse)').matches), population: 10, mutation: 10, tolerance: 0.3, svgUnits: '0.2645833333',
     merge: true, live: true, fillAngles: true, snug: false, sets: true, sepHoles: false, sepSmartSwap: false, sepFine: false, sepSets: false, sepGoal: false, geometrySeed: false, globalRepair: false, progressive: false, clipper2: false, shareNfp: false, persistentRepair: false, sheetFill: true, debugMode: false, fillHoles: true, preRotate: true, seedDrawn: false, patterns: true, sparrow: true, largestFirst: false, edgeAlign: true, edgeMatch: false, allowMirror: false,
     cutMode: 'off', cutGap: 2, skelGrid: 0, skelMax: 0, skelGap: 1, skelThin: false, thinTarget: 150, exportKeepouts: false, exportCuts: true, exportTexts: true, exportLabels: true,
@@ -3101,8 +3101,7 @@
   $('btnDXF').addEventListener('click', () => { if (best) download('nested.dxf', Exporter.toDXF(best.layout, best.lookup, exportOpts(best)), 'application/dxf'); });
 
   // ---------- report (HTML, opens in a new tab; print it to get a PDF) ----------
-  function openReport(b, label) {
-    if (!window.Report) { toast(T('toast.noReport')); return; }
+  function reportHTML(b, label) {
     const files = [...new Set(b.job.partItems.map((it) => it.file).filter(Boolean))];
     const title = files.length ? 'Nesting report: ' + files.slice(0, 3).join(', ') + (files.length > 3 ? ` and ${files.length - 3} more` : '') : 'Nesting report';
     const c = b.job.cfg;
@@ -3114,10 +3113,16 @@
     };
     if (label) settingsSummary['Result'] = label;
     const overlays = window.Cuts ? Cuts.overlays(ensureCuts(b)) : [];
-    let html;
     // name the parts that were not placed (instance id = index in job.instances)
     const layout = Object.assign({}, b.layout, { unplacedItems: (b.layout.unplaced || []).map((id) => ({ id, t: b.job.instances[id] ? b.job.instances[id].t : null })) });
-    try { html = Report.toHTML(layout, b.lookup, { title, units: Units.get(), settings: settingsSummary, overlays }); } catch (e) { console.error(e); toast(T('toast.reportFail', { msg: e.message })); return; }
+    let cutter = null;
+    try { cutter = Object.assign({ title: T('cut.title') }, cutterText(b.job.partItems, c.spacing)); } catch (e) { console.error(e); }
+    return Report.toHTML(layout, b.lookup, { title, units: Units.get(), settings: settingsSummary, overlays, cutter });
+  }
+  function openReport(b, label) {
+    if (!window.Report) { toast(T('toast.noReport')); return; }
+    let html;
+    try { html = reportHTML(b, label); } catch (e) { console.error(e); toast(T('toast.reportFail', { msg: e.message })); return; }
     const url = URL.createObjectURL(new Blob([html], { type: 'text/html' }));
     const w = window.open(url, '_blank');
     exportedOnce = true; updateSteps();
@@ -3321,6 +3326,41 @@
     if (window.I18n) I18n.onChange(apply);
   })();
 
+  // which cutter fits the parts of the open job (js/cutter-check.js); with more jobs their sizes are listed below it
+  const cutterOf = (list) => CutterCheck.analyze(list.filter((x) => !x.isSheet && x.qty > 0).map((part) => ({ part, qty: part.qty })));
+  const cutterText = (list, spacing) => CutterCheck.describe(cutterOf(list), T, (v) => Units.fmtU(v, { digits: Units.isInch() ? 3 : 2 }), spacing, Units.isInch());
+  let cutterTimer = 0;
+  function drawCutter() {
+    if (cutterTimer) return;
+    cutterTimer = setTimeout(() => {
+      cutterTimer = 0;
+      const box = $('cutterBox'), any = items.some((x) => !x.isSheet && x.qty > 0);
+      box.hidden = !any;
+      if (!any) return;
+      let d;
+      try { d = cutterText(items, +settings.spacing || 0); } catch (e) { console.error(e); box.hidden = true; return; }
+      box.firstElementChild.replaceChildren(mk('b', { textContent: T('cut.title') }), ' ' + d.head);
+      const body = box.lastElementChild;
+      body.replaceChildren(...d.notes.map((t) => mk('p', { textContent: t })));
+      if (jobs.length > 1) {
+        const dl = mk('dl');
+        for (const j of jobs) {
+          const l = j === activeJob ? items : j.live && j.live.items;
+          if (!l || !l.some((x) => !x.isSheet && x.qty > 0)) continue;
+          const m = cutterOf(l).max;
+          dl.append(mk('dt', { textContent: jobName(j) }), mk('dd', { textContent: m == null ? T('cut.any') : Units.fmtU(m, { digits: Units.isInch() ? 3 : 2 }) }));
+        }
+        body.append(mk('div', { className: 'cut-row' }, mk('b', { textContent: T('cut.jobs') + ': ' + T('cut.c.cutter').toLowerCase() }), dl));
+      }
+      for (const r of d.rows) {
+        const dl = mk('dl');
+        if (r.drill) dl.append(mk('dt', { textContent: r.cells[1] }));
+        else for (let i = 1; i < r.cells.length; i++) dl.append(mk('dt', { textContent: d.columns[i] }), mk('dd', {}, r.cells[i], r.at[i] ? mk('small', { textContent: r.at[i] }) : null));
+        body.append(mk('div', { className: 'cut-row' }, mk('b', { textContent: r.cells[0] }), dl));
+      }
+    }, 120);
+  }
+
   function updateSteps() {
     if (restartRun) drawRestart(); // undo / redo can take a change back
     const { S, cur, why, sheetN, parts, nofit } = stepState();
@@ -3364,6 +3404,7 @@
     const anyKo = rectSheets.some((r) => koModeOf(r) !== 'none') || items.some((x) => x.isSheet && koModeOf(x) !== 'none');
     $('koGapLabel').hidden = !anyKo; $('koGapNote').hidden = !anyKo; $('diagZone').hidden = !anyKo;
     $('spacingWarn').hidden = !S[3].spZero;
+    drawCutter();
     $('btnToExport').hidden = !best || !!run;
     setRunUI();
     for (const id of ['btnStart', 'btnStart2']) {
@@ -3862,6 +3903,7 @@
       used.add(dir.toLowerCase());
       const o = exportOpts(best);
       files.push({ name: dir + '/nested.dxf', data: Exporter.toDXF(best.layout, best.lookup, o) }, { name: dir + '/nested.svg', data: Exporter.toSVG(best.layout, best.lookup, o) });
+      try { files.push({ name: dir + '/report.html', data: reportHTML(best, '') }); } catch (e) { console.error(e); }
       exportedOnce = true;
     }
     openJob(back);

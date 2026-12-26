@@ -165,6 +165,7 @@ The bar at the top shows four steps: **Parts → Sheets → Nest → Export**. E
 - **Original curves**: the nesting works on outlines flattened to short segments (within about 0.05 mm of the curve, which keeps the overlap tests fast), but the export writes the drawing's real curves, mirrored, turned and moved like each part. SVG gets arcs and Béziers; DXF gets `CIRCLE`, `ARC`, `ELLIPSE`, `SPLINE` and `LWPOLYLINE` with arc bulges. Outlines that were only straight lines, and outlines a geometry fix redrew (untangle, merge overlapping shapes, trim overlaps, remove spikes), are written as segments like before. Joining and closing gaps keep the curves. Because the curve can bulge up to that 0.05 mm past the flattened outline, the real gap between two curved edges can be up to 0.1 mm smaller than the part spacing.
 - **Report**: a printable HTML page with every sheet, the part list, quantities and material use (print to PDF from the browser).
 
+- **Which cutter fits**: per job the smallest inside radius, the narrowest slot and the number of sharp inside corners, for outlines, holes and pockets per layer, with the largest cutter that fits. Drill holes are listed by diameter. Shown under the spacing settings and in the report.
 - **Part names**: the SVG and DXF exports write the name of every part on it, clear of holes and pockets, on layer `svg-dxf-nest-info-label` (can be switched off). Small parts get their number.
 
 ### Interface

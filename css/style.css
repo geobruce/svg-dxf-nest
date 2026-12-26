@@ -421,3 +421,13 @@ main { flex: 1; position: relative; overflow: hidden; container: stage / inline-
 .hand-bar { position: absolute; left: 50%; bottom: 66px; transform: translateX(-50%); z-index: 5; display: flex; align-items: center; gap: 8px; padding: 7px 10px; border-radius: 10px; background: var(--panel); border: 1px solid var(--line); box-shadow: 0 3px 14px rgba(0,0,0,.18); font-size: 13px; white-space: nowrap; max-width: calc(100% - 16px); }
 .hand-tip[hidden], .hand-bar[hidden] { display: none; }
 .hand-bar button.on { background: var(--accent); color: #fff; }
+
+/* which cutter fits (js/cutter-check.js) */
+.cutter { margin-top: 10px; border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; font-size: 13px; }
+.cutter summary { cursor: pointer; }
+.cutter p { margin: 8px 0 0; }
+.cutter dl { display: grid; grid-template-columns: 1fr auto; gap: 2px 10px; margin: 4px 0 0; }
+.cutter dt { color: var(--muted); }
+.cutter dd { margin: 0; text-align: right; overflow-wrap: anywhere; }
+.cutter dd small { display: block; color: var(--muted); }
+.cutter .cut-row { margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--line); overflow-wrap: anywhere; }

@@ -320,4 +320,6 @@ Design: DESIGN-JOBS-AND-SHEETS.md. The engine is unchanged.
 - SVG files have no layers yet (import-svg.js does not read Inkscape layers or stroke colours).
 - Import dialog: `many.sheets / settings` in, `jobs: [{name, sheets, spacing, margin, rotations}]` out, applied by setUpJob in app.js.
 - App: sw.js (network first, copy as fallback; no version number to keep), js/install.js, manifest.webmanifest. Off on localhost unless `?app=1`. Check: `node tools/app-check.js`.
+- Start settings: 10 mm between parts, 20 mm to the sheet edge (DEFAULTS in app.js, user wish 2026-12-26); the examples keep their own tested values.
+- Which cutter fits: js/cutter-check.js (`analyze`, `describe`), box `#cutterBox` under the spacing, table in the report, report.html per job in the zip of all jobs. Exact arcs come from `curves`; a pocket only counts where it lies on the part.
 - Shared cut lines (planned): gap = cutter diameter exactly; shared line in the middle of the gap on its own layer, to be cut on the line without compensation; the other edges stay part outlines with compensation. Needs the cutter diameter, straight parallel edges, tabs, and no pocket over a shared edge.

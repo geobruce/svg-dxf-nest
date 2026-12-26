@@ -306,6 +306,7 @@
           </div>
           <p class="hint" data-i18n="steps.clear.hint">Spacing is the gap between two parts. Edge margin is the gap to the sheet edge. <span id="koGapNote" data-i18n="steps.clear.hint.zone">Zone clearance is the gap around a no-cut zone.</span></p>
           <p id="spacingWarn" class="hint warn" hidden data-i18n="steps.clear.warn0">Spacing is 0: parts will touch. That is fine only if neighbouring parts share one cut line.</p>
+          <details id="cutterBox" class="cutter" hidden><summary></summary><div></div></details>
           <div class="row" hidden><button id="btnClearOk" class="ghost small" data-i18n="steps.clear.ok">Looks good</button></div>
         </div>
 
@@ -463,6 +464,7 @@
 <script src="js/sheet-fill.js"></script>
 <script src="js/allocator.js"></script>
 <script src="js/export.js"></script>
+<script src="js/cutter-check.js"></script>
 <script src="js/report.js"></script>
 <script src="js/cutlines.js"></script>
 <script src="js/cuts.js"></script>

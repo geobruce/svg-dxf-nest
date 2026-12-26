@@ -201,6 +201,15 @@ var k=t.getAttribute('data-k');clear();if(sel===k){sel=null;return}sel=k;hl(k,1)
     }
     H.push('</div>');
 
+    // ---- which cutter fits: {title, head, notes, columns, rows} of js/cutter-check.js
+    if (opts.cutter) {
+      const c = opts.cutter;
+      H.push('<section class="card"><h2>' + esc(c.title) + '</h2><p><b>' + esc(c.head) + '</b></p>' + c.notes.map((n) => '<p>' + esc(n) + '</p>').join('') +
+        '<table><thead><tr>' + c.columns.map((t) => '<th>' + esc(t) + '</th>').join('') + '</tr></thead><tbody>' +
+        c.rows.map((r) => '<tr>' + r.cells.map((t, i) => '<td' + (r.drill && i ? ' colspan="' + (c.columns.length - 1) + '"' : '') + '>' + esc(t) + (r.at && r.at[i] ? '<br><small>' + esc(r.at[i]) + '</small>' : '') + '</td>').join('') + '</tr>').join('') +
+        '</tbody></table></section>');
+    }
+
     // ---- sheets
     sheetInfo.forEach(({ s, idx, sh, items }, n) => {
       const W = sh.w, Hh = sh.h;
