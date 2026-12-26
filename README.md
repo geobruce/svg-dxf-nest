@@ -110,6 +110,9 @@ The bar at the top shows four steps: **Parts → Sheets → Nest → Export**. E
   - A pocket drawn on its own DXF layer that runs out over the edge of a part stays with that part.
   - Enter confirms, Esc cancels. The **Preview / options** button on the file in step 1 reopens it at any time.
 
+- **Layers**: for every layer of a DXF you say what its lines are: part outline and holes, work on the part (pocket, drilling, engraving), information only, or leave out. The app fills in a guess from the layer name. A pocket that sticks out over the edge of a part takes part in the spacing, and a pocket or drill hole is never used as a hole to nest in. Information does not count.
+- **Sheets and spacing per job**: importing several files at once, each job gets its own sheets, spacing, sheet edge and rotations in the same window.
+
 ### Parts
 - **Quantity per part** and a multiplier per file.
 - **Per-part orientation** (⟳ on each row): allowed rotations, mirroring and grain direction (along X, along Y or a custom angle). Grain-locked parts only turn by 180°.
@@ -162,7 +165,10 @@ The bar at the top shows four steps: **Parts → Sheets → Nest → Export**. E
 - **Original curves**: the nesting works on outlines flattened to short segments (within about 0.05 mm of the curve, which keeps the overlap tests fast), but the export writes the drawing's real curves, mirrored, turned and moved like each part. SVG gets arcs and Béziers; DXF gets `CIRCLE`, `ARC`, `ELLIPSE`, `SPLINE` and `LWPOLYLINE` with arc bulges. Outlines that were only straight lines, and outlines a geometry fix redrew (untangle, merge overlapping shapes, trim overlaps, remove spikes), are written as segments like before. Joining and closing gaps keep the curves. Because the curve can bulge up to that 0.05 mm past the flattened outline, the real gap between two curved edges can be up to 0.1 mm smaller than the part spacing.
 - **Report**: a printable HTML page with every sheet, the part list, quantities and material use (print to PDF from the browser).
 
+- **Part names**: the SVG and DXF exports write the name of every part on it, clear of holes and pockets, on layer `svg-dxf-nest-info-label` (can be switched off). Small parts get their number.
+
 ### Interface
+- **Install as an app** (settings menu): the page then has its own icon and also works without internet. With a connection it always loads the newest version, and it tells you when a newer one comes out while it is open.
 - **Units**: mm / inch toggle in the top bar; all values are stored in mm.
 - **Languages**: English, Nederlands, Français, Español (top bar; the app starts in English).
 - **Settings changed while nesting**: a change that only counts when nesting starts again (anything in the settings panel or the goal chips except the live view, SVG units, merging, cut lines and export options) pauses the search and shows an overlay with what changed since the run started (old → new). **Restart nesting** starts a new search with the new settings; **Keep the paused result** keeps the paused one. Undoing every change hides the overlay again, and Resume carries on.

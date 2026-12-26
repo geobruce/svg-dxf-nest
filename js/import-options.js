@@ -21,6 +21,10 @@
  *                       opens that check (null: none)]
  *   many.splits         [{id, names: job name per file, or null for one job}], many.split = id to pre-select
  *   cb({answers: [opts per file], split: id}) or cb(null)
+ *   many.sheets, untouched, settings   plain sheets [{w, h, qty}] and {spacing, margin, rotations} the jobs start with; untouched:
+ *                       they are still the example sheet (files that bring their own sheets then need none)
+ *   the answer also has jobs: [{name (null: one job), sheets, spacing, margin, rotations}]
+ * answers.roles ({layer: 'cut' | 'op' | 'info' | 'drop'}): only the layers for which the user chose something else than the guess
  * ImportOptions.materials(names) -> job names by material and thickness read from the file names */
 (function (root) {
   'use strict';
@@ -78,11 +82,12 @@
     back.addEventListener('pointerdown', (e) => { if (e.target === back) finish(null); });
     window.addEventListener('keydown', (e) => {
       if (!cur || cur.busy) return;
+      const typing = !!(e.target && /^(INPUT|SELECT)$/.test(e.target.tagName));
       if (e.key === 'Escape') finish(null);
-      else if (cur.many && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) { e.preventDefault(); step(e.key === 'ArrowRight' ? 1 : -1); }
+      else if (cur.many && !typing && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) { e.preventDefault(); step(e.key === 'ArrowRight' ? 1 : -1); }
       else if (e.key === 'Enter' && !e.isComposing && !(e.target && /^(TEXTAREA|SELECT)$/.test(e.target.tagName))) {
         // a focused choice button picks that choice; anywhere else Enter = "Use this"
-        if (e.target && e.target.closest && e.target.closest('.io-qs button')) return;
+        if (e.target && e.target.closest && e.target.closest('.io-qs button, .io-jobs button, .io-jobs summary, .io-qs summary')) return;
         if (cur.many && e.target && e.target.closest && e.target.closest('.io button:not(.io-use)')) return;
         e.preventDefault(); finish(result());
       }
@@ -176,7 +181,10 @@
       const [ox, oy] = p.origin;
       const pg = el('g', { 'data-i': i, class: 'io-part' }, g);
       el('path', { d: [p.outer].concat(p.holes).map((r) => ring(r, ox, oy) + 'Z').join(''), fill: cur.info.color(p.ti), 'fill-rule': 'evenodd', class: 'io-shape' }, pg);
-      if (p.extras.length) el('path', { d: p.extras.map((x) => ring(x.pts, ox, oy) + (x.closed ? 'Z' : '')).join(''), class: 'io-extra' }, pg);
+      for (const [info, cls] of [[false, 'io-extra'], [true, 'io-extra info']]) {
+        const l = p.extras.filter((x) => !!x.info === info);
+        if (l.length) el('path', { d: l.map((x) => ring(x.pts, ox, oy) + (x.closed ? 'Z' : '')).join(''), class: cls }, pg);
+      }
       for (const t of p.texts || []) textEl(t, ox, oy, pg, 'io-text');
     });
     for (const t of res.looseTexts || []) textEl(t, 0, 0, g, 'io-text loose');
@@ -200,8 +208,98 @@
     return T('io.hint.texts', { n: cur.info.texts });
   }
 
+  // ---- what the lines of a layer are ----
+  const ROLES = ['cut', 'op', 'info', 'drop'];
+  // files: [{info, ans}] whose layers are set together. A table: layer, number of lines, choice
+  function layerBox(files) {
+    const by = new Map();
+    for (const f of files) for (const l of f.info.build(f.ans).layers || []) {
+      const g = by.get(l.layer) || { n: 0, guess: l.guess, roles: new Set(), files: [] };
+      g.n += l.n; g.roles.add(l.role); g.files.push([f, l.guess]); by.set(l.layer, g);
+    }
+    if (by.size < 2) return null;
+    const box = document.createElement('div'); box.className = 'io-layers';
+    const h = document.createElement('b'); h.textContent = T('io.layers'); box.appendChild(h);
+    const p = document.createElement('p'); p.className = 'io-hint'; p.textContent = T('io.layers.hint'); box.appendChild(p);
+    for (const [layer, g] of by) {
+      const row = document.createElement('label'), name = document.createElement('span'), n = document.createElement('small'), s = document.createElement('select');
+      name.textContent = layer || T('io.layers.none'); name.title = name.textContent; n.textContent = g.n;
+      if (g.roles.size > 1) s.add(new Option('…', '', true, true));
+      for (const k of ROLES) s.add(new Option(T('io.role.' + k), k, false, g.roles.size === 1 && g.roles.has(k)));
+      s.addEventListener('change', () => {
+        if (!s.value) return;
+        for (const [f, guess] of g.files) { const r = Object.assign({}, f.ans.roles); if (s.value === guess) delete r[layer]; else r[layer] = s.value; f.ans.roles = r; }
+        sizeOf(); render();
+      });
+      row.append(name, n, s); box.appendChild(row);
+    }
+    return box;
+  }
+
+  // ---- the jobs the files go to, each with its sheets and spacing ----
+  // cur.sets: split + job name -> {sheets: null (as they are) | [{w, h, qty}], spacing, margin, rotations}
+  function jobsNow() {
+    const sp = cur.many.splits.find((s) => s.id === cur.split), by = new Map();
+    cur.files.forEach((f, i) => { const n = sp && sp.names ? sp.names[i] : null; if (!by.has(n)) by.set(n, []); by.get(n).push(f); });
+    return [...by].map(([name, files]) => {
+      const key = JSON.stringify([cur.split, name]);
+      if (!cur.sets.has(key)) cur.sets.set(key, Object.assign({ sheets: null }, cur.many.settings));
+      return { name, files, key, set: cur.sets.get(key) };
+    });
+  }
+  const drawnSheets = (j) => j.files.filter((f) => f.info.build(f.ans).sheet).length;
+  const sheetsFor = (j) => (j.set.sheets || (cur.many.untouched && drawnSheets(j) ? [] : cur.many.sheets || [])).map((s) => Object.assign({}, s));
+  function numField(label, value, min, put, plain) {
+    const U = root.Units, l = document.createElement('label'), t = document.createElement('span'), i = document.createElement('input');
+    t.textContent = label; i.type = 'text'; i.inputMode = 'decimal'; i.value = plain ? value : U.inp(value, 2);
+    i.addEventListener('input', () => { const s = i.value.replace(',', '.'), v = plain ? parseInt(s, 10) : U.parse(s), ok = v >= min; i.classList.toggle('bad', !ok); i.setAttribute('aria-invalid', !ok); if (ok) put(v); });
+    l.append(t, i);
+    return l;
+  }
+  function jobCard(j, many) {
+    const d = document.createElement('details'), sum = document.createElement('summary'), U = root.Units, u = U.label(), set = j.set;
+    d.className = 'io-job'; d.open = cur.openJobs.has(j.key);
+    d.addEventListener('toggle', () => { if (cur) { if (d.open) cur.openJobs.add(j.key); else cur.openJobs.delete(j.key); } });
+    const pieces = j.files.reduce((n, f) => n + f.pieces, 0), b = document.createElement('b'), about = document.createElement('small');
+    b.textContent = j.name || T('io.job.setup');
+    const drawn = drawnSheets(j), line = () => {
+      const n = sheetsFor(j), bits = n.map((s) => `${s.qty} × ${U.size(s.w, s.h, { digits: U.isInch() ? 2 : 0 })}`);
+      if (drawn) bits.unshift(T('io.job.drawn', { n: drawn }));
+      about.textContent = [`${T('io.files', { n: j.files.length })}, ${T('io.sum.pieces', { n: pieces })}`, bits.join(' + ') || T('io.job.noSheets'), T('io.job.gap', { v: U.fmtU(set.spacing, { digits: U.isInch() ? 3 : 1 }) })].join(' · ');
+      about.classList.toggle('bad', !bits.length);
+    };
+    line();
+    sum.append(b, about); d.appendChild(sum);
+    const box = document.createElement('div'); box.className = 'io-jobset';
+    const h = document.createElement('b'); h.textContent = T('nav.sheets'); box.appendChild(h);
+    if (drawn) { const p = document.createElement('p'); p.className = 'io-hint'; p.textContent = T('io.job.drawn.hint', { n: drawn }); box.appendChild(p); }
+    const mine = () => { if (!set.sheets) set.sheets = sheetsFor(j); return set.sheets; };
+    sheetsFor(j).forEach((s, i) => {
+      const row = document.createElement('div'); row.className = 'io-sheetrow';
+      row.append(numField(T('io.job.w', { u }), s.w, 1, (v) => { mine()[i].w = v; line(); }), numField(T('io.job.h', { u }), s.h, 1, (v) => { mine()[i].h = v; line(); }), numField(T('io.job.qty'), s.qty, 1, (v) => { mine()[i].qty = v; line(); }, true));
+      const x = document.createElement('button'); x.type = 'button'; x.className = 'ghost small'; x.textContent = '×'; x.title = T('io.job.del'); x.setAttribute('aria-label', x.title);
+      x.addEventListener('click', () => { mine().splice(i, 1); render(); });
+      row.appendChild(x); box.appendChild(row);
+    });
+    const add = document.createElement('button'); add.type = 'button'; add.className = 'ghost small'; add.textContent = T('io.job.add');
+    add.addEventListener('click', () => { const l = mine(), last = l[l.length - 1] || (cur.many.sheets || [])[0] || { w: 1000, h: 500 }; l.push({ w: last.w, h: last.h, qty: 1 }); render(); });
+    box.appendChild(add);
+    const row = document.createElement('div'); row.className = 'io-sheetrow';
+    row.append(numField(T('io.job.spacing', { u }), set.spacing, 0, (v) => { set.spacing = v; line(); }), numField(T('io.job.margin', { u }), set.margin, 0, (v) => { set.margin = v; }), numField(T('io.job.rot'), set.rotations, 1, (v) => { set.rotations = Math.min(360, v); }, true));
+    box.appendChild(row);
+    if (many) {
+      const all = document.createElement('button'); all.type = 'button'; all.className = 'link'; all.textContent = T('io.job.all');
+      all.addEventListener('click', () => { for (const o of jobsNow()) if (o.set !== set) Object.assign(o.set, { spacing: set.spacing, margin: set.margin, rotations: set.rotations, sheets: set.sheets && set.sheets.map((s) => Object.assign({}, s)) }); render(); });
+      box.appendChild(all);
+    }
+    const lb = layerBox(j.files);
+    if (lb) box.appendChild(lb);
+    d.appendChild(box);
+    return d;
+  }
+
   // ---- several files ----
-  const result = () => (cur.many ? { answers: cur.files.map((f) => Object.assign({}, f.ans)), split: cur.split } : Object.assign({}, cur.ans));
+  const result = () => (cur.many ? { answers: cur.files.map((f) => Object.assign({}, f.ans)), split: cur.split, jobs: jobsNow().map((j) => ({ name: j.name, sheets: sheetsFor(j), spacing: j.set.spacing, margin: j.set.margin, rotations: j.set.rotations })) } : Object.assign({}, cur.ans));
   function step(d) { if (cur && cur.many) show((cur.i + d + cur.files.length) % cur.files.length); }
   function show(i, redo) {
     const f = cur.files[i];
@@ -275,15 +373,11 @@
     const box = questionBox(T('io.q.jobs'), T('io.hint.jobs'));
     const count = (s) => (s.names ? new Set(s.names).size : 1);
     radioRow(box, cur.many.splits.map((s) => [s.id, T('io.q.jobs.' + s.id, { n: count(s) })]), cur.split, (v) => { cur.split = v; render(); });
-    const sp = cur.many.splits.find((s) => s.id === cur.split);
-    if (sp && sp.names) {
-      const by = new Map();
-      sp.names.forEach((n, i) => { const g = by.get(n) || { files: 0, pieces: 0 }; g.files++; g.pieces += cur.files[i].pieces; by.set(n, g); });
-      const ul = document.createElement('ul'); ul.className = 'io-joblist';
-      for (const [n, g] of by) { const li = document.createElement('li'), b = document.createElement('b'); b.textContent = n; li.append(b, ` · ${T('io.files', { n: g.files })} · ${T('io.sum.pieces', { n: g.pieces })}`); ul.appendChild(li); }
-      box.appendChild(ul);
-    }
+    const jobs = jobsNow(), at = dom.qs.parentNode.scrollTop;
+    if (!cur.openJobs) cur.openJobs = new Set(jobs.length < 2 ? [jobs[0].key] : []);
+    for (const j of jobs) box.appendChild(jobCard(j, jobs.length > 1));
     dom.jobs.appendChild(box);
+    dom.qs.parentNode.scrollTop = at;
     const all = document.createElement('div'); all.className = 'io-sum';
     all.textContent = T('io.total', { files: T('io.files', { n: cur.files.length }), pieces: T('io.sum.pieces', { n: total }) });
     dom.total.replaceChildren(all);
@@ -329,13 +423,15 @@
       radioRow(box, Q.opts.map(([v, label]) => [v, T(label)]), cur.ans[k], (v) => choose(k, v));
       dom.qs.appendChild(box);
     }
+    const lb = cur.many ? null : layerBox([{ info: cur.info, ans: cur.ans }]);
+    if (lb) { const n = dom.qs.querySelector('.io-none'); if (n) n.remove(); lb.classList.add('io-q'); dom.qs.appendChild(lb); }
     // summary
     const U = root.Units, pcs = res.parts.length;
     const bits = [T('io.sum.pieces', { n: pcs }) + (res.types !== pcs ? ` (${T('io.sum.diff', { n: res.types })})` : '')];
     if (res.sheet) bits.push(T('io.sum.sheet', { size: U.size(res.sheet.w, res.sheet.h, { digits: U.isInch() ? 2 : 0 }) }));
     if (cur.info.texts) bits.push(cur.ans.texts === 'info' ? T('io.sum.textsInfo', { n: cur.info.texts }) : T('io.sum.textsOut'));
     dom.sum.textContent = bits.join(' · ');
-    const ask = !!cur.many || qs.length > 0;
+    const ask = !!cur.many || qs.length > 0 || !!lb;
     dom.use.hidden = !ask;
     dom.foot.hidden = !ask;
     dom.cancel.textContent = ask ? T('io.cancel') : T('io.close');
@@ -368,7 +464,7 @@
     dom.back.hidden = false;
   }
   function openMany(many, cb) {
-    start({ many, cb, files: many.files.map((info) => ({ info, ans: Object.assign({}, info.initial || info.current) })), i: 0, scope: 'all', split: many.split, view: null, full: null, res: null });
+    start({ many, cb, files: many.files.map((info) => ({ info, ans: Object.assign({}, info.initial || info.current) })), sets: new Map(), openJobs: null, i: 0, scope: 'all', split: many.split, view: null, full: null, res: null });
     show(0);
     dom.use.focus({ preventScroll: true });
     dom.qs.parentNode.scrollTop = 0;

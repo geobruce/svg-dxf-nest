@@ -5,6 +5,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>SVG/DXF Nest: free browser nesting for laser, plasma and CNC</title>
 <meta name="description" content="Free true-shape nesting of SVG and DXF parts in your browser. Part spacing, sheet margins, rotations, part-in-part, multiple sheets, live progress.">
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#626d71">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
 <link rel="stylesheet" href="css/style.css">
 <link rel="stylesheet" href="css/ui.css">
 <link rel="stylesheet" href="css/mobile.css">
@@ -48,6 +51,10 @@
       <button id="btnMenuAdv" class="link sm-adv" type="button" data-i18n="menu.adv">Go to the advanced settings ↓</button></div>
       <div class="sm-group"><div class="sm-h" data-i18n="menu.history">Undo and redo</div>
       <div class="sm-row"><button id="btnUndo" class="ghost hist-btn" disabled title="Nothing to undo (Ctrl+Z)" aria-label="Undo" data-i18n-aria="hist.undo.aria"><span aria-hidden="true">↶</span> <span data-i18n="hist.undo.aria">Undo</span></button><button id="btnRedo" class="ghost hist-btn" disabled title="Nothing to redo (Ctrl+Y)" aria-label="Redo" data-i18n-aria="hist.redo.aria"><span aria-hidden="true">↷</span> <span data-i18n="hist.redo.aria">Redo</span></button></div></div>
+      <div class="sm-group" id="installGroup" hidden><div class="sm-h" data-i18n="app.h">App</div>
+      <button id="btnInstall" class="ghost" type="button" data-i18n="app.install" hidden>Install as an app</button>
+      <button id="btnUpdate" class="ghost" type="button" data-i18n="app.reload" hidden>New version: reload</button>
+      <p class="hint" id="installHint"></p></div>
       <div class="sm-group"><div class="sm-h" data-i18n="menu.help">Help</div>
       <button id="btnTour" class="ghost tour-help" type="button" title="Quick start tour" aria-label="Quick start tour" data-i18n-title="tour.help" data-i18n-aria="tour.help"><b aria-hidden="true">?</b> <span data-i18n="tour.help">Quick start tour</span></button></div>
       <div class="sm-group"><div class="sm-h" data-i18n="menu.debug">Bug report</div>
@@ -381,6 +388,7 @@
             <label class="check" title="Write the cut lines to the SVG / DXF export (layers CUT-REMNANT and CUT-SKELETON)" data-i18n-title="steps.export.cuts.title"><input id="exportCuts" type="checkbox"> <span data-i18n="steps.export.cuts">Include cut lines in exports</span></label>
             <label class="check" title="Write the no-cut zone outlines to the SVG / DXF export (layer KEEPOUT). Leave off if your laser would cut them." data-i18n-title="steps.export.keepouts.title"><input id="exportKeepouts" type="checkbox"> <span data-i18n="steps.export.keepouts">Include no-cut zone outlines in exports</span> <span class="muted" data-i18n="steps.export.keepouts.note">(layer KEEPOUT)</span></label>
             <label class="check" title="Write the texts kept from your drawings to the SVG / DXF export on their own layer INFO (grey). They are information only: switch that layer off on your laser." data-i18n-title="steps.export.texts.title"><input id="exportTexts" type="checkbox"> <span data-i18n="steps.export.texts">Include texts</span> <span class="muted" data-i18n="steps.export.texts.note">(layer INFO, not for cutting)</span></label>
+            <label class="check" title="Write the name of every part on it, on its own layer svg-dxf-nest-info-label. Information only: do not cut that layer." data-i18n-title="steps.export.labels.title"><input id="exportLabels" type="checkbox"> <span data-i18n="steps.export.labels">Part names on the parts (layer svg-dxf-nest-info-label)</span></label>
           </div>
         </div>
         <div class="psec">
@@ -468,5 +476,6 @@
 <script src="js/hand-place.js"></script>
 <script src="js/app.js"></script>
 <script src="js/tour.js"></script>
+<script src="js/install.js"></script>
 </body>
 </html>

@@ -7,6 +7,10 @@
  *  - a shape that sticks out over the edge of a bigger one drawn on another layer (a pocket the cutter runs out of)
  *    stays with that part as a cut line; on the same layer, or without layers, they are two parts
  *  - part.layers {outer, holes, extras}: the layer each line was drawn on (DXF), left out when there are none
+ *  - opts.roles ({layer: role}, see layerRoles): what the lines of a layer are. 'cut' = outlines and holes, as above;
+ *    'op' = work on a part (pocket, drill hole): never a part or a hole of its own, stays with the part it lies on, and other
+ *    parts keep their distance from it (cutOutline); 'info' = the same, but it does not count for the spacing
+ *    (extras[i].info); 'drop' = left out. Without opts.roles every layer is 'cut'
  *  - open lines (engraving, ...) travel with the part they are drawn on
  *  - opts.outerAsSheet: when there is exactly one outermost outline, it becomes result.sheet
  *    ({outer, origin, w, h, area, texts?}) and everything inside moves up one level (part outlines are
@@ -118,9 +122,38 @@
     return votes >= 2;
   }
 
+  /* The layers of a drawing with what their lines are: [{layer ('' = none), n (lines), role, guess}]. The role is guessed
+   * from the name, given ({layer: role}) goes first. */
+  const ROLES = ['cut', 'op', 'info', 'drop'];
+  const OP_NAME = /pocket|drill|bor(e|ing)(?![a-z])|counter.?(bore|sink)|groove|dado|rabbet|rebate|engrav|chamfer|v.?carve|(^|[^a-z])(boor|boren|boringen|kamer|groef|sponning|graveren|gravure|poche|per[cç]age|rainure|taladr\w*|cajera|ranura|tasche|bohr\w*|nut)(?![a-z])/i;
+  const INFO_NAME = /(^|[^a-z])(info\w*|texts?|tekst\w*|labels?|notes?|annot\w*|dims?|dimensions?|remarks?|comments?|title.?block|maten|maatvoering|cotes?|cotas?)(?![a-z])/i;
+  const layerKey = (l) => (l == null || l === '0' ? '' : String(l));
+  function layerRoles(contours, given) {
+    const by = new Map();
+    for (const c of contours) { const k = layerKey(c.layer); by.set(k, (by.get(k) || 0) + 1); }
+    const list = [...by].map(([layer, n]) => {
+      const guess = INFO_NAME.test(layer) ? 'info' : OP_NAME.test(layer) ? 'op' : 'cut';
+      return { layer, n, guess, role: guess };
+    });
+    if (list.length && !list.some((l) => l.guess === 'cut')) for (const l of list) l.role = l.guess = 'cut'; // (something must be the outline)
+    if (given) for (const l of list) if (Object.prototype.hasOwnProperty.call(given, l.layer) && ROLES.includes(given[l.layer])) l.role = given[l.layer];
+    return list;
+  }
+
   function buildParts(contours, opts) {
     opts = opts || {};
     const tol = opts.joinTolerance || 0.05;
+    const roleOf = (c) => (opts.roles && opts.roles[layerKey(c.layer)]) || 'cut';
+    const stays = []; // lines of 'op' and 'info' layers
+    if (opts.roles) {
+      for (const role of ['op', 'info']) {
+        const l = contours.filter((c) => roleOf(c) === role);
+        if (!l.length) continue;
+        const q = joinOpen(l, tol);
+        for (const c of q.closed.concat(q.open)) stays.push({ pts: c.closed ? dedupeRing(c.pts) : c.pts, closed: !!c.closed, curve: c.curve || null, layer: c.layer, info: role === 'info' });
+      }
+      contours = contours.filter((c) => roleOf(c) === 'cut');
+    }
     const j = joinOpen(contours, tol);
     const closed = j.closed.map((c) => ({ pts: dedupeRing(c.pts), curve: c.curve || null, layer: c.layer })).filter((c) => c.pts.length >= 3);
     for (const c of closed) { c.area = Math.abs(Geo.area(c.pts)); c.bb = Geo.bbox(c.pts); }
@@ -190,6 +223,13 @@
       if (host) host = keep ? topOf(host) : host.depth % 2 === 1 ? host.parent : host;
       if (host) { const hp = parts[idx.get(host)]; hp.extras.push({ pts: o.pts, closed: false }); hp.cv.extras.push(o.curve || null); hp.ly.extras.push(o.layer); } else dropped++;
     }
+    for (const c of stays) {
+      const host = stayHost(c, tops);
+      if (!host) { if (!c.info) dropped++; continue; }
+      const hp = parts[idx.get(host)], e = { pts: c.pts, closed: c.closed };
+      if (c.info) e.info = true;
+      hp.extras.push(e); hp.cv.extras.push(c.curve); hp.ly.extras.push(c.layer);
+    }
     // texts (information only, never cut) go with the smallest part around their base point
     const looseTexts = [];
     if (opts.texts && opts.texts.length) {
@@ -207,7 +247,7 @@
       const sh = (pts) => pts.map((q) => [q[0] - bx, q[1] - by]);
       p.outer = sh(p.outer);
       p.holes = p.holes.map(sh);
-      p.extras = p.extras.map((e) => ({ pts: sh(e.pts), closed: e.closed }));
+      p.extras = p.extras.map((e) => (e.info ? { pts: sh(e.pts), closed: e.closed, info: true } : { pts: sh(e.pts), closed: e.closed }));
       // exact curves per ring (null = straight lines only), in part coordinates; left out when there are none
       const cv = p.cv;
       delete p.cv;
@@ -241,6 +281,61 @@
     }
     if (opts.texts) res.looseTexts = looseTexts;
     return res;
+  }
+
+  // The part a line of an 'op' or 'info' layer lies on: the outline that holds most of it (of equals the smallest)
+  function stayHost(c, tops) {
+    const b = Geo.bbox(c.pts), n = c.pts.length, probe = [[(b.minX + b.maxX) / 2, (b.minY + b.maxY) / 2]];
+    for (let i = 0; i < n - (c.closed ? 0 : 1); i++) { const p = c.pts[i], q = c.pts[(i + 1) % n]; for (const t of [0.02, 0.25, 0.5, 0.75, 0.98]) probe.push([p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t]); }
+    let host = null, most = 0;
+    for (const t of tops) {
+      if (b.minX > t.bb.maxX || b.maxX < t.bb.minX || b.minY > t.bb.maxY || b.maxY < t.bb.minY) continue;
+      let hits = probe.reduce((s, p) => s + (Geo.pointInPolygon(p, t.pts) ? 1 : 0), 0);
+      if (!hits && c.closed && t.pts.some((p) => Geo.pointInPolygon(p, c.pts))) hits = 0.5; // (work that covers the part)
+      if (hits > most || (hits && hits === most && t.area < host.area)) { most = hits; host = t; }
+    }
+    return host;
+  }
+
+  /* The outline other parts keep their distance from: the part's own, grown with the work that sticks out over its edge (a
+   * pocket the cutter runs out of) and with holes made smaller by work that reaches into them. Lines of 'info' layers do not
+   * count. p: {outer, holes, extras} -> rings [outer, ...holes]; the same arrays when nothing sticks out. */
+  const outlineOf = new WeakMap();
+  function cutOutline(p) {
+    const plain = () => [p.outer].concat(p.holes || []);
+    const work = (p.extras || []).filter((e) => !e.info && e.pts.length > 1);
+    const C = root.ClipperLib || (typeof require !== 'undefined' ? require('../lib/clipper.js') : null);
+    if (!work.length || !C) return plain();
+    const old = outlineOf.get(p.extras);
+    if (old && old.outer === p.outer && old.holes === p.holes) return old.rings;
+    const K = 1e4, path = (r) => r.map((q) => ({ X: Math.round(q[0] * K), Y: Math.round(q[1] * K) })), back = (r) => r.map((q) => [q.X / K, q.Y / K]);
+    const NZ = C.PolyFillType.pftNonZero, up = (r) => (C.Clipper.Orientation(r) ? r : r.slice().reverse());
+    const op = (type, subj, clip) => { const c = new C.Clipper(), out = new C.Paths(); c.AddPaths(subj, C.PolyType.ptSubject, true); if (clip.length) c.AddPaths(clip, C.PolyType.ptClip, true); c.Execute(type, out, NZ, NZ); return out; };
+    const areaOf = (l) => l.reduce((s, r) => s + C.Clipper.Area(r), 0) / (K * K);
+    const outer = [up(path(p.outer))], holes = (p.holes || []).map((h) => [up(path(h))]), grow = [], bite = holes.map(() => []);
+    for (const e of work) {
+      let shape;
+      if (e.closed && e.pts.length > 2) shape = [up(path(e.pts))];
+      else { const o = new C.ClipperOffset(), out = new C.Paths(); o.AddPath(path(e.pts), C.JoinType.jtMiter, C.EndType.etOpenButt); o.Execute(out, 0.01 * K); shape = out; } // (an open line: a very thin strip)
+      // drawn on the edge itself is not over it: at least a twentieth of a mm along a tenth of its length, for a line 1 mm
+      let run = 0; for (let i = 1; i < e.pts.length; i++) run += Math.hypot(e.pts[i][0] - e.pts[i - 1][0], e.pts[i][1] - e.pts[i - 1][1]);
+      const least = e.closed ? 0.005 * run : 0.02;
+      if (areaOf(op(C.ClipType.ctDifference, shape, outer)) > least) grow.push(...shape);
+      holes.forEach((h, i) => { if (areaOf(op(C.ClipType.ctIntersection, shape, h)) > least) bite[i].push(...shape); });
+    }
+    let rings;
+    if (!grow.length && !bite.some((b) => b.length)) rings = plain();
+    else {
+      const all = grow.length ? op(C.ClipType.ctUnion, outer.concat(grow), []) : outer;
+      const big = all.reduce((a, b) => (C.Clipper.Area(b) > C.Clipper.Area(a) ? b : a));
+      rings = [grow.length ? back(big) : p.outer];
+      (p.holes || []).forEach((h, i) => {
+        if (!bite[i].length) rings.push(h);
+        else for (const q of op(C.ClipType.ctDifference, holes[i], bite[i])) if (C.Clipper.Area(q) > K * K) rings.push(back(q));
+      });
+    }
+    outlineOf.set(p.extras, { outer: p.outer, holes: p.holes, rings });
+    return rings;
   }
 
   // Shapes that cross the edge of a bigger outline on another layer: [{c, host}], with whatever lies inside them.
@@ -446,6 +541,6 @@
     });
   }
 
-  root.Shapes = { usefulHoles, buildParts, joinOpen, mergeIdentical, classify, signature, dedupeRing, isRect };
+  root.Shapes = { usefulHoles, buildParts, layerRoles, cutOutline, joinOpen, mergeIdentical, classify, signature, dedupeRing, isRect };
   if (typeof module !== 'undefined' && module.exports) module.exports = root.Shapes;
 })(typeof self !== 'undefined' ? self : globalThis);

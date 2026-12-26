@@ -1,0 +1,16 @@
+{
+  "name": "SVG/DXF Nest",
+  "short_name": "Nest",
+  "description": "Nest SVG and DXF parts on sheets for laser, plasma and CNC. Everything stays on your own device.",
+  "id": "./",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#f4ede1",
+  "theme_color": "#626d71",
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "icons/maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

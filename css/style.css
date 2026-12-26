@@ -281,6 +281,27 @@ main { flex: 1; position: relative; overflow: hidden; container: stage / inline-
 .io-shape { stroke: #333; stroke-width: .6; vector-effect: non-scaling-stroke; }
 .io-part:hover .io-shape { stroke: #111; stroke-width: 2; }
 .io-extra { fill: none; stroke: #333; stroke-width: .6; vector-effect: non-scaling-stroke; }
+/* information only: no part in the spacing */
+.io-extra.info { stroke: #6b7280; stroke-dasharray: 3 3; }
+.io-job { border: 1px solid var(--line); border-radius: 8px; background: #fff; margin-top: 6px; }
+.io-job summary { cursor: pointer; padding: 8px 10px; display: flex; flex-direction: column; gap: 2px; list-style: none; position: relative; padding-right: 30px; }
+.io-job summary::-webkit-details-marker { display: none; }
+.io-job summary::after { content: '▾'; position: absolute; right: 12px; top: 8px; color: var(--muted); }
+.io-job[open] summary::after { content: '▴'; }
+.io-job summary b { overflow-wrap: anywhere; }
+.io-job summary small { color: var(--muted); font-size: 12px; }
+.io-job summary small.bad { color: var(--bad, #b91c1c); }
+.io-jobset { display: flex; flex-direction: column; gap: 7px; padding: 2px 10px 10px; align-items: flex-start; }
+.io-sheetrow { display: flex; gap: 6px; align-items: flex-end; width: 100%; }
+.io-sheetrow label { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0; font-size: 12px; color: var(--muted); }
+.io-sheetrow input { width: 100%; min-width: 0; box-sizing: border-box; padding: 6px 8px; font: inherit; font-size: 14px; color: var(--ink, #1f2933); background: #fff; border: 1px solid var(--line); border-radius: 7px; }
+.io-layers select { width: 100%; min-width: 0; }
+.io-job .link { align-self: flex-start; text-align: left; }
+.io-sheetrow input.bad { border-color: var(--bad, #b91c1c); }
+.io-layers { display: flex; flex-direction: column; gap: 5px; width: 100%; box-sizing: border-box; }
+.io-layers label { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(130px, 60%); gap: 6px; align-items: center; font-size: 12.5px; }
+.io-layers label span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.io-layers label small { color: var(--muted); }
 .io-text { fill: #555; font-family: system-ui, sans-serif; pointer-events: none; }
 .io-text.loose { fill: #9aa3ad; }
 .io-q { display: flex; flex-direction: column; gap: 4px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; }

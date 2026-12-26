@@ -25,8 +25,63 @@
     return { x: p[0] + pl.x + ox, y: p[1] + pl.y, h: t.h, rot: rot + (pl.angle || 0), str: t.str, anchor };
   }
 
+  /* The name of a part, written where there is most room on it (layer LABELS). The largest text of at most 10 mm that keeps
+   * clear of every line of the part, along or across it; a name that would get smaller than 2 mm becomes its number ("#3").
+   * -> {str, h, c: centre, rot} in part coordinates, or null */
+  const LABELS = 'svg-dxf-nest-info-label', labelOf = new WeakMap();
+  function labelFor(part, t) {
+    if (!part.outer || !part.extras) return null;
+    const old = labelOf.get(part.outer);
+    if (old && old.name === part.name) return old.label;
+    const segs = [], add = (r, closed) => { for (let i = closed ? 0 : 1; i < r.length; i++) segs.push([r[(i + r.length - 1) % r.length], r[i]]); };
+    add(part.outer, true); (part.holes || []).forEach((h) => add(h, true)); part.extras.forEach((e) => add(e.pts, e.closed));
+    const b = Geo.bbox(part.outer), N = 16, spots = [];
+    for (let i = 0; i <= N; i++) for (let j = 0; j <= N; j++) {
+      const p = [b.minX + (b.maxX - b.minX) * (i + 0.5) / (N + 1), b.minY + (b.maxY - b.minY) * (j + 0.5) / (N + 1)];
+      if (Geo.pointInPolygon(p, part.outer) && !(part.holes || []).some((h) => Geo.pointInPolygon(p, h))) spots.push(p);
+    }
+    const mid = [(b.minX + b.maxX) / 2, (b.minY + b.maxY) / 2];
+    spots.sort((p, q) => Geo.dist2(p, mid) - Geo.dist2(q, mid)); // of equals the one nearest to the middle
+    const hits = (p, w, h) => segs.some(([a, c]) => { // does the line run through the box around p?
+      let t0 = 0, t1 = 1;
+      for (let k = 0; k < 2; k++) {
+        const o = a[k] - p[k], d = c[k] - a[k], r = k ? h : w;
+        if (Math.abs(d) < 1e-12) { if (Math.abs(o) > r) return false; continue; }
+        const u = (-r - o) / d, v = (r - o) / d;
+        t0 = Math.max(t0, Math.min(u, v)); t1 = Math.min(t1, Math.max(u, v));
+        if (t0 > t1) return false;
+      }
+      return true;
+    });
+    const fit = (str) => {
+      let best = null;
+      const w = 0.36 * Math.max(1, str.length) + 0.3, h = 0.75; // half the box per mm of text height
+      for (const p of spots) for (const rot of [0, 90]) {
+        const free = (z) => !hits(p, (rot ? h : w) * z, (rot ? w : h) * z);
+        let lo = best ? best.h * 1.02 : 0.5, hi = 10;
+        if (lo > hi || !free(lo)) continue;
+        if (free(hi)) lo = hi; else for (let k = 0; k < 8; k++) { const m = (lo + hi) / 2; if (free(m)) lo = m; else hi = m; }
+        best = { str, h: Math.round(lo * 100) / 100, c: p, rot };
+        if (best.h >= 10) return best;
+      }
+      return best;
+    };
+    const name = String(part.name || '').trim(), num = (name.match(/#[\w.]+$/) || ['#' + (t + 1)])[0];
+    let label = name ? fit(name) : null;
+    if (!label || label.h < 2) label = fit(num) || label;
+    labelOf.set(part.outer, { name: part.name, label });
+    return label;
+  }
+  function placeLabel(l, pl, ox) { // never upside down
+    const c = Geo.rotatePts([[pl.flip ? -l.c[0] : l.c[0], l.c[1]]], pl.angle || 0)[0];
+    let rot = (((l.rot + (pl.angle || 0)) % 360) + 360) % 360;
+    if (rot > 90.01 && rot <= 270.01) rot = (rot + 180) % 360;
+    const d = Geo.rotatePts([[0, 0.35 * l.h]], rot)[0];
+    return { x: c[0] + pl.x + ox + d[0], y: c[1] + pl.y + d[1], h: l.h, rot, str: l.str, anchor: 'middle' };
+  }
+
   function collect(layout, lookup, opts) {
-    const out = { sheets: [], parts: [], keepouts: [], remnant: [], skeleton: [], texts: [] };
+    const out = { sheets: [], parts: [], keepouts: [], remnant: [], skeleton: [], texts: [], labels: [] };
     const withTexts = opts.texts !== false;
     let ox = 0;
     const gap = opts.gap;
@@ -59,6 +114,8 @@
         }
         out.parts.push(rec);
         if (withTexts) for (const t of part.texts || []) out.texts.push(placeText(t, pl, ox));
+        const label = opts.labels && labelFor(part, pl.t);
+        if (label) out.labels.push(placeLabel(label, pl, ox));
       }
       ox += sheet.w + gap;
     });
@@ -116,10 +173,11 @@
         p.extras.map((e, i) => `<path d="${extra(e, i)}"/>`).join('') + `</g>`);
     }
     L.push(`</g>`);
-    if (g.texts.length) {
+    for (const [id, list, color] of [['INFO', g.texts, '#888'], [LABELS, g.labels, '#2563eb']]) {
+      if (!list.length) continue;
       // information only, never cut
-      L.push(`<g id="INFO" fill="#888" stroke="none" font-family="sans-serif">`);
-      for (const t of g.texts) {
+      L.push(`<g id="${id}" fill="${color}" stroke="none" font-family="sans-serif">`);
+      for (const t of list) {
         L.push(`<text transform="translate(${f(t.x)} ${f(t.y)})${t.rot ? ` rotate(${Math.round(t.rot * 1000) / 1000})` : ''}" font-size="${f(t.h)}"${t.anchor !== 'start' ? ` text-anchor="${t.anchor}"` : ''}>${escXML(t.str)}</text>`);
       }
       L.push(`</g>`);
@@ -142,13 +200,13 @@
     const ang = (deg) => { let a = deg % 360; if (a < 0) a += 360; return num(a, 1e6); };
 
     // ---- tables ----
-    const LAYERS = [['0', 7], ['SHEETS', 8], ['PARTS', 7], ['KEEPOUT', 1], ['CUT-REMNANT', 3], ['CUT-SKELETON', 4], ['INFO', 8]];
+    const LAYERS = [['0', 7], ['SHEETS', 8], ['PARTS', 7], ['KEEPOUT', 1], ['CUT-REMNANT', 3], ['CUT-SKELETON', 4], ['INFO', 8], [LABELS, 5]];
     // the drawing's own layers: names compared without case, characters DXF does not allow replaced
     const known = new Map(LAYERS.map(([n]) => [n.toUpperCase(), n])), COLORS = [1, 5, 3, 6, 30, 4, 2, 140, 200, 94];
     const layerName = (n) => {
       if (!n) return 'PARTS';
       const s = String(n).replace(/[<>\/\\":;?*|=,`\x00-\x1f]/g, '_').slice(0, 200), k = s.toUpperCase();
-      if (!known.has(k)) { known.set(k, dxfStr(s)); LAYERS.push([dxfStr(s), COLORS[(known.size - 8) % COLORS.length]]); }
+      if (!known.has(k)) { known.set(k, dxfStr(s)); LAYERS.push([dxfStr(s), COLORS[(known.size - 9) % COLORS.length]]); }
       return known.get(k);
     };
     for (const p of g.parts) if (p.layers) { p.layers.closed.forEach(layerName); p.layers.extras.forEach(layerName); }
@@ -232,10 +290,10 @@
       p.extras.forEach((e, i) => { const l = layerName(ly.extras[i]); if (cv && cv.extras[i]) curve(Curves.withClosed(cv.extras[i], e.closed), l); else poly(e.pts, e.closed, l); });
     }
     // texts on layer INFO (information only). DXF is y up, so the screen angle changes sign.
-    for (const t of g.texts) {
+    for (const [layer, t] of g.texts.map((x) => ['INFO', x]).concat(g.labels.map((x) => [LABELS, x]))) {
       let a = -t.rot % 360; if (a < 0) a += 360;
       const p = [t.x, Y(t.y)];
-      ent('TEXT', 'INFO', 'AcDbText'); xy(10, p); w(40, f(t.h)); w(1, dxfStr(t.str));
+      ent('TEXT', layer, 'AcDbText'); xy(10, p); w(40, f(t.h)); w(1, dxfStr(t.str));
       if (a) w(50, Math.round(a * 1000) / 1000);
       if (t.anchor !== 'start') { w(72, t.anchor === 'end' ? 2 : 1); xy(11, p); }
       w(100, 'AcDbText');
@@ -258,5 +316,5 @@
     return o.concat(body).join('\n') + '\n';
   }
 
-  root.Exporter = { toSVG, toDXF };
+  root.Exporter = { toSVG, toDXF, labelFor, LABELS };
 })(typeof self !== 'undefined' ? self : globalThis);

@@ -313,3 +313,11 @@ Design: DESIGN-JOBS-AND-SHEETS.md. The engine is unchanged.
 - First choice in step 3: one A4 (or A3, Letter) flat on the piece. `findPaper` looks for bright patches inside the outline that nearly fill their hull, then `findCard` with the paper size finds the sides; if it finds nothing: tap the paper, or drag the corners. `solveCards` and `fitCards` take the reference size as last argument (default: bank card).
 - One sheet is enough for the angle and the scale. The warning `paperfar` appears when the estimated error is over 2%: add a distance or a second sheet.
 - Only tested on made-up photos (test/photo-sheet.test.js, and one 1000 x 700 mm L-shape in the browser: 1000.4 x 700.2 mm). Real photos with paper still have to be tried; white paper on a white piece is the likely weak spot.
+
+## Layers, job setup, part names, app (2026-12-26)
+- `Shapes.layerRoles` guesses a role per layer name ('cut' | 'op' | 'info' | 'drop'); `src.opts.roles` holds only what the user changed. Lines of 'op' and 'info' layers are never outlines or holes: they become extras of the part they lie on (`extras[i].info`). Before this, a pocket inside a part counted as a hole and small parts could be nested in it.
+- `Shapes.cutOutline(part)` = the outline for spacing: part + work over its edge, holes minus work in them. Used in buildJob (types[].rings) and in cutlines.js. The item keeps its drawn outline, area and size. Kitchen files: 40 of 152 parts have a pocket over the edge.
+- SVG files have no layers yet (import-svg.js does not read Inkscape layers or stroke colours).
+- Import dialog: `many.sheets / settings` in, `jobs: [{name, sheets, spacing, margin, rotations}]` out, applied by setUpJob in app.js.
+- App: sw.js (network first, copy as fallback; no version number to keep), js/install.js, manifest.webmanifest. Off on localhost unless `?app=1`. Check: `node tools/app-check.js`.
+- Shared cut lines (planned): gap = cutter diameter exactly; shared line in the middle of the gap on its own layer, to be cut on the line without compensation; the other edges stay part outlines with compensation. Needs the cutter diameter, straight parallel edges, tabs, and no pocket over a shared edge.

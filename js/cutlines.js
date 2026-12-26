@@ -28,7 +28,7 @@
         const m = pl.flip ? pts.map((p) => [-p[0], p[1]]) : pts;
         return Geo.rotatePts(m, pl.angle || 0).map((p) => [p[0] + pl.x, p[1] + pl.y]);
       };
-      out.push({ t: pl.t, rings: [part.outer].concat(part.holes || []).map(tf) });
+      out.push({ t: pl.t, rings: (root.Shapes && root.Shapes.cutOutline ? root.Shapes.cutOutline(part) : [part.outer].concat(part.holes || [])).map(tf) });
     }
     return out;
   }

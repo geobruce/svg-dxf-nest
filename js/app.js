@@ -15,7 +15,7 @@
     spacing: 2, margin: 2, rotations: 4, freeRotation: false, placement: 'auto', trueShape: true, partInPart: true, allRotations: false,
     workers: Allocator.defaultWorkers(cores, navigator.deviceMemory, matchMedia('(pointer: coarse)').matches), population: 10, mutation: 10, tolerance: 0.3, svgUnits: '0.2645833333',
     merge: true, live: true, fillAngles: true, snug: false, sets: true, sepHoles: false, sepSmartSwap: false, sepFine: false, sepSets: false, sepGoal: false, geometrySeed: false, globalRepair: false, progressive: false, clipper2: false, shareNfp: false, persistentRepair: false, sheetFill: true, debugMode: false, fillHoles: true, preRotate: true, seedDrawn: false, patterns: true, sparrow: true, largestFirst: false, edgeAlign: true, edgeMatch: false, allowMirror: false,
-    cutMode: 'off', cutGap: 2, skelGrid: 0, skelMax: 0, skelGap: 1, skelThin: false, thinTarget: 150, exportKeepouts: false, exportCuts: true, exportTexts: true,
+    cutMode: 'off', cutGap: 2, skelGrid: 0, skelMax: 0, skelGap: 1, skelThin: false, thinTarget: 150, exportKeepouts: false, exportCuts: true, exportTexts: true, exportLabels: true,
     units: 'mm', exportInches: false,
     offcutMin: 250, // both sides of a leftover must be at least this long to count as an offcut
     keepoutGap: null, // clearance between parts and no-cut zones; null = auto: max(part spacing, edge margin)
@@ -50,7 +50,7 @@
 
   // ---------- settings UI ----------
   const CUT_FIELDS = ['cutMode', 'cutGap', 'skelGrid', 'skelMax', 'skelGap', 'skelThin', 'thinTarget'];
-  const OUTPUT_FIELDS = ['exportKeepouts', 'exportCuts', 'exportInches', 'exportTexts'];
+  const OUTPUT_FIELDS = ['exportKeepouts', 'exportCuts', 'exportInches', 'exportTexts', 'exportLabels'];
   // length settings are stored in mm; the value is the input step in mm
   const LEN_FIELDS = { spacing: 0.1, margin: 0.1, keepoutGap: 0.1, offcutMin: 10, tolerance: 0.05, cutGap: 0.5, skelGrid: 5, skelMax: 5, skelGap: 0.5, thinTarget: 5 };
   const OPTIONAL_LEN = ['keepoutGap']; // blank = automatic
@@ -188,17 +188,21 @@
   const baseName = (name) => name.replace(/\.(svg|dxf|nsp)$/i, '');
   const textCount = (raw) => (raw.texts && raw.texts.length ? (raw.report && raw.report.texts) || raw.texts.length : 0);
   const defaultOpts = (raw) => ({ nested: 'separate', outerAsSheet: false, texts: textCount(raw) ? 'info' : 'drop' });
-  const sameOpts = (a, b) => a.nested === b.nested && !!a.outerAsSheet === !!b.outerAsSheet && a.texts === b.texts;
+  const sameOpts = (a, b) => a.nested === b.nested && !!a.outerAsSheet === !!b.outerAsSheet && a.texts === b.texts && rolesKey(a) === rolesKey(b);
+  // roles: what the lines of a layer are ({layer: 'cut' | 'op' | 'info' | 'drop'}), only where the user chose it (Shapes.layerRoles)
+  const rolesKey = (o) => JSON.stringify(Object.entries((o && o.roles) || {}).sort((x, y) => (x[0] < y[0] ? -1 : 1)));
   // other answers for a file: a sheet that was removed stays away as long as the outline is still "the sheet"
-  const newOpts = (ans, old) => Object.assign({ nested: ans.nested, outerAsSheet: ans.outerAsSheet, texts: ans.texts }, old.noSheet && ans.outerAsSheet ? { noSheet: true } : {});
+  const newOpts = (ans, old) => Object.assign({ nested: ans.nested, outerAsSheet: ans.outerAsSheet, texts: ans.texts }, old.noSheet && ans.outerAsSheet ? { noSheet: true } : {}, ans.roles && Object.keys(ans.roles).length ? { roles: Object.assign({}, ans.roles) } : {});
   // nested: 'separate' (shapes inside holes are their own parts) | 'keep' (each outline stays whole)
   // outerAsSheet: the one outline around everything becomes a shape sheet; texts: 'info' keeps them on the parts
   function interpret(raw, opts) {
-    const r = Shapes.buildParts(raw.contours, { joinTolerance: 0.05, nested: opts.nested || 'separate', outerAsSheet: !!opts.outerAsSheet, texts: opts.texts === 'info' ? raw.texts : null });
+    const layers = Shapes.layerRoles(raw.contours, opts.roles);
+    const r = Shapes.buildParts(raw.contours, { roles: Object.fromEntries(layers.map((l) => [l.layer, l.role])), joinTolerance: 0.05, nested: opts.nested || 'separate', outerAsSheet: !!opts.outerAsSheet, texts: opts.texts === 'info' ? raw.texts : null });
     // part type of every piece, as mergeIdentical groups them (first appearance; mirror images apart)
     const cls = settings.merge ? Shapes.classify(r.parts) : null;
     r.parts.forEach((p, i) => { p.ti = cls ? cls[i].k : i; });
     r.types = cls ? new Set(cls.map((c) => c.k)).size : r.parts.length;
+    r.layers = layers;
     return r;
   }
   function partsFromRaw(raw, opts) {
@@ -208,7 +212,7 @@
     return { parts, dropped: r.droppedOpen, nestInfo: r.nested, sheet: (!opts.noSheet && r.sheet) || null };
   }
   // questions the options dialog would ask for this file
-  const hasQuestions = (src) => !!(src.nestInfo && (src.nestInfo.single || src.nestInfo.inHoles)) || textCount(src.raw) > 0;
+  const hasQuestions = (src) => !!(src.nestInfo && (src.nestInfo.single || src.nestInfo.inHoles)) || textCount(src.raw) > 0 || Shapes.layerRoles(src.raw.contours).length > 1;
 
   // what the options dialog needs to know about one file
   function optionsInfo(src, isSheet) {
@@ -219,7 +223,7 @@
     const base = baseName(src.name);
     return {
       name: src.name, current: src.opts, initial, texts: textCount(src.raw),
-      build: (o) => { if (of !== src.raw) { cache = new Map(); of = src.raw; } const k = [o.nested, !!o.outerAsSheet, o.texts].join('|'); if (!cache.has(k)) cache.set(k, interpret(src.raw, o)); return cache.get(k); },
+      build: (o) => { if (of !== src.raw) { cache = new Map(); of = src.raw; } const k = [o.nested, !!o.outerAsSheet, o.texts, rolesKey(o)].join('|'); if (!cache.has(k)) cache.set(k, interpret(src.raw, o)); return cache.get(k); },
       color: (ti) => colorFor(src.colorBase + ti),
       partName: (ti, types) => (types > 1 ? `${base} #${ti + 1}` : base),
     };
@@ -251,6 +255,8 @@
     const size = sheetOf(srcs[0]), allSheets = !!size && srcs.every((s) => sheetOf(s) === size);
     ImportOptions.openMany({
       splits, split: splits[0].id,
+      sheets: rectSheets.filter((x) => !x.shape).map((x) => ({ w: x.w, h: x.h, qty: x.qty })), untouched: rectSheets.length === 1 && rectSheets[0].id === 'r1' && jeq(rectSheets[0], FIRST_SHEET),
+      settings: { spacing: +settings.spacing || 0, margin: +settings.margin || 0, rotations: settings.rotations | 0 },
       files: srcs.map((src) => Object.assign(optionsInfo(src, allSheets), {
         problems: () => ImportPanel.status(src).problems,
         check: (done) => ImportPanel.open(src, (s) => rebuildSource(s, null, true), done),
@@ -269,7 +275,9 @@
       // the drawings bring their own sheets: the example sheet the app starts with would only get in the way
       if (items.some((it) => it.srcSheet && ids.has(it.srcId)) && rectSheets.length === 1 && rectSheets[0].id === 'r1' && jeq(rectSheets[0], FIRST_SHEET)) rectSheets = [];
       const names = ans && (splits.find((s) => s.id === ans.split) || {}).names;
+      const firstId = (n) => { const i = srcs.findIndex((x, k) => live.includes(x) && (!names || names[k] === n)); return i < 0 ? null : srcs[i].id; };
       const made = names ? sortIntoJobs(srcs.map((s, i) => [s, names[i]]).filter(([s]) => live.includes(s))) : 0;
+      if (ans) for (const set of ans.jobs || []) setUpJob(firstId(set.name), set);
       renderLists(); updateSteps();
       commit(HL('hist.importOptsN', { n: srcs.length }));
       if (made > 1) toast(T('toast.jobSorted', { n: made }));
@@ -1357,9 +1365,10 @@
   });
   // Everything that decides what the search computes: parts (shape, quantity, orientation), sheets (size, quantity,
   // grain, no-cut zones) and the nesting settings. A paused search can only be resumed while this stays the same.
+  const workSig = (it) => (it.extras || []).map((e) => (e.info ? 'i' : 'w')).join('');
   function jobSig() {
     try {
-      const parts = items.filter((x) => !x.isSheet && x.qty > 0).map((it) => [it.id, it.qty, it.area, it.w, it.h, it.outer.length, it.holes.length, jobOrient(it, true), !!it.noFill]);
+      const parts = items.filter((x) => !x.isSheet && x.qty > 0).map((it) => [it.id, it.qty, it.area, it.w, it.h, it.outer.length, it.holes.length, workSig(it), jobOrient(it, true), !!it.noFill]);
       const shapes = items.filter((x) => x.isSheet && x.qty > 0).map((it) => [it.id, it.qty, it.area, it.w, it.h, it.grain == null ? null : it.grain, keepoutRings(it)]);
       const rects = rectSheets.filter((r) => r.qty > 0 && r.w > 0 && r.h > 0).map((r) => [r.w, r.h, r.qty, r.grain == null ? null : r.grain, keepoutRings(r)].concat(r.shape ? [r.shape.rings] : []));
       return JSON.stringify([parts, shapes, rects, jobCfg()]);
@@ -1380,8 +1389,9 @@
     const cfg = jobCfg();
     // gravity along the long side of the first sheet: a tall sheet packs to the top, a wide (or square) one to the left
     if (cfg.placement === 'auto') cfg.placement = sheetDefs[0].h > sheetDefs[0].w ? 'gravity-y' : 'gravity';
+    // a pocket that sticks out over the edge of a part takes part in the spacing (cutOutline);
     // holes in which no part fits only cost time: the engine gets those parts without them
-    const outlines = Shapes.usefulHoles(partItems.map((it) => [it.outer].concat(it.holes)), cfg.spacing, Math.max(...sheetDefs.map((s) => s.area)));
+    const outlines = Shapes.usefulHoles(partItems.map(Shapes.cutOutline), cfg.spacing, Math.max(...sheetDefs.map((s) => s.area)));
     const types = partItems.map((it, i) => { const t = { rings: outlines[i], area: it.area }; const o = jobOrient(it, opts && opts.noFit); if (o) t.orient = o; if (it.noFill) t.noFill = true; return t; });
     const sheets = sheetDefs.map((s) => { const o = { rings: s.rings, area: s.area, bbW: s.w, bbH: s.h }; if (s.grain != null) o.grain = s.grain; if (s.keepouts.length) o.keepouts = s.keepouts; return o; });
     const queue = [];
@@ -1659,7 +1669,7 @@
   const sameWork = (a, b) => a === b || (sigWork(a) != null && sigWork(a) === sigWork(b));
   const canResume = () => !run && !!paused && sameWork(paused.sig, jobSig());
   // the parts list alone (shape, quantity, per-part orientation), without anything that follows the settings
-  const partsSig = () => { try { return JSON.stringify(items.filter((x) => !x.isSheet && x.qty > 0).map((it) => [it.id, it.qty, it.area, it.w, it.h, it.outer.length, it.holes.length, normOrient(it), !!it.noFill])); } catch (e) { return null; } };
+  const partsSig = () => { try { return JSON.stringify(items.filter((x) => !x.isSheet && x.qty > 0).map((it) => [it.id, it.qty, it.area, it.w, it.h, it.outer.length, it.holes.length, workSig(it), normOrient(it), !!it.noFill])); } catch (e) { return null; } };
   // move a running or paused search onto the current sheets; false when that is not possible
   function rebaseSheets(r) {
     let job;
@@ -3085,7 +3095,7 @@
   }
   // export options: keepout outlines (layer KEEPOUT) and cut lines (layers CUT-REMNANT / CUT-SKELETON) are opt-in/opt-out in the Cut lines block
   function exportOpts(target) {
-    return { gap: GAP, keepouts: !!settings.exportKeepouts, overlays: settings.exportCuts && window.Cuts ? Cuts.overlays(ensureCuts(target)) : [], units: settings.exportInches ? 'in' : 'mm', texts: settings.exportTexts !== false };
+    return { gap: GAP, keepouts: !!settings.exportKeepouts, overlays: settings.exportCuts && window.Cuts ? Cuts.overlays(ensureCuts(target)) : [], units: settings.exportInches ? 'in' : 'mm', texts: settings.exportTexts !== false, labels: settings.exportLabels !== false };
   }
   $('btnSVG').addEventListener('click', () => { if (best) download('nested.svg', Exporter.toSVG(best.layout, best.lookup, exportOpts(best)), 'image/svg+xml'); });
   $('btnDXF').addEventListener('click', () => { if (best) download('nested.dxf', Exporter.toDXF(best.layout, best.lookup, exportOpts(best)), 'application/dxf'); });
@@ -3616,6 +3626,21 @@
     renderLists();
     commit(HL('hist.jobSplit'));
     toast(T('toast.jobSplit', { n: lists.length }));
+  }
+  // the sheets and spacing chosen in the import dialog for the job that holds file srcId now
+  function setUpJob(srcId, set) {
+    const has = (l) => l.some((it) => it.srcId === srcId), j = srcId == null ? null : has(items) ? activeJob : jobs.find((x) => x.live && has(x.live.items));
+    if (!j) return;
+    const here = j === activeJob, st = here ? settings : j.live.settings;
+    for (const k of ['spacing', 'margin', 'rotations']) if (set[k] != null) { st[k] = set[k]; if (here) showField(k); }
+    if (set.sheets) {
+      const old = here ? rectSheets : j.live.rect, rect = old.filter((x) => x.shape).concat(set.sheets.filter((x) => x.w > 0 && x.h > 0).map((x, i) => {
+        const same = old.find((y) => !y.shape && y.w === x.w && y.h === x.h); // (keeps its grain and no-cut zones)
+        return Object.assign({ grain: null, koMode: 'none' }, same, { id: 'r' + Date.now() + '-' + j.id + '-' + i, w: x.w, h: x.h, qty: x.qty });
+      }));
+      if (here) rectSheets = rect; else j.live.rect = rect;
+    }
+    if (!here) j.snap = snapOf(j.live);
   }
   // imported files go to the job of their name ([[source, job name]]): one that is there already, else a new one. When the
   // open job held nothing else, the first files stay in it. Returns the number of jobs used.
@@ -4728,7 +4753,7 @@
 
   window.NestApp = { jobs: () => jobs, openJob: (id) => openJob(jobs.find((j) => j.id === id)), newJob, splitJobs, moveItems, startBatch, get batch() { return batch; }, get activeJob() { return activeJob; }, sheets: () => rectSheets, addSheet: (r) => { rectSheets.push(Object.assign({ id: 'r' + Date.now(), qty: 1, grain: null, koMode: 'none' }, r)); renderLists(); commit(HL('hist.addSheet')); }, importText, start, stop: pause, pause, resume, newRun, undo, redo, commit, buildJob, jobSig,
     get best() { return best; }, get run() { return run; }, get paused() { return paused; }, get canResume() { return canResume(); },
-    history: () => ({ idx: hist.idx, labels: hist.stack.map((s) => s.label) }), items: () => items, renderLists, settings, Units,
+    toast, history: () => ({ idx: hist.idx, labels: hist.stack.map((s) => s.label) }), items: () => items, renderLists, settings, Units,
     // load an example by its EXAMPLES key (meccano, meccano50, crosses, parts, chair, puzzle, brackets, shelfKit, frames, gussets, slanted, chairLegs, jigsaw);
     // the promise resolves once the parts are in the list
     setSheets: (list) => { rectSheets = list.map((r, i) => Object.assign({ id: 'r' + (i + 1), qty: 1, grain: null, koMode: 'none' }, r)); renderLists(); },
