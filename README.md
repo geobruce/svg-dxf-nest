@@ -132,7 +132,7 @@ The bar at the top shows four steps: **Parts → Sheets → Nest → Export**. E
 ### Sheets
 - Any number of **rectangular sheets** with quantities, or pick from **standard sheet sizes** (metric and imperial wood sheets, common laser beds).
 - **Any imported shape can be a sheet** (offcuts, discs, sheets with holes or defects).
-- **Move parts by hand**: pause (or let the search end) and click a part in the nesting view: it sticks to the cursor. Hold Shift to insert it on that spot; the parts around it are pushed aside and you see it before you click. Click without Shift to put it in the queue of a sheet (the dotted zone below it): queued parts are fitted in with *Fit them in*, or by themselves when you resume. R turns the part, Esc puts it back. On a touch screen: tap the part, *Insert here*, tap the spot.
+- **Move parts by hand**: pause (or let the search end) and drag a part in the nesting view: the others move aside while you drag, and it stays where you let go. (Drag next to the parts, or with the middle mouse button, to move the view.) Or click a part: it sticks to the cursor. Hold Shift to insert it on that spot; the parts around it are pushed aside and you see it before you click. Click without Shift to put it in the queue of a sheet (the dotted zone below it): queued parts are fitted in with *Fit them in*, or by themselves when you resume. R turns the part, Esc puts it back. On a touch screen: tap the part, *Insert here*, tap the spot.
 - **No-cut zones** for clamps and fixtures per sheet: none, automatic (corner fixtures) or manual (draw rectangles in the sheet editor), with their own clearance.
 - **Grain direction** per sheet.
 

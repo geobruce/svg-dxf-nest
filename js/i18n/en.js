@@ -1015,6 +1015,7 @@ I18n.add('en', {
   "hist.handQueue.other": "{n} queued parts fitted in",
   "hand.zone": "Queue for sheet {sheet}",
   "hand.tip.shift": "Click a sheet or its dotted zone: into the queue of that sheet. Hold Shift: insert right here. R turns, Esc puts it back.",
+  "hand.tip.drag": "Let go: it stays here. The parts around it make room. Over a dotted zone: into the queue.",
   "hand.tip.insert": "Click: insert here. The parts around it make room.",
   "hand.tip.full": "Too tight here. Click to try longer; a part next to it may then go to another sheet.",
   "hand.tip.sheet": "It does not fit on this sheet like this.",

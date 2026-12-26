@@ -993,6 +993,7 @@ I18n.add('es', {
   "hist.handQueue.other": "{n} piezas en cola colocadas",
   "hand.zone": "Cola de la chapa {sheet}",
   "hand.tip.shift": "Haz clic en una chapa o en su zona de puntos: a la cola de esa chapa. Mantén Mayús: insertar aquí mismo. R gira, Esc la devuelve.",
+  "hand.tip.drag": "Suelta: se queda aquí. Las piezas de alrededor hacen sitio. Sobre una zona de puntos: a la cola.",
   "hand.tip.insert": "Clic: insertar aquí. Las piezas de alrededor hacen sitio.",
   "hand.tip.full": "Aquí está muy justo. Haz clic para probar más tiempo; una pieza vecina puede ir a otra chapa.",
   "hand.tip.sheet": "Así no cabe en esta chapa.",

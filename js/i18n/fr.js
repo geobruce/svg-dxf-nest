@@ -993,6 +993,7 @@ I18n.add('fr', {
   "hist.handQueue.other": "{n} pièces en attente placées",
   "hand.zone": "File d’attente de la tôle {sheet}",
   "hand.tip.shift": "Cliquez sur une tôle ou sa zone en pointillés : dans la file de cette tôle. Maintenez Maj : insérer ici même. R tourne, Échap remet en place.",
+  "hand.tip.drag": "Relâchez : elle reste ici. Les pièces autour font de la place. Sur une zone en pointillés : dans la file.",
   "hand.tip.insert": "Cliquez : insérer ici. Les pièces autour font de la place.",
   "hand.tip.full": "Trop serré ici. Cliquez pour chercher plus longtemps ; une pièce voisine peut alors passer sur une autre tôle.",
   "hand.tip.sheet": "Elle ne tient pas ainsi sur cette tôle.",

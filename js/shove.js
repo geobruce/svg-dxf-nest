@@ -2,8 +2,8 @@
  * is put down stays exactly where it is (pin), the parts it overlaps are pushed aside.
  *
  *   Shove.insert(core, job, msg)  msg: {layout, sheetQueue, k (sheet), id (unit: a part with everything in its holes), pose {angle, flip, x, y}
- *                                 (x, y in microns), ms, final}. The others are only pushed (first straight out of the way, then a little
- *                                 further), then they may go anywhere on the sheet, and with `final` one of them may leave for another sheet.
+ *                                 (x, y in microns), ms, final, warm}. The others are only pushed (first straight out of the way, then a little
+ *                                 further, or on from warm: the answer for the spot before, [{id, angle, flip, x, y}]), then they may go anywhere on the sheet, and with `final` one of them may leave for another sheet.
  *   Shove.queue(core, job, msg)   msg: {layout, sheetQueue, k, ids, ms}: the parts get a place on sheet k, wherever: a gap first, else the
  *                                 whole sheet is rearranged. One by one; info.done / info.left: which ones did and did not get in.
  *   Shove.angles(core, job, msg)  msg: {t, si}: the orientations the part may take on that sheet, [{angle, flip}].
@@ -103,10 +103,22 @@
     };
     // [how far the others may go (null: anywhere, any angle), share of the time, rounds without progress]
     const stages = [[0, 0.25, 6], [size * 0.5, 0.35, 10], [size * 1.5, 0.5, 14], [null, msg.final ? 0.5 : 1, 60]];
-    for (const [near, share, patience] of stages) {
+    // while the part is dragged: on from where the others were a moment ago, so they follow it instead of jumping
+    const warm = msg.warm && copy(all);
+    if (warm) {
+      const W = new Map(msg.warm.map((p) => [p.id, p]));
+      for (const u of warm) {
+        const p = W.get(u.id);
+        if (!p || u.pin) continue;
+        const fits = (B) => B && !!B.flip === !!p.flip && Math.abs(B.angle - p.angle) < 1e-6, B = fits(u.B) ? u.B : (u.list || sep.anglesOf(u.t)).find(fits);
+        if (B) { u.B = B; u.x = p.x; u.y = p.y; }
+      }
+      stages.unshift([size * 0.2, 0.35, 8, warm]);
+    }
+    for (const [near, share, patience, start] of stages) {
       const now = Date.now();
       if (now >= end) break;
-      const U = copy(all);
+      const U = start || copy(all);
       sep.setNear(near);
       if (sep.separate(U, Infinity, now + (end - now) * share, patience)) { const r = give(U, []); if (r) return r; }
     }

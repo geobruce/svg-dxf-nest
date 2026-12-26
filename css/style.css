@@ -392,6 +392,9 @@ main { flex: 1; position: relative; overflow: hidden; container: stage / inline-
 .hand-zone-t { fill: #6b7480; font-weight: 600; }
 .hand-ghost { opacity: .72; filter: drop-shadow(0 2px 3px rgba(0,0,0,.35)); }
 .hand-ghost.bad { opacity: .45; }
+/* parts slide to their new place while another one is dragged */
+.hand-preview use { transition: transform .13s ease-out; }
+@media (prefers-reduced-motion: reduce) { .hand-preview use { transition: none; } }
 .hand-moved { filter: brightness(1.18) saturate(1.3); }
 .hand-tip { position: fixed; z-index: 30; max-width: 250px; padding: 6px 9px; border-radius: 6px; background: rgba(29,34,40,.92); color: #fff; font-size: 12px; pointer-events: none; }
 .hand-bar { position: absolute; left: 50%; bottom: 66px; transform: translateX(-50%); z-index: 5; display: flex; align-items: center; gap: 8px; padding: 7px 10px; border-radius: 10px; background: var(--panel); border: 1px solid var(--line); box-shadow: 0 3px 14px rgba(0,0,0,.18); font-size: 13px; white-space: nowrap; max-width: calc(100% - 16px); }

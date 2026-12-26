@@ -993,6 +993,7 @@ I18n.add('nl', {
   "hist.handQueue.other": "{n} onderdelen uit de wachtrij geplaatst",
   "hand.zone": "Wachtrij voor plaat {sheet}",
   "hand.tip.shift": "Klik op een plaat of het gestippelde vak eronder: in de wachtrij van die plaat. Houd Shift ingedrukt: precies hier invoegen. R draait, Esc legt terug.",
+  "hand.tip.drag": "Laat los: het blijft hier. De onderdelen eromheen maken plaats. Boven een gestippeld vak: in de wachtrij.",
   "hand.tip.insert": "Klik: hier invoegen. De onderdelen eromheen maken plaats.",
   "hand.tip.full": "Hier is het te krap. Klik om langer te proberen; een onderdeel ernaast kan dan naar een andere plaat gaan.",
   "hand.tip.sheet": "Zo past het niet op deze plaat.",

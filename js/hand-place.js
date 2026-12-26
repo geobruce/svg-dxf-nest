@@ -1,4 +1,5 @@
-/* Moving parts by hand on a paused or finished layout (the nesting view): click a part and it sticks to the cursor. Shift + click puts it
+/* Moving parts by hand on a paused or finished layout (the nesting view): drag a part with the mouse and the others make room while it
+ * moves; let go and it stays there (over a dotted zone: into the queue). Or click a part and it sticks to the cursor. Shift + click puts it
  * down on that spot and the parts around it are pushed aside (js/shove.js, in a worker; shown live while Shift is held). A click without
  * Shift puts it in the queue of that sheet: a dotted zone below the sheet. Queued parts get a place on their sheet with "Fit them in", or
  * by themselves before the search resumes; until then they stay where they were, so the layout on screen is always a valid one.
@@ -12,16 +13,16 @@
   const el = (n, a, p) => { const e = document.createElementNS(NS, n); for (const k in a) e.setAttribute(k, a[k]); if (p) p.appendChild(e); return e; };
   const inRing = (x, y, r) => { let c = false; for (let i = 0, j = r.length - 1; i < r.length; j = i++) if ((r[i][1] > y) !== (r[j][1] > y) && x < (r[j][0] - r[i][0]) * (y - r[i][1]) / (r[j][1] - r[i][1]) + r[i][0]) c = !c; return c; };
   const path = (rings) => rings.map((r) => 'M' + r.map((q) => q[0].toFixed(2) + ' ' + q[1].toFixed(2)).join('L') + 'Z').join('');
-  const LIVE_MS = 260, FINAL_MS = 5000, QUEUE_MS = 5000;
+  const LIVE_MS = 200, FINAL_MS = 5000, QUEUE_MS = 5000;
 
   function create(ctx) {
     const { svg, T } = ctx, SB = root.SparrowBridge;
-    const layer = el('g', { id: 'handLayer' }, svg);
+    const root_ = el('g', { id: 'handLayer' }, svg), zones = el('g', {}, root_), sheetG = el('g', {}, root_), ghosts = el('g', {}, root_);
     const tip = document.createElement('div'); tip.className = 'hand-tip'; tip.hidden = true; document.body.appendChild(tip);
     const bar = document.createElement('div'); bar.className = 'hand-bar'; bar.hidden = true; svg.parentNode.appendChild(bar);
     let carry = null;      // {id, t, unit, pose {angle, flip}, grab [x, y] in part coordinates, from (sheet or -1), angles}
     let queue = [];        // [{id, k}] for the layout `of`
-    let of = null, at = null, shift = false, sticky = false, busy = '', preview = null, down = null, seq = 0;
+    let of = null, at = null, shift = false, sticky = false, busy = '', preview = null, down = null, dragging = false, seq = 0;
 
     // ---------- the worker ----------
     let worker = null, wJob = null, waiting = null, next = null;
@@ -68,20 +69,30 @@
     const poseM = (pose, g) => { const M = SB.poseOf(pose.angle, pose.flip, 0, 0); return [M[0], M[1], M[2], M[3], at.x - (M[0] * g[0] + M[2] * g[1]), at.y - (M[1] * g[0] + M[3] * g[1])]; };
     const nameOf = (b, t) => (b.job.partItems && b.job.partItems[t] ? b.job.partItems[t].name : '');
 
-    function pick(b, x, y, touch) {
+    // the part under a point of a sheet: its id, or -1 (the smallest one when several are there)
+    function partAt(b, s) {
+      let area = Infinity, id = -1;
+      for (const p of b.layout.sheets[s.k].placements) {
+        const a = p.angle * Math.PI / 180, dx = s.x - p.x, dy = s.y - p.y, u = dx * Math.cos(a) + dy * Math.sin(a), v = -dx * Math.sin(a) + dy * Math.cos(a), q = [p.flip ? -u : u, v], it = b.lookup.part(p.t);
+        if (inRing(q[0], q[1], it.outer) && !it.holes.some((h) => inRing(q[0], q[1], h)) && it.area < area) { area = it.area; id = p.id; }
+      }
+      return id;
+    }
+    const restAt = (b, x, y) => { // the type of the part without a place there, or -1
+      const rest = geo(b).rest;
+      if (rest) for (const fr of rest.frames) for (const p of fr.parts) if (!p.members && x >= rest.x0 + fr.x + p.x && x <= rest.x0 + fr.x + p.x + p.w && y >= p.y && y <= p.y + p.h) return p.t;
+      return -1;
+    };
+    function pick(b, x, y, touch, drag) {
       const s = spot(b, x, y);
       if (s && s.zone) { // a part in the zone: out of the queue
-        const hit = [...layer.querySelectorAll('[data-queued]')].find((n) => { const q = n.getAttribute('data-box').split(' ').map(Number); return x >= q[0] && x <= q[2] && y >= q[1] && y <= q[3]; });
+        const hit = [...zones.querySelectorAll('[data-queued]')].find((n) => { const q = n.getAttribute('data-box').split(' ').map(Number); return x >= q[0] && x <= q[2] && y >= q[1] && y <= q[3]; });
         if (hit) { const id = +hit.getAttribute('data-queued'); queue = queue.filter((q) => q.id !== id); redraw(); }
         return;
       }
       let id = -1, t = 0, pose = null, from = -1, grab = null, si = 0;
       if (s) {
-        let area = Infinity;
-        for (const p of b.layout.sheets[s.k].placements) {
-          const a = p.angle * Math.PI / 180, dx = s.x - p.x, dy = s.y - p.y, u = dx * Math.cos(a) + dy * Math.sin(a), v = -dx * Math.sin(a) + dy * Math.cos(a), q = [p.flip ? -u : u, v], it = b.lookup.part(p.t);
-          if (inRing(q[0], q[1], it.outer) && !it.holes.some((h) => inRing(q[0], q[1], h)) && it.area < area) { area = it.area; id = p.id; }
-        }
+        id = partAt(b, s);
         if (id < 0) return;
         const r = unitsOn(b).get(id); // a part in a hole comes along with the part around it
         id = r.id; t = r.t; from = s.k; si = b.layout.sheets[s.k].si;
@@ -89,10 +100,10 @@
         pose = { angle: p.angle, flip: !!p.flip };
         grab = touch ? null : [M[0] * dx + M[1] * dy, M[2] * dx + M[3] * dy];
       } else { // one of the parts without a place, next to the sheets
-        const rest = geo(b).rest;
-        if (!rest) return;
-        for (const fr of rest.frames) for (const p of fr.parts) if (!p.members && x >= rest.x0 + fr.x + p.x && x <= rest.x0 + fr.x + p.x + p.w && y >= p.y && y <= p.y + p.h) t = p.t, id = b.layout.unplaced.find((i) => b.job.instances[i].t === p.t && !queue.some((q) => q.id === i));
-        if (id === undefined || id < 0) return;
+        t = restAt(b, x, y);
+        if (t < 0) return;
+        id = b.layout.unplaced.find((i) => b.job.instances[i].t === t && !queue.some((q) => q.id === i));
+        if (id === undefined) return;
         pose = { angle: 0, flip: false };
       }
       if (!grab) { const o = b.lookup.part(t).outer, X = o.map((q) => q[0]), Y = o.map((q) => q[1]); grab = [(Math.min(...X) + Math.max(...X)) / 2, (Math.min(...Y) + Math.max(...Y)) / 2]; }
@@ -106,10 +117,10 @@
         if (from < 0 && info.angles.length) carry.pose = Object.assign({}, info.angles[0]);
         redraw();
       });
-      const G = geo(b); ctx.showTo(G.height + G.gap * 2 + G.zone);
+      if (!drag) { const G = geo(b); ctx.showTo(G.height + G.gap * 2 + G.zone); }
       redraw();
     }
-    function cancel() { carry = null; preview = null; sticky = false; next = null; redraw(); }
+    function cancel() { carry = null; preview = null; sticky = false; dragging = false; next = null; redraw(); }
     function turn() {
       if (!carry || !carry.angles || !carry.angles.length) return;
       const A = carry.angles.slice().sort((a, b) => a.flip - b.flip || a.angle - b.angle), p = carry.pose;
@@ -118,7 +129,7 @@
       carry.pose = Object.assign({}, A[j >= 0 ? j : 0]);
       preview = null; live(); redraw();
     }
-    const inserting = () => shift || sticky;
+    const inserting = () => shift || sticky || dragging;
 
     // the pose of the part in the hand on sheet k, in microns
     const poseOn = (G, k) => { const M = poseM(carry.pose, carry.grab); return { angle: carry.pose.angle, flip: carry.pose.flip, x: Math.round((M[4] - G.sheets[k].x) * 1000), y: Math.round(M[5] * 1000) }; };
@@ -129,7 +140,7 @@
       if (!s || s.zone) { preview = null; return; }
       const mine = carry, pose = poseOn(geo(b), s.k), key = JSON.stringify([s.k, pose]);
       if (preview && preview.key === key) return;
-      ask(b.job, 'insert', { layout: b.layout, k: s.k, id: carry.id, pose, ms: LIVE_MS, final: false }, (info) => {
+      ask(b.job, 'insert', { layout: b.layout, k: s.k, id: carry.id, pose, ms: LIVE_MS, final: false, warm: preview && preview.of === s.k && preview.info.ok ? preview.info.layout.sheets[preview.info.k].placements.map((p) => ({ id: p.id, angle: p.angle, flip: p.flip, x: p.xi, y: p.yi })) : null }, (info) => {
         if (carry !== mine || now() !== b || !inserting() || busy) return;
         preview = { key, info, of: s.k };
         redraw();
@@ -150,9 +161,9 @@
       ask(b.job, 'insert', { layout: b.layout, k, id: carry.id, pose: poseOn(geo(b), k), ms: FINAL_MS, final: true }, (info) => {
         busy = '';
         if (now() !== b || carry !== mine) { redraw(); return; }
-        if (!info.ok) { ctx.toast(T(info.why === 'sheet' ? 'hand.noSheet' : 'hand.full')); preview = { key: '', info, of: k }; redraw(); return; }
+        if (!info.ok) { ctx.toast(T(info.why === 'sheet' ? 'hand.noSheet' : 'hand.full')); if (dragging) { cancel(); return; } preview = { key: '', info, of: k }; redraw(); return; }
         const m = carry;
-        queue = remap(b.layout, info.layout, queue.filter((q) => q.id !== m.id)); of = info.layout; carry = null; preview = null; sticky = false;
+        queue = remap(b.layout, info.layout, queue.filter((q) => q.id !== m.id)); of = info.layout; carry = null; preview = null; sticky = false; dragging = false;
         ctx.apply(info.layout, { name: nameOf(b, m.t), sheet: info.k + 1, moved: info.moved.length, out: info.out.length });
       });
     }
@@ -192,7 +203,7 @@
     // ---------- drawing ----------
     function redraw() {
       const b = now();
-      layer.textContent = '';
+      zones.textContent = ''; ghosts.textContent = '';
       if (b && of !== b.layout) { of = b.layout; queue = []; if (!busy) { carry = null; preview = null; } }
       svg.classList.toggle('can-pick', !!b && !carry);
       svg.classList.toggle('carrying', !!b && !!carry);
@@ -204,7 +215,7 @@
         const away = (id) => {
           const w = placed(b, id), r = units.get(id);
           if (!w || !r) return;
-          const g = el('g', { transform: `translate(${G.sheets[w.k].x} 0)` }, layer);
+          const g = el('g', { transform: `translate(${G.sheets[w.k].x} 0)` }, zones);
           for (const i of [id].concat(r.members.map((m) => m.id))) { const p = b.layout.sheets[w.k].placements.find((q) => q.id === i), it = b.lookup.part(p.t); el('path', { d: path([it.outer]), transform: `matrix(${SB.poseOf(p.angle, !!p.flip, p.x, p.y).join(' ')})`, class: 'hand-away' }, g); }
         };
         for (const q of queue) away(q.id);
@@ -215,38 +226,58 @@
           const mine = queue.filter((q) => q.k === k);
           if (!carry && !mine.length) return;
           const y = s.h + G.gap, on = over && over.k === k && (over.zone || !inserting());
-          el('rect', { x: s.x, y, width: s.w, height: G.zone, class: 'hand-zone' + (on ? ' on' : '') }, layer);
-          const tx = el('text', { x: s.x + fs * 0.6, y: y + fs * 1.2, 'font-size': fs, class: 'hand-zone-t' }, layer);
+          el('rect', { x: s.x, y, width: s.w, height: G.zone, class: 'hand-zone' + (on ? ' on' : '') }, zones);
+          const tx = el('text', { x: s.x + fs * 0.6, y: y + fs * 1.2, 'font-size': fs, class: 'hand-zone-t' }, zones);
           tx.textContent = T('hand.zone', { sheet: k + 1 });
           let x = s.x + fs * 0.6;
           for (const q of mine) {
             const t = b.job.instances[q.id].t, o = b.lookup.part(t).outer, X = o.map((v) => v[0]), Y = o.map((v) => v[1]), x0 = Math.min(...X), y0 = Math.min(...Y), w = Math.max(...X) - x0, h = Math.max(...Y) - y0;
             const f = Math.min(1, (G.zone - fs * 1.9) / h, s.w * 0.3 / w), top = y + fs * 1.6;
-            use(layer, t, [f, 0, 0, f, x - x0 * f, top - y0 * f]).setAttribute('data-queued', q.id);
-            layer.lastChild.setAttribute('data-box', [x, top, x + w * f, top + h * f].join(' '));
+            use(zones, t, [f, 0, 0, f, x - x0 * f, top - y0 * f]).setAttribute('data-queued', q.id);
+            zones.lastChild.setAttribute('data-box', [x, top, x + w * f, top + h * f].join(' '));
             x += w * f + fs * 0.6;
           }
         });
         if (carry) {
           const inf = preview && preview.info;
-          if (inserting() && inf && inf.ok) { // the sheet as it will be
-            const s = G.sheets[preview.of], g = el('g', { transform: `translate(${s.x} 0)`, class: 'hand-preview' }, layer), hot = new Set(inf.moved);
-            el('path', { d: path(s.rings), class: 'sheet-shape', 'fill-rule': 'evenodd' }, g);
-            if (s.keepouts && s.keepouts.length) el('path', { d: path(s.keepouts), class: 'keepout-shape' }, g);
-            for (const p of inf.layout.sheets[inf.k].placements) use(g, p.t, SB.poseOf(p.angle, !!p.flip, p.x, p.y), p.id === carry.id ? 'hand-put' : hot.has(p.id) ? 'hand-moved' : '');
-          }
-          const M = poseM(carry.pose, carry.grab), bad = inserting() && inf && !inf.ok, g = el('g', { class: 'hand-ghost' + (bad ? ' bad' : '') }, layer);
+          const M = poseM(carry.pose, carry.grab), bad = inserting() && inf && !inf.ok, g = el('g', { class: 'hand-ghost' + (bad ? ' bad' : '') }, ghosts);
           use(g, carry.t, M);
           for (const m of carry.unit.members) use(g, m.t, SB.mul(M, m.rel));
         }
       }
+      drawSheet(b);
       drawTip(b); drawBar(b);
+    }
+    /* The sheet as it will be: the parts keep their elements and slide to their new place (a transition in the style sheet), also back when
+     * the part in the hand moves on or finds no room. */
+    let shown = null; // {b, k, id, uses: Map(part id -> element), at: Map(part id -> transform)}
+    function drawSheet(b) {
+      const on = b && carry && inserting() && preview;
+      if (!on) { if (shown) { sheetG.textContent = ''; shown = null; } return; }
+      const G = geo(b), k = preview.of, inf = preview.info, was = b.layout.sheets[k].placements;
+      const css = (p) => { const M = SB.poseOf(p.angle, !!p.flip, p.x, p.y).map((v) => +v.toFixed(5)); return `matrix(${M.join(',')})`; };
+      const mine = new Set([carry.id].concat(carry.unit.members.map((m) => m.id)));
+      if (!shown || shown.b !== b || shown.k !== k || shown.id !== carry.id) {
+        sheetG.textContent = '';
+        const s = G.sheets[k], g = el('g', { transform: `translate(${s.x} 0)`, class: 'hand-preview' }, sheetG);
+        el('path', { d: path(s.rings), class: 'sheet-shape', 'fill-rule': 'evenodd' }, g);
+        if (s.keepouts && s.keepouts.length) el('path', { d: path(s.keepouts), class: 'keepout-shape' }, g);
+        shown = { b, k, id: carry.id, uses: new Map(), at: new Map() };
+        for (const p of was) if (!mine.has(p.id)) { const u = el('use', { href: '#pt' + p.t }, g); u.style.transform = css(p); shown.uses.set(p.id, u); shown.at.set(p.id, u.style.transform); }
+        sheetG.getBoundingClientRect(); // (the places now, so that the first push is seen as a movement too)
+      }
+      const to = new Map((inf.ok ? inf.layout.sheets[inf.k].placements : was).map((p) => [p.id, p])), hot = new Set(inf.ok ? inf.moved : []);
+      for (const [id, u] of shown.uses) {
+        const p = to.get(id), t = p && css(p);
+        if (t && t !== shown.at.get(id)) { u.style.transform = t; shown.at.set(id, t); }
+        u.setAttribute('class', hot.has(id) ? 'hand-moved' : '');
+      }
     }
     function drawTip(b) {
       tip.hidden = !b || !carry || at.touch || at.px === undefined;
       if (tip.hidden) return;
       const inf = preview && preview.info;
-      tip.textContent = busy || (inserting() ? (inf && !inf.ok ? T(inf.why === 'sheet' ? 'hand.tip.sheet' : 'hand.tip.full') : T('hand.tip.insert')) : T('hand.tip.shift'));
+      tip.textContent = busy || (inserting() ? (inf && !inf.ok ? T(inf.why === 'sheet' ? 'hand.tip.sheet' : 'hand.tip.full') : T(dragging ? 'hand.tip.drag' : 'hand.tip.insert')) : T('hand.tip.shift'));
       tip.style.left = Math.min(at.px + 18, innerWidth - 270) + 'px'; tip.style.top = Math.min(at.py + 20, innerHeight - 90) + 'px';
     }
     let barKey = '';
@@ -273,15 +304,34 @@
     // ---------- mouse, touch, keys ----------
     let raf = 0;
     const soon = () => { if (!raf) raf = requestAnimationFrame(() => { raf = 0; live(); redraw(); }); };
-    svg.addEventListener('pointerdown', (e) => { down = e.isPrimary && !e.button ? { x: e.clientX, y: e.clientY } : null; });
+    svg.addEventListener('pointerdown', (e) => {
+      down = e.isPrimary && !e.button ? { x: e.clientX, y: e.clientY } : null;
+      const b = now();
+      if (!down || !b || carry || busy || e.pointerType === 'touch') return;
+      // the mouse on a part: dragging moves the part. Next to the parts, with the middle button or by touch it moves the view
+      const w = ctx.toWorld(e), s = spot(b, w.x, w.y);
+      if (s ? s.zone || partAt(b, s) < 0 : restAt(b, w.x, w.y) < 0) return;
+      e.editorHandled = true; down.part = w;
+      try { svg.setPointerCapture(e.pointerId); } catch (_) { /* the pointer is gone already */ }
+    }, true);
     svg.addEventListener('pointermove', (e) => {
-      if (down && Math.hypot(e.clientX - down.x, e.clientY - down.y) > 5) down = null; // (the view is being moved)
+      if (down && Math.hypot(e.clientX - down.x, e.clientY - down.y) > 5) {
+        const from = down.part, b = now();
+        down = null; // (else the view is being moved)
+        if (from && b && !busy && !carry) { dragging = true; pick(b, from.x, from.y, false, true); if (!carry) dragging = false; }
+      }
       if (!carry || busy || e.pointerType === 'touch') return;
       const w = ctx.toWorld(e);
       at = { x: w.x, y: w.y, px: e.clientX, py: e.clientY }; shift = e.shiftKey; soon();
     });
-    svg.addEventListener('pointercancel', () => { down = null; });
+    svg.addEventListener('pointercancel', () => { down = null; if (dragging && !busy) cancel(); });
     svg.addEventListener('pointerup', (e) => {
+      if (dragging && carry && !busy) {
+        const b = now(), w = ctx.toWorld(e);
+        at = { x: w.x, y: w.y, px: e.clientX, py: e.clientY };
+        if (b) drop_(b, w.x, w.y); else cancel();
+        return;
+      }
       if (!down) return;
       down = null;
       const b = now();
@@ -301,7 +351,7 @@
     root.addEventListener('keyup', (e) => { if (e.key === 'Shift' && shift) { shift = false; if (carry) soon(); } });
     root.addEventListener('blur', () => { shift = false; });
 
-    return { redraw, fitIn, stop: () => { carry = null; preview = null; sticky = false; busy = ''; drop(); redraw(); }, get queued() { return queue.length; }, get busy() { return !!busy; }, state: () => ({ carry, queue, preview, busy }) };
+    return { redraw, fitIn, stop: () => { carry = null; preview = null; sticky = false; dragging = false; busy = ''; drop(); redraw(); }, get queued() { return queue.length; }, get busy() { return !!busy; }, state: () => ({ carry, queue, preview, busy }) };
   }
   root.HandPlace = { create };
 })(typeof self !== 'undefined' ? self : globalThis);
