@@ -307,3 +307,9 @@ Design: DESIGN-JOBS-AND-SHEETS.md. The engine is unchanged.
 - js/hand-place.js (view, queue, worker) and js/shove.js (engine: insert, queue, angles), message `shove` in js/nest-worker.js, applyHand in js/app.js. Built on search() of js/separate.js: `pin` (unit that does not move), `tol` (part that only just fits the sheet), `setNear(r)` (units only move locally). Those three are unused by the normal search.
 - Every result goes through adoptSheet. A hand-made layout becomes `best`; a resumed search replaces it as soon as it finds a better fitness (there is no lock on hand-placed parts yet).
 - A part in a hole cannot be picked on its own: the whole block comes along.
+- Dragging with the mouse (no Shift): a press on a part marks it, 5 px of movement picks it up. The preview starts from the poses of the previous one (`warm` in shove.js), so the others slide instead of jumping: 3 ms instead of 22 ms per step (median), largest jump 127 instead of 499 mm.
+
+### A sheet of paper as size reference (photo sheet, 2026-12-26)
+- First choice in step 3: one A4 (or A3, Letter) flat on the piece. `findPaper` looks for bright patches inside the outline that nearly fill their hull, then `findCard` with the paper size finds the sides; if it finds nothing: tap the paper, or drag the corners. `solveCards` and `fitCards` take the reference size as last argument (default: bank card).
+- One sheet is enough for the angle and the scale. The warning `paperfar` appears when the estimated error is over 2%: add a distance or a second sheet.
+- Only tested on made-up photos (test/photo-sheet.test.js, and one 1000 x 700 mm L-shape in the browser: 1000.4 x 700.2 mm). Real photos with paper still have to be tried; white paper on a white piece is the likely weak spot.

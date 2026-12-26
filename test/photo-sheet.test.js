@@ -267,6 +267,41 @@ function priorOf(poly, w, h, dx) {
   ok(P.findCard(draw(400, 300, null), [200, 150]) === null, 'no card, none found');
 }
 
+// ---------- a sheet of A4 on the piece ----------
+{
+  const A = P.PAPER.a4, f = 1200, W = 1200, H = 900, piece = [[-400, -300], [400, -300], [400, 300], [-400, 300]];
+  const corners0 = [[-148.5, -105], [148.5, -105], [148.5, 105], [-148.5, 105]];
+  // a brown piece on a grey floor, with a printed white sheet (or none) on it; blur by 4 samples a pixel, grain and noise, light falling off
+  const scene = (cam, a, off, paper, wood) => {
+    const at = (u, v) => { const q = cam(u, v); return [q[0] - IW / 2 + W / 2, q[1] - IH / 2 + H / 2]; };
+    const put = ([u, v]) => at(off[0] + u * Math.cos(a) - v * Math.sin(a), off[1] + u * Math.sin(a) + v * Math.cos(a));
+    const quad = corners0.map(put), out = piece.map((p) => at(...p)), toP = P.homography(quad, corners0), toS = P.homography(out, piece), data = new Uint8ClampedArray(W * H * 4);
+    for (let y = 0, o = 0; y < H; y++) for (let x = 0; x < W; x++, o += 4) {
+      const sum = [0, 0, 0];
+      for (const [i, j] of [[-0.25, -0.25], [0.25, -0.25], [-0.25, 0.25], [0.25, 0.25]]) {
+        const [u, v] = P.applyH(toP, [x + i, y + j]), [s, t] = P.applyH(toS, [x + i, y + j]);
+        const on = Math.abs(s) < 400 && Math.abs(t) < 300, pap = paper && Math.abs(u) < 148.5 && Math.abs(v) < 105, ink = pap && Math.abs(u) < 120 && Math.abs(v) < 85 && ((v + 200) % 12) < 3 && ((u + 300) % 40) < 33;
+        const col = ink ? [90, 90, 95] : pap ? [232, 231, 226] : on ? wood : [92, 94, 98];
+        for (let c = 0; c < 3; c++) sum[c] += col[c] / 4;
+      }
+      const light = 1.05 - 0.25 * (x / W), grain = 9 * Math.sin(y / 5 + Math.sin(x / 60)) + rnd() * 10 - 5;
+      for (let c = 0; c < 3; c++) data[o + c] = sum[c] * light + grain;
+      data[o + 3] = 255;
+    }
+    return { img: { width: W, height: H, data }, quad, out };
+  };
+  for (const [tx, ty, a, off, wood] of [[0, 0, 0.2, [40, 20], [176, 146, 112]], [25, 8, 1.2, [-120, 60], [120, 84, 52]], [-12, 30, 2.5, [100, -80], [205, 180, 145]]]) {
+    const s = scene(camera(f, tx, ty, 4, 1300, [0, 0]), a, off, true, wood), r = P.findPaper(s.img, f, A, s.out);
+    const far = r && Math.max(...s.quad.map((c) => Math.min(...r.quad.map((q) => dist(c, q)))));
+    ok(r && far < 2.5, `paper found by itself at ${tx}/${ty}: ${far}`);
+    if (!r) continue;
+    const m = P.solveCards([r.quad], [], f, true, W, H, s.out, A), side = (i, j) => dist(P.applyH(m.H, s.out[i]), P.applyH(m.H, s.out[j]));
+    ok(Math.abs(side(0, 1) / 800 - 1) < 0.015 && Math.abs(side(1, 2) / 600 - 1) < 0.015 && m.warn !== 'onecard', `the piece measured with one A4 at ${tx}/${ty}: ${side(0, 1)} x ${side(1, 2)} ${m.warn}`);
+  }
+  const none = scene(camera(f, 10, 5, 4, 1300, [0, 0]), 0, [0, 0], false, [225, 222, 216]);
+  ok(P.findPaper(none.img, f, A, none.out) === null, 'a white piece without paper is not taken for the paper');
+}
+
 // ---------- focal length from EXIF ----------
 {
   const jpeg = (le, f35) => {

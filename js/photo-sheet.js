@@ -941,6 +941,8 @@
    * Any card of the bank card format (ISO/IEC 7810 ID-1: 85.60 x 53.98 mm). The corners are round, so a card is
    * located by its four sides; its corners are where those sides would meet. */
   const CARD = { w: 85.6, h: 53.98 };
+  // sheets of paper work the same way (one is enough: it is much bigger). C in the functions below: the size looked for
+  const PAPER = { a4: { w: 297, h: 210 }, a3: { w: 420, h: 297 }, letter: { w: 279.4, h: 215.9 } };
   const meet = (l, m) => { // lines {p, d}
     const det = l.d[0] * m.d[1] - l.d[1] * m.d[0];
     if (Math.abs(det) < 1e-6) return null;
@@ -1026,10 +1028,12 @@
    * side, so with the focal length f given, other readings come along as alts [{quad, pen}], best first: those that
    * a card can look like. pickCards chooses between them once there are more cards.
    * -> {quad, support, score, alts} or null */
-  function findCard(img, tap, f) {
+  function findCard(img, tap, f, C) {
+    C = C || CARD;
+    const shape = C.w / C.h;
     let best = null;
     const good = [], N = 200, at = sampler(img), diag = Math.max(img.width, img.height), c3 = [0, 0, 0];
-    for (const R of [0.025, 0.04, 0.065, 0.1, 0.16, 0.26].map((k) => k * diag)) {
+    for (const R of (C === CARD ? [0.025, 0.04, 0.065, 0.1, 0.16, 0.26] : [0.04, 0.065, 0.1, 0.16, 0.26, 0.42]).map((k) => k * diag)) {
       const z = 2 * R / N, sub = Math.max(1, Math.min(4, Math.round(z)));
       if (z < 0.25) continue;
       const px = new Float32Array(N * N * 3);
@@ -1119,7 +1123,7 @@
         if (min < 0.45) continue;
         const cx = (q[0][0] + q[1][0] + q[2][0] + q[3][0]) / 4 - mid, cy = (q[0][1] + q[1][1] + q[2][1] + q[3][1]) / 4 - mid;
         const off = Math.hypot(cx, cy) / Math.sqrt(L[0] * L[1]);
-        const score = 0.5 * sum + 0.5 * min - 0.8 * over - 0.6 * Math.abs(Math.log(ratio / 1.586)) - 0.5 * off;
+        const score = 0.5 * sum + 0.5 * min - 0.8 * over - 0.6 * Math.abs(Math.log(ratio / shape)) - 0.5 * off;
         if (score < 0.35 || (best && score < best.score - 0.3)) continue;
         const one = { score, z, quad: q.map((p) => [tap[0] - R + (p[0] + 0.5) * z - 0.5, tap[1] - R + (p[1] + 0.5) * z - 0.5]) };
         good.push(one);
@@ -1144,7 +1148,7 @@
         if (alts.some((o) => away(quad, o.quad) < 0.7)) continue;
         let pen = 60 * (best.score - g.score);
         for (const l of [a, b, c, d]) pen += 14 * (1 - l.rel);
-        const fit = f ? fitCards([quad], [], f, false, img.width, img.height, quad, true) : null;
+        const fit = f ? fitCards([quad], [], f, false, img.width, img.height, quad, true, C) : null;
         alts.push({ quad, pen, support: r.support, cost: pen + (fit ? fit.cost : f ? 1e6 : 0) });
       }
     }
@@ -1158,16 +1162,68 @@
     return { quad: alts[0].quad, support: alts[0].support, score: best.score, alts };
   }
 
+  /* A sheet of white paper somewhere in the picture, without a tap: the bright patches that are nearly as full as their
+   * hull, then findCard around the middle of each; the four sides found must go round that patch. outline: the piece
+   * (photo px); the paper lies on it and is smaller. -> as findCard, or null */
+  function findPaper(img, f, C, outline) {
+    const k = Math.max(1, Math.max(img.width, img.height) / 220), W = Math.floor(img.width / k), H = Math.floor(img.height / k), low = new Uint8Array(W * H), d = img.data;
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+      const v = [0, 0, 0]; let n = 0;
+      for (const j of [0.2, 0.5, 0.8]) for (const i of [0.2, 0.5, 0.8]) { const o = (Math.floor((y + j) * k) * img.width + Math.floor((x + i) * k)) * 4; for (let c = 0; c < 3; c++) v[c] += d[o + c]; n++; }
+      low[y * W + x] = Math.min(v[0], v[1], v[2]) / n;
+    }
+    const inside = (q, p) => { let c = false; for (let i = 0, j = q.length - 1; i < q.length; j = i++) if ((q[i][1] > p[1]) !== (q[j][1] > p[1]) && p[0] < (q[j][0] - q[i][0]) * (p[1] - q[i][1]) / (q[j][1] - q[i][1]) + q[i][0]) c = !c; return c; };
+    const size = (q) => Math.abs(q.reduce((v, a, i) => { const b = q[(i + 1) % q.length]; return v + a[0] * b[1] - b[0] * a[1]; }, 0)) / 2;
+    const whole = outline && outline.length > 2 ? size(outline) : 0, spots = [];
+    for (let t = 240; t >= 90; t -= 10) {
+      const seen = new Uint8Array(W * H);
+      for (let s = 0; s < W * H; s++) {
+        if (seen[s] || low[s] < t) continue;
+        const stack = [s], pts = []; let rim = false, sx = 0, sy = 0;
+        seen[s] = 1;
+        while (stack.length) {
+          const i = stack.pop(), x = i % W, y = (i - x) / W;
+          pts.push([x, y]); sx += x; sy += y;
+          if (!x || !y || x === W - 1 || y === H - 1) rim = true;
+          for (const [a, b] of [[x - 1, y], [x + 1, y], [x, y - 1], [x, y + 1]]) if (a >= 0 && b >= 0 && a < W && b < H && !seen[b * W + a] && low[b * W + a] >= t) { seen[b * W + a] = 1; stack.push(b * W + a); }
+        }
+        if (rim || pts.length < 60) continue;
+        const area = pts.length * k * k, at = [(sx / pts.length + 0.5) * k, (sy / pts.length + 0.5) * k];
+        if (whole && (area > 0.75 * whole || !inside(outline, at))) continue;
+        // its hull (Andrew), over the corners of the cells
+        const P = [].concat(...pts.map(([x, y]) => [[x, y], [x + 1, y], [x, y + 1], [x + 1, y + 1]])).sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+        const half = (l) => { const h = []; for (const p of l) { while (h.length > 1 && (h[h.length - 1][0] - h[h.length - 2][0]) * (p[1] - h[h.length - 2][1]) - (h[h.length - 1][1] - h[h.length - 2][1]) * (p[0] - h[h.length - 2][0]) <= 0) h.pop(); h.push(p); } return h.slice(0, -1); };
+        const hull = size(half(P).concat(half(P.reverse()))), fill = pts.length / hull;
+        if (fill < 0.75) continue;
+        const near = spots.find((q) => len(q.at, at) < 0.15 * Math.sqrt(area) && Math.abs(Math.log(q.area / area)) < 0.25);
+        if (near) { near.n++; near.fill = Math.max(near.fill, fill); } else spots.push({ at, area: hull * k * k, fill, n: 1 });
+      }
+    }
+    // a patch that stays the same over many levels has a sharp edge all round
+    spots.sort((a, b) => b.fill + 0.05 * Math.min(8, b.n) - a.fill - 0.05 * Math.min(8, a.n));
+    let best = null;
+    for (const q of spots.slice(0, 5)) {
+      const r = findCard(img, q.at, f, C);
+      if (!r || r.score < 0.5) continue;
+      r.alts = r.alts.filter((a) => Math.abs(Math.log(size(a.quad) / q.area)) < 0.22);
+      if (!r.alts.length) continue;
+      r.quad = r.alts[0].quad;
+      if (!best || r.score > best.score) best = r;
+      if (r.score > 0.75) break;
+    }
+    return best;
+  }
+
   /* Camera from cards and measured distances together, as solveCamera. Everything is weighed by how precisely it
    * can be placed (about a pixel) or measured, so the spread of the answer follows too.
    * cards: [[4 corners in photo px]]. fixed: is the focal length known from the photo's data?
    * -> as solveCamera, with card: index of a card that does not fit or -1, and error: {len, plus} (mm): a length
    *    over the piece and how far off it may be; warn also 'onecard', 'card', 'cardangle' */
   const PX = 0.8, RIM = 0.3; // pixels; and mm, for the shadow and the rounded rim of a card
-  function cardMisfit(H, c, out, sigma) { // how the 4 mapped corners differ from a true card laid over them as well as possible
+  function cardMisfit(H, c, out, sigma, C) { // how the 4 mapped corners differ from a true card laid over them as well as possible
     const q = c.map((p) => applyH(H, p));
     const long = len(q[0], q[1]) + len(q[2], q[3]) >= len(q[1], q[2]) + len(q[3], q[0]);
-    const w = (long ? CARD.w : CARD.h) / 2, h = (long ? CARD.h : CARD.w) / 2, ideal = [[-w, -h], [w, -h], [w, h], [-w, h]];
+    const w = (long ? C.w : C.h) / 2, h = (long ? C.h : C.w) / 2, ideal = [[-w, -h], [w, -h], [w, h], [-w, h]];
     const mx = (q[0][0] + q[1][0] + q[2][0] + q[3][0]) / 4, my = (q[0][1] + q[1][1] + q[2][1] + q[3][1]) / 4;
     let a = 0, b = 0;
     q.forEach((p, i) => { const x = p[0] - mx, y = p[1] - my; a += x * ideal[i][0] + y * ideal[i][1]; b += y * ideal[i][0] - x * ideal[i][1]; });
@@ -1175,16 +1231,17 @@
     q.forEach((p, i) => { out.push((p[0] - mx - a * ideal[i][0] + b * ideal[i][1]) / sigma, (p[1] - my - b * ideal[i][0] - a * ideal[i][1]) / sigma); });
     return out;
   }
-  function fitCards(qs, measured, f0, fixed, imgW, imgH, keep, quick) {
+  function fitCards(qs, measured, f0, fixed, imgW, imgH, keep, quick, C) {
+    C = C || CARD;
     const camera = (x) => planeHomography(x[0], x[1], Math.exp(x[2]), f0 * Math.exp(x[3]), imgW, imgH);
     const all = keep.concat(...qs, ...measured.map((p) => [p.a, p.b]));
-    const sig = qs.map((q) => Math.hypot(RIM, PX * 2 * (CARD.w + CARD.h) / (len(q[0], q[1]) + len(q[1], q[2]) + len(q[2], q[3]) + len(q[3], q[0]))));
+    const sig = qs.map((q) => Math.hypot(RIM, PX * 2 * (C.w + C.h) / (len(q[0], q[1]) + len(q[1], q[2]) + len(q[2], q[3]) + len(q[3], q[0]))));
     const n = qs.length * 8 + measured.length + 4;
     const residuals = (x) => {
       const H = camera(x);
       if (!inFront(H, all)) return new Array(n).fill(1e4);
       const out = [];
-      qs.forEach((q, i) => cardMisfit(H, q, out, sig[i]));
+      qs.forEach((q, i) => cardMisfit(H, q, out, sig[i], C));
       for (const p of measured) out.push((len(applyH(H, p.a), applyH(H, p.b)) - p.d) / Math.hypot(PX * 1.4 * p.d / len(p.a, p.b), 0.5 + 0.002 * p.d));
       out.push(x[0] / 2, x[1] / 2, x[2] * 1e-6, x[3] / (fixed ? 0.04 : 0.25));
       return out;
@@ -1193,7 +1250,7 @@
     for (const s of quick ? [0, 0.7] : [0, 0.5, 1.1]) for (let k = 0; k < (s ? 8 : 1); k += quick ? 2 : 1) {
       const a = s * Math.cos(k * Math.PI / 4), b = s * Math.sin(k * Math.PI / 4), H = planeHomography(a, b, 1, f0, imgW, imgH);
       if (!inFront(H, all)) continue;
-      const scale = qs.length ? qs.reduce((v, q) => v + 0.5 * Math.log(CARD.w * CARD.h / area(q.map((p) => applyH(H, p)))), 0) / qs.length
+      const scale = qs.length ? qs.reduce((v, q) => v + 0.5 * Math.log(C.w * C.h / area(q.map((p) => applyH(H, p)))), 0) / qs.length
         : measured.reduce((v, p) => v + Math.log(p.d / len(applyH(H, p.a), applyH(H, p.b))), 0) / measured.length;
       found.push(levenberg([a, b, scale, 0], residuals, quick ? 12 : 60));
     }
@@ -1202,11 +1259,11 @@
   }
   /* Which reading of each card fits the others: they lie in one plane and are equally large.
    * list: [[{quad, pen}, ...] per card] -> index per card */
-  function pickCards(list, pairs, f0, fixed, imgW, imgH) {
+  function pickCards(list, pairs, f0, fixed, imgW, imgH, C) {
     const measured = pairs.filter((p) => p.d > 0 && len(p.a, p.b) > 1e-6), pick = list.map(() => 0);
     if (list.length + measured.length < 2) return pick;
     const cost = (at) => {
-      const r = fitCards(at.map((k, i) => list[i][k].quad), measured, f0, fixed, imgW, imgH, [], true);
+      const r = fitCards(at.map((k, i) => list[i][k].quad), measured, f0, fixed, imgW, imgH, [], true, C);
       return r ? r.cost + at.reduce((v, k, i) => v + list[i][k].pen, 0) : Infinity;
     };
     let best = cost(pick);
@@ -1218,12 +1275,13 @@
     }
     return pick;
   }
-  function solveCards(cards, pairs, f0, fixed, imgW, imgH, keep) {
+  function solveCards(cards, pairs, f0, fixed, imgW, imgH, keep, C) {
+    const paper = !!C && C !== CARD;
     const quads = cards.map(orderCorners);
     if (!quads.length || quads.includes(null)) return null;
     const outline = keep && keep.length > 2 ? keep : [].concat(...quads);
     const measured = pairs.filter((p) => p.d > 0 && len(p.a, p.b) > 1e-6);
-    const best = fitCards(quads, measured, f0, fixed, imgW, imgH, outline);
+    const best = fitCards(quads, measured, f0, fixed, imgW, imgH, outline, false, C);
     if (!best) return null;
     const camera = best.camera, x = best.x, H = camera(x), tilt = Math.atan(Math.hypot(x[0], x[1])) * 180 / Math.PI;
     const r = { H, tilt, f: f0 * Math.exp(x[3]), mode: 'tilt', warn: '', worst: -1, card: -1,
@@ -1253,7 +1311,7 @@
     if (Math.max(...off) > 3 || Math.max(0, ...rel) > 0.025) { // the odd one out is the one without which the rest agree
       let low = Infinity, odd = null;
       if (quads.length + measured.length > 2) {
-        const attempt = (q, m, name) => { const o = q.length && fitCards(q, m, f0, fixed, imgW, imgH, outline, true); if (o && o.cost < low) { low = o.cost; odd = name; } };
+        const attempt = (q, m, name) => { const o = q.length && fitCards(q, m, f0, fixed, imgW, imgH, outline, true, C); if (o && o.cost < low) { low = o.cost; odd = name; } };
         quads.forEach((_, i) => attempt(quads.filter((q, j) => j !== i), measured, { card: i }));
         measured.forEach((p) => attempt(quads, measured.filter((q) => q !== p), { worst: pairs.indexOf(p) }));
       }
@@ -1266,7 +1324,10 @@
         const change = size.map((v, i) => Math.abs(v - mine[i])), i = change.indexOf(Math.max(...change));
         if (change[i] > 0.03 * mine[i]) { r.warn = 'cardangle'; if (change[i] > r.error.plus) r.error = { len: mine[i], plus: change[i] }; }
       }
-      if (quads.length === 1 && !measured.length) r.warn = 'onecard';
+      if (paper) { // one is enough, unless the piece reaches far beyond it
+        if (r.warn || (!measured.length && r.error.plus > 0.02 * r.error.len)) r.warn = 'paperfar';
+        else if (tilt > 60) r.warn = 'steep';
+      } else if (quads.length === 1 && !measured.length) r.warn = 'onecard';
       else if (!r.warn && tilt > 60) r.warn = 'steep';
     }
     return r;
@@ -1320,7 +1381,7 @@
       'pho.tip1': 'Stand as straight in front of the piece as you can.',
       'pho.tip2': 'Get the whole piece in view.',
       'pho.tip3': 'A background with another colour helps.',
-      'pho.tip4': 'Measure two or three distances on the piece. Nothing rectangular is needed.',
+      'pho.tip4': 'Put one sheet of A4 paper flat on the piece: it gives the size. No measuring needed.',
       'pho.private': 'The photo stays on this device.',
       'pho.loading': 'Reading the photo…',
       'pho.err.read': 'This file cannot be read as a picture. Use a JPG or PNG.',
@@ -1348,6 +1409,18 @@
       'pho.err.outline': 'Make the outline first.',
       'pho.err.self': 'The outline crosses itself. Move or delete points.',
       'pho.how': 'How do you know the size?',
+      'pho.how.paper': 'A sheet of paper on the piece',
+      'pho.paper.lead': 'Lay one sheet of printer paper flat on the piece, completely on it. It sets the size and corrects the camera angle.',
+      'pho.paper.a4': 'A4',
+      'pho.paper.a3': 'A3',
+      'pho.paper.letter': 'Letter',
+      'pho.paper.look': 'Looking for the paper…',
+      'pho.paper.ok': 'Paper found. Check that the green line runs along its edges; drag a corner if not. For a big piece, a measured distance makes it more precise.',
+      'pho.paper.tap': 'No paper found by itself. Tap the middle of the paper.',
+      'pho.paper.hand': 'No clear paper edges found there. Drag the four corners onto the corners of the paper.',
+      'pho.err.paper': 'Tap the paper first.',
+      'pho.warn.paperfar': 'The paper is small for this piece, so the far edges are less certain. Measure one long distance too, or add a second sheet of paper.',
+      'pho.warn.paper': 'The paper does not fit. Check its corners, that it lies flat, and the paper size chosen.',
       'pho.how.dist': 'I measured distances',
       'pho.how.cards': 'Bank cards on the piece',
       'pho.cards.lead': 'Lay three or four bank cards (at least two) flat on the piece, far apart and completely on it. Any card of that size will do, such as a loyalty card. They set the size and correct the camera angle.',
@@ -1368,8 +1441,6 @@
       'pho.above.lead': 'Measure one distance on the piece.',
       'pho.ref': 'What is the rectangle?',
       'pho.ref.sheet': 'The piece itself',
-      'pho.ref.a4': 'A4 paper',
-      'pho.ref.letter': 'Letter paper',
       'pho.ref.other': 'Another rectangle',
       'pho.unknown': 'I don\'t know its size',
       'pho.width': 'Width ({u})',
@@ -1428,7 +1499,7 @@
       'pho.tip1': 'Ga zo recht mogelijk voor het stuk staan.',
       'pho.tip2': 'Zorg dat het hele stuk in beeld is.',
       'pho.tip3': 'Een achtergrond met een andere kleur helpt.',
-      'pho.tip4': 'Meet twee of drie afstanden op het stuk. Er is niets rechthoekigs nodig.',
+      'pho.tip4': 'Leg één vel A4 plat op het stuk: dat geeft de maat. Meten is niet nodig.',
       'pho.private': 'De foto blijft op dit apparaat.',
       'pho.loading': 'Foto wordt gelezen…',
       'pho.err.read': 'Dit bestand kan niet als afbeelding worden gelezen. Gebruik een JPG of PNG.',
@@ -1456,6 +1527,18 @@
       'pho.err.outline': 'Maak eerst de omtrek.',
       'pho.err.self': 'De omtrek kruist zichzelf. Verplaats of wis punten.',
       'pho.how': 'Hoe weet u de maat?',
+      'pho.how.paper': 'Een vel papier op het stuk',
+      'pho.paper.lead': 'Leg één vel printerpapier plat op het stuk, er helemaal op. Het geeft de maat en corrigeert de camerahoek.',
+      'pho.paper.a4': 'A4',
+      'pho.paper.a3': 'A3',
+      'pho.paper.letter': 'Letter',
+      'pho.paper.look': 'Papier zoeken…',
+      'pho.paper.ok': 'Papier gevonden. Kijk of de groene lijn langs de randen loopt; versleep anders een hoek. Bij een groot stuk maakt een gemeten afstand het nauwkeuriger.',
+      'pho.paper.tap': 'Papier niet vanzelf gevonden. Tik op het midden van het papier.',
+      'pho.paper.hand': 'Daar zijn geen duidelijke papierranden gevonden. Sleep de vier hoeken naar de hoeken van het papier.',
+      'pho.err.paper': 'Tik eerst op het papier.',
+      'pho.warn.paperfar': 'Het papier is klein voor dit stuk, dus de verre randen zijn minder zeker. Meet ook één lange afstand, of leg er een tweede vel bij.',
+      'pho.warn.paper': 'Het papier klopt niet. Controleer de hoeken, of het plat ligt, en het gekozen papierformaat.',
       'pho.how.dist': 'Ik heb afstanden gemeten',
       'pho.how.cards': 'Bankpassen op het stuk',
       'pho.cards.lead': 'Leg drie of vier bankpassen (minstens twee) plat op het stuk, ver uit elkaar en er helemaal op. Elke pas van dat formaat is goed, zoals een klantenkaart. Ze bepalen de maat en corrigeren de camerahoek.',
@@ -1476,8 +1559,6 @@
       'pho.above.lead': 'Meet één afstand op het stuk.',
       'pho.ref': 'Wat is de rechthoek?',
       'pho.ref.sheet': 'Het stuk zelf',
-      'pho.ref.a4': 'A4-papier',
-      'pho.ref.letter': 'Letter-papier',
       'pho.ref.other': 'Een andere rechthoek',
       'pho.unknown': 'Ik weet de maat ervan niet',
       'pho.width': 'Breedte ({u})',
@@ -1536,7 +1617,7 @@
       'pho.tip1': 'Placez-vous le plus en face possible de la pièce.',
       'pho.tip2': 'Toute la pièce doit être visible.',
       'pho.tip3': 'Un fond d\'une autre couleur aide.',
-      'pho.tip4': 'Mesurez deux ou trois distances sur la pièce. Rien de rectangulaire n\'est nécessaire.',
+      'pho.tip4': 'Posez une feuille A4 à plat sur la pièce : elle donne la taille. Rien à mesurer.',
       'pho.private': 'La photo reste sur cet appareil.',
       'pho.loading': 'Lecture de la photo…',
       'pho.err.read': 'Ce fichier ne peut pas être lu comme image. Utilisez un JPG ou un PNG.',
@@ -1564,6 +1645,18 @@
       'pho.err.outline': 'Tracez d\'abord le contour.',
       'pho.err.self': 'Le contour se croise. Déplacez ou supprimez des points.',
       'pho.how': 'Comment connaissez-vous la taille ?',
+      'pho.how.paper': 'Une feuille de papier sur la pièce',
+      'pho.paper.lead': 'Posez une feuille de papier d\'imprimante bien à plat, entièrement sur la pièce. Elle donne la taille et corrige l\'angle de prise de vue.',
+      'pho.paper.a4': 'A4',
+      'pho.paper.a3': 'A3',
+      'pho.paper.letter': 'Letter',
+      'pho.paper.look': 'Recherche de la feuille…',
+      'pho.paper.ok': 'Feuille trouvée. Vérifiez que la ligne verte suit ses bords ; sinon, faites glisser un coin. Pour une grande pièce, une distance mesurée est plus précise.',
+      'pho.paper.tap': 'Feuille non trouvée. Touchez le milieu de la feuille.',
+      'pho.paper.hand': 'Aucun bord net trouvé ici. Faites glisser les quatre coins sur les coins de la feuille.',
+      'pho.err.paper': 'Touchez d\'abord la feuille.',
+      'pho.warn.paperfar': 'La feuille est petite pour cette pièce : les bords éloignés sont moins sûrs. Mesurez aussi une longue distance, ou ajoutez une deuxième feuille.',
+      'pho.warn.paper': 'La feuille ne correspond pas. Vérifiez ses coins, qu\'elle est à plat, et le format choisi.',
       'pho.how.dist': 'J\'ai mesuré des distances',
       'pho.how.cards': 'Cartes bancaires sur la pièce',
       'pho.cards.lead': 'Posez trois ou quatre cartes bancaires (au moins deux) à plat sur la pièce, bien écartées et entièrement dessus. Toute carte de ce format convient, comme une carte de fidélité. Elles donnent la taille et corrigent l\'angle de vue.',
@@ -1584,8 +1677,6 @@
       'pho.above.lead': 'Mesurez une distance sur la pièce.',
       'pho.ref': 'Quel est le rectangle ?',
       'pho.ref.sheet': 'La pièce elle-même',
-      'pho.ref.a4': 'Feuille A4',
-      'pho.ref.letter': 'Feuille Letter',
       'pho.ref.other': 'Un autre rectangle',
       'pho.unknown': 'Je ne connais pas sa taille',
       'pho.width': 'Largeur ({u})',
@@ -1644,7 +1735,7 @@
       'pho.tip1': 'Póngase lo más de frente posible a la pieza.',
       'pho.tip2': 'Que se vea la pieza entera.',
       'pho.tip3': 'Ayuda un fondo de otro color.',
-      'pho.tip4': 'Mida dos o tres distancias en la pieza. No hace falta nada rectangular.',
+      'pho.tip4': 'Ponga una hoja A4 plana sobre la pieza: da el tamaño. No hace falta medir.',
       'pho.private': 'La foto se queda en este dispositivo.',
       'pho.loading': 'Leyendo la foto…',
       'pho.err.read': 'Este archivo no se puede leer como imagen. Use un JPG o PNG.',
@@ -1672,6 +1763,18 @@
       'pho.err.outline': 'Haga primero el contorno.',
       'pho.err.self': 'El contorno se cruza consigo mismo. Mueva o borre puntos.',
       'pho.how': '¿Cómo sabe el tamaño?',
+      'pho.how.paper': 'Una hoja de papel sobre la pieza',
+      'pho.paper.lead': 'Ponga una hoja de papel de impresora plana, entera sobre la pieza. Da el tamaño y corrige el ángulo de la cámara.',
+      'pho.paper.a4': 'A4',
+      'pho.paper.a3': 'A3',
+      'pho.paper.letter': 'Letter',
+      'pho.paper.look': 'Buscando el papel…',
+      'pho.paper.ok': 'Papel encontrado. Compruebe que la línea verde sigue sus bordes; si no, arrastre una esquina. En una pieza grande, una distancia medida da más precisión.',
+      'pho.paper.tap': 'No se encontró el papel. Toque el centro del papel.',
+      'pho.paper.hand': 'Ahí no se ven bordes claros. Arrastre las cuatro esquinas a las del papel.',
+      'pho.err.paper': 'Toque primero el papel.',
+      'pho.warn.paperfar': 'El papel es pequeño para esta pieza: los bordes lejanos son menos seguros. Mida también una distancia larga o añada otra hoja.',
+      'pho.warn.paper': 'El papel no encaja. Revise sus esquinas, que esté plano y el formato elegido.',
       'pho.how.dist': 'He medido distancias',
       'pho.how.cards': 'Tarjetas bancarias sobre la pieza',
       'pho.cards.lead': 'Coloque tres o cuatro tarjetas bancarias (al menos dos) planas sobre la pieza, separadas y completamente dentro de ella. Sirve cualquier tarjeta de ese formato, como una de fidelidad. Dan el tamaño y corrigen el ángulo de la cámara.',
@@ -1692,8 +1795,6 @@
       'pho.above.lead': 'Mida una distancia en la pieza.',
       'pho.ref': '¿Cuál es el rectángulo?',
       'pho.ref.sheet': 'La propia pieza',
-      'pho.ref.a4': 'Hoja A4',
-      'pho.ref.letter': 'Hoja Letter',
       'pho.ref.other': 'Otro rectángulo',
       'pho.unknown': 'No sé su tamaño',
       'pho.width': 'Ancho ({u})',
@@ -1737,7 +1838,7 @@
   // ---------- the dialog ----------
   const pictures = new Map(); // id -> canvas with the photo
   const T = (k, v) => (root.I18n ? root.I18n.t(k, v) : k);
-  const MAX_PHOTO = 3000, SEG_MAX = 1200, HANDLE = 22, EDGE = 14, A4 = { w: 297, h: 210 }, LETTER = { w: 279.4, h: 215.9 };
+  const MAX_PHOTO = 3000, SEG_MAX = 1200, HANDLE = 22, EDGE = 14;
   let dom = null, S = null;
 
   const radio = (name, value, key) => '<label class="pho-check"><input type="radio" name="' + name + '" value="' + value + '"><span data-i18n="' + key + '"></span></label>';
@@ -1764,11 +1865,12 @@
     '<div class="pho-tools">' + button('pho-closering', 'pho.closeRing') + button('pho-del', 'pho.del') + button('pho-undo', 'pho.undo') + button('pho-reset', 'pho.reset') + '</div></section>' +
     // 3
     '<section data-pane="3"><p class="pho-nophoto" data-i18n="pho.noPhoto"></p>' +
-    '<fieldset class="pho-refs pho-how"><legend data-i18n="pho.how"></legend>' + ['dist', 'cards', 'rect', 'above'].map((m) => radio('phoHow', m, 'pho.how.' + m)).join('') + '</fieldset>' +
-    '<div class="pho-rect"><fieldset class="pho-refs"><legend data-i18n="pho.ref"></legend>' + ['sheet', 'a4', 'letter', 'other'].map((r) => radio('phoRef', r, 'pho.ref.' + r)).join('') + '</fieldset>' +
+    '<fieldset class="pho-refs pho-how"><legend data-i18n="pho.how"></legend>' + ['paper', 'dist', 'cards', 'rect', 'above'].map((m) => radio('phoHow', m, 'pho.how.' + m)).join('') + '</fieldset>' +
+    '<div class="pho-rect"><fieldset class="pho-refs"><legend data-i18n="pho.ref"></legend>' + ['sheet', 'other'].map((r) => radio('phoRef', r, 'pho.ref.' + r)).join('') + '</fieldset>' +
     '<div class="pho-sizes"><label class="pho-check"><input type="checkbox" class="pho-unknown"><span data-i18n="pho.unknown"></span></label>' +
     '<div class="pho-row"><label class="pho-field"><span class="pho-wl"></span><input type="text" inputmode="decimal" class="pho-w"></label><label class="pho-field"><span class="pho-hl"></span><input type="text" inputmode="decimal" class="pho-h"></label></div></div>' +
     button('pho-swap', 'pho.swap') + '</div>' +
+    '<div class="pho-seg pho-papers" role="group">' + ['a4', 'a3', 'letter'].map((t) => '<button type="button" data-paper="' + t + '" data-i18n="pho.paper.' + t + '"></button>').join('') + '</div>' +
     '<p class="pho-lead"></p><p class="pho-tap" role="status"></p><div class="pho-cards"></div><div class="pho-pairs"></div><p class="pho-warn" role="status"></p>' +
     button('pho-adddist', 'pho.addDist') +
     '<div class="pho-prevbox"><b data-i18n="pho.preview"></b><canvas class="pho-prev"></canvas><div class="pho-prevrow"><span class="muted pho-grid"></span>' + button('pho-turn', 'pho.turn') + '</div></div>' +
@@ -1813,7 +1915,14 @@
     dom.undo.addEventListener('click', () => undo());
     dom.reset.addEventListener('click', () => { stopSearch(); remember(); Object.assign(S, { outline: [], closed: false, strokes: [], edited: false, sel: -1, note: '', found: '', tool: 'draw' }); render(); });
     // step 3
-    for (const r of dom.hows) r.addEventListener('change', () => { S.how = r.value; S.tapping = null; S.dirty = true; if (S.how === 'rect') needCorners(); else if (S.how !== 'cards' && !S.pairs.length) S.tapping = { a: null }; render(); });
+    dom.papers = dom.box.querySelector('.pho-papers');
+    for (const b of dom.papers.children) b.addEventListener('click', () => {
+      if (S.paper === b.dataset.paper) return;
+      S.paper = b.dataset.paper; S.dirty = true;
+      if (!S.papers.length) S.looked = false; // (another shape: look again)
+      render(); autoPaper();
+    });
+    for (const r of dom.hows) r.addEventListener('change', () => { S.how = r.value; S.tapping = null; S.dirty = true; if (S.how === 'rect') needCorners(); else if (S.how === 'paper') autoPaper(); else if (S.how !== 'cards' && !S.pairs.length) S.tapping = { a: null }; render(); });
     for (const r of dom.refs) r.addEventListener('change', () => { S.ref = r.value; S.swap = false; S.dirty = true; if (S.cornersAuto) S.corners = null; needCorners(); render(); });
     dom.unknown.addEventListener('change', () => { S.unknown[S.ref] = dom.unknown.checked; S.dirty = true; render(); });
     for (const [el, key] of [[dom.w, 'w'], [dom.h, 'h']]) el.addEventListener('input', () => {
@@ -1852,7 +1961,7 @@
     if (e.key === 'Escape') {
       e.preventDefault();
       if (!dom.confirm.hidden) { dom.confirm.hidden = true; dom.next.focus(); }
-      else if (S.step === 3 && S.tapping && (S.pairs.length || S.how === 'cards')) { S.tapping = null; render(); }
+      else if (S.step === 3 && S.tapping && (S.pairs.length || byRef())) { S.tapping = null; render(); }
       else if (S.step === 2 && (S.tool === 'plus' || S.tool === 'minus')) { S.tool = 'points'; render(); }
       else if (S.step > 1 && !S.noPhoto) go(S.step - 1);
       else askClose();
@@ -1874,7 +1983,7 @@
   function fresh(opts) {
     return { opts, step: 1, id: null, photo: null, segImg: null, noPhoto: false, focal: null,
       outline: [], closed: false, strokes: [], edited: false, sel: -1, stack: [], tool: 'draw', brush: 16, found: '', note: '', searching: 0,
-      how: 'dist', ref: 'sheet', swap: false, size: { sheet: { w: NaN, h: NaN }, other: { w: NaN, h: NaN } }, unknown: { sheet: true, other: true },
+      how: 'paper', paper: root.Units && root.Units.isInch() ? 'letter' : 'a4', papers: [], looked: false, ref: 'sheet', swap: false, size: { sheet: { w: NaN, h: NaN }, other: { w: NaN, h: NaN } }, unknown: { sheet: true, other: true },
       corners: null, cornersAuto: true, cards: [], pairs: [], tapping: null, quarter: 0, inset: 0, name: opts.name || '', qty: opts.qty || 1, dirty: false,
       cam: { k: 1, x: 0, y: 0 }, pointers: new Map(), drag: null, pinch: null, status: '', loading: 0, cache: null };
   }
@@ -1884,6 +1993,7 @@
   function restore(p) {
     S.inset = p.inset > 0 ? p.inset : 0;
     if (p.ref && p.ref !== 'skip') S.ref = p.ref;
+    if (PAPER[p.paper]) S.paper = p.paper;
     S.how = p.v === 2 ? p.how : p.ref === 'skip' ? 'above' : p.ref ? 'rect' : 'dist';
     S.swap = !!(p.v === 2 ? p.swap : p.turn);
     S.quarter = p.quarter || 0;
@@ -1898,6 +2008,12 @@
       S.outline = isPoints(p.outline) ? copy(p.outline) : []; S.closed = S.outline.length > 2;
       if (isPoints(p.corners) && p.corners.length === 4) { S.corners = copy(p.corners); S.cornersAuto = false; }
       S.cards = (p.cards || []).filter((q) => q && isPoints(q.c) && q.c.length === 4).map(copy);
+      S.papers = (p.papers || []).filter((q) => q && isPoints(q.c) && q.c.length === 4).map(copy);
+      if (S.how === 'paper') S.looked = true;
+      if (PAPER[S.ref]) { // (an earlier version: paper was one of the rectangles)
+        S.paper = S.ref; S.ref = 'other';
+        if (S.how === 'rect') { S.how = 'paper'; S.looked = true; S.papers = S.corners ? [{ c: S.corners }] : []; S.corners = null; }
+      }
       S.pairs = (p.pairs || []).filter((q) => isPoints([q.a, q.b])).map(copy);
       S.tool = S.closed ? 'points' : 'draw';
       S.step = 2;
@@ -1968,7 +2084,7 @@
     stopSearch();
     Object.assign(st, { status: '', photo: c, segImg: null, focal, id: 'ph' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7),
       outline: [], closed: false, strokes: [], edited: false, stack: [], sel: -1, tool: 'draw', found: '', note: '',
-      corners: null, cornersAuto: true, cards: [], pairs: [], quarter: 0, cache: null, dirty: true });
+      corners: null, cornersAuto: true, cards: [], papers: [], looked: false, pairs: [], quarter: 0, cache: null, dirty: true });
     pictures.set(st.id, c);
     go(2);
     search({ auto: true }, 'auto');
@@ -2096,9 +2212,11 @@
   }
 
   // ----- size and angle -----
+  // things of a known size lying on the piece: cards, or paper
+  const byRef = () => S.how === 'cards' || S.how === 'paper';
+  const refs = () => (S.how === 'paper' ? S.papers : S.cards);
+  const refKind = () => (S.how === 'paper' ? PAPER[S.paper] : CARD);
   function refSize() {
-    if (S.ref === 'a4') return A4;
-    if (S.ref === 'letter') return LETTER;
     if (S.unknown[S.ref]) return null;
     const s = S.size[S.ref];
     return s.w > 0 && s.h > 0 ? s : null;
@@ -2128,9 +2246,9 @@
     }
     const W = S.photo.width, H = S.photo.height, f = focalPixels(S.focal, W, H);
     if (S.how === 'dist') return solveCamera(S.pairs, f, W, H, S.outline) || { error: 'pho.err.scale' };
-    if (S.how === 'cards') {
-      if (!S.cards.length) return { error: 'pho.err.card' };
-      return solveCards(S.cards.map((q) => q.c), S.pairs, f, S.focal > 0, W, H, S.outline) || { error: 'pho.err.cardcross' };
+    if (byRef()) {
+      if (!refs().length) return { error: S.how === 'paper' ? 'pho.err.paper' : 'pho.err.card' };
+      return solveCards(refs().map((q) => q.c), S.pairs, f, S.focal > 0, W, H, S.outline, refKind()) || { error: 'pho.err.cardcross' };
     }
     if (!S.corners || !quadOk(S.corners)) return { error: 'pho.err.cross' };
     if (sizeMissing()) return { error: 'pho.err.size' };
@@ -2141,7 +2259,7 @@
     return diffs({ H: mul3([s.sx, 0, 0, 0, s.sy, 0, 0, 0, 1], rect.H), warn: s.error === 'parallel' && !rect.known ? 'parallel' : s.error === 'inconsistent' ? 'inconsistent' : '' });
   }
   function model() {
-    const key = JSON.stringify([S.how, S.pairs, S.cards, S.corners, S.ref, S.size, S.unknown, S.swap, S.outline]);
+    const key = JSON.stringify([S.how, S.pairs, S.cards, S.papers, S.paper, S.corners, S.ref, S.size, S.unknown, S.swap, S.outline]);
     if (!S.cache || S.cache.key !== key) S.cache = { key, m: solve() };
     return S.cache.m;
   }
@@ -2177,7 +2295,7 @@
     const r = result(), b = Geo.bbox(r.full), mm = round(r.full.map((p) => [p[0] - b.minX, p[1] - b.minY]));
     const p = S.noPhoto ? Object.assign(copy(S.opts.p), { inset: S.inset, mm, quarter: 0 }) : {
       v: 2, id: S.id, outline: round(S.outline), how: S.how, ref: S.ref, size: copy(S.size), unknown: copy(S.unknown), swap: S.swap,
-      corners: S.corners && !S.cornersAuto ? round(S.corners) : null, cards: S.cards.map((q) => ({ c: round(q.c), hand: q.hand })), pairs: copy(S.pairs), focal: S.focal, quarter: S.quarter, inset: S.inset, mm,
+      corners: S.corners && !S.cornersAuto ? round(S.corners) : null, cards: S.cards.map((q) => ({ c: round(q.c), hand: q.hand })), paper: S.paper, papers: S.papers.map((q) => ({ c: round(q.c), hand: q.hand })), pairs: copy(S.pairs), focal: S.focal, quarter: S.quarter, inset: S.inset, mm,
     };
     const out = { kind: 'photo', p, rings: r.sheet.rings, w: r.sheet.w, h: r.sheet.h, qty: S.qty, name: S.name.trim() || T('pho.name.ph') };
     const done = S.done;
@@ -2191,9 +2309,10 @@
     S.step = step; S.sel = -1; S.tapping = null; S.note = ''; S.drag = null; S.pinch = null; S.pointers.clear();
     if (step === 3 && !S.noPhoto) {
       needCorners();
-      if (S.how !== 'rect' && S.how !== 'cards' && !S.pairs.length) S.tapping = { a: null };
+      if (S.how !== 'rect' && !byRef() && !S.pairs.length) S.tapping = { a: null };
     }
     render(); resize(); fit(); draw();
+    if (step === 3 && !S.noPhoto) autoPaper();
     dom.box.querySelector('.pho-side').scrollTop = 0;
   }
 
@@ -2250,12 +2369,14 @@
         if (!typing) for (const [el, k] of [[dom.w, 'w'], [dom.h, 'h']]) el.value = S.size[S.ref][k] > 0 ? U.inp(S.size[S.ref][k], 1) : '';
       }
       dom.swap.hidden = !refSize();
+      dom.papers.hidden = S.noPhoto || S.how !== 'paper';
+      for (const b of dom.papers.children) { const on = b.dataset.paper === S.paper; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); }
       dom.lead.textContent = S.noPhoto ? '' : T('pho.' + S.how + '.lead');
-      const cards = S.how === 'cards' && !S.noPhoto;
+      const cards = byRef() && !S.noPhoto, ap = S.how === 'paper';
       dom.tap.hidden = !S.tapping && !cards;
       if (S.tapping) dom.tap.textContent = T(S.tapping.a ? 'pho.tapB' : 'pho.tapA');
-      else if (cards) dom.tap.textContent = T(S.cards.some((q) => q.hand) ? 'pho.card.hand' : S.cards.length ? 'pho.card.next' : 'pho.card.first');
-      dom.cards.hidden = !cards || !S.cards.length;
+      else if (cards) dom.tap.textContent = T(ap ? (S.lookingPaper ? 'pho.paper.look' : refs().some((q) => q.hand) ? 'pho.paper.hand' : refs().length ? 'pho.paper.ok' : 'pho.paper.tap') : S.cards.some((q) => q.hand) ? 'pho.card.hand' : S.cards.length ? 'pho.card.next' : 'pho.card.first');
+      dom.cards.hidden = !cards || !refs().length;
       if (cards && !typing) renderCards();
       dom.adddist.hidden = !!S.tapping;
       dom.adddist.textContent = T(S.pairs.length ? 'pho.addDist2' : 'pho.addDist');
@@ -2269,12 +2390,12 @@
   }
   function renderCards() {
     dom.cards.textContent = '';
-    S.cards.forEach((card, i) => {
+    refs().forEach((card, i) => {
       const row = document.createElement('div'); row.className = 'pho-card';
-      const title = document.createElement('b'); title.textContent = T('pho.card', { i: i + 1 });
+      const title = document.createElement('b'); title.textContent = S.how === 'paper' ? T('pho.paper.' + S.paper) + (S.papers.length > 1 ? ' ' + (i + 1) : '') : T('pho.card', { i: i + 1 });
       const rm = document.createElement('button'); rm.type = 'button'; rm.className = 'ghost'; rm.textContent = '×';
       rm.setAttribute('aria-label', T('pho.remove') + ': ' + title.textContent);
-      rm.addEventListener('click', () => { S.cards.splice(i, 1); S.dirty = true; render(); });
+      rm.addEventListener('click', () => { refs().splice(i, 1); S.dirty = true; render(); });
       row.append(title, rm);
       dom.cards.appendChild(row);
     });
@@ -2286,19 +2407,34 @@
     const img = p.getContext('2d').getImageData(x0, y0, w, h);
     return { img, x0, y0 };
   }
+  // the paper is looked for once by itself, after the panel is on screen; a tap on it does the same by hand
+  function autoPaper() {
+    if (S.how !== 'paper' || S.looked || S.papers.length || !S.photo) return;
+    const st = S;
+    S.looked = true; S.lookingPaper = true; render();
+    setTimeout(() => {
+      if (S !== st) return;
+      S.lookingPaper = false;
+      const p = S.photo;
+      let r = null;
+      try { r = findPaper(p.getContext('2d').getImageData(0, 0, p.width, p.height), focalPixels(S.focal, p.width, p.height), PAPER[S.paper], S.outline); } catch (e) { console.warn(e); }
+      if (r && !S.papers.length) { S.papers.push({ c: r.quad, hand: false, alts: r.alts }); S.dirty = true; }
+      render();
+    }, 40);
+  }
   function addCard(at) {
     const p = S.photo, all = { img: p.getContext('2d').getImageData(0, 0, p.width, p.height) };
-    const f = focalPixels(S.focal, p.width, p.height), r = findCard(all.img, at, f);
+    const f = focalPixels(S.focal, p.width, p.height), r = findCard(all.img, at, f, refKind()), have = refs(), big = S.how === 'paper' ? 2 : 1;
     let c = r && r.quad;
     if (!c) { // to be put right by hand, starting from the size of the last one
-      const last = S.cards[S.cards.length - 1], w = 45 / S.cam.k, h = 28 / S.cam.k;
+      const last = have[have.length - 1], w = 45 * big / S.cam.k, h = 28 * big / S.cam.k;
       const m = last && last.c.reduce((v, q) => [v[0] + q[0] / 4, v[1] + q[1] / 4], [0, 0]);
       c = last ? last.c.map((q) => clamp([q[0] - m[0] + at[0], q[1] - m[1] + at[1]])) : [[-w, -h], [w, -h], [w, h], [-w, h]].map((q) => clamp([at[0] + q[0], at[1] + q[1]]));
     }
-    S.cards.push({ c, hand: !r || r.score < 0.45, alts: r && r.alts });
+    have.push({ c, hand: !r || r.score < 0.45, alts: r && r.alts });
     // the readings of the cards found so far are weighed again with this one; those moved by hand stay
-    const pick = pickCards(S.cards.map((q) => q.alts || [{ quad: q.c, pen: 0 }]), S.pairs, f, S.focal > 0, p.width, p.height);
-    if (!S.cards.some((q) => q.hand)) S.cards.forEach((q, i) => { if (q.alts) q.c = q.alts[pick[i]].quad.map((c) => c.slice()); });
+    const pick = pickCards(have.map((q) => q.alts || [{ quad: q.c, pen: 0 }]), S.pairs, f, S.focal > 0, p.width, p.height, refKind());
+    if (!have.some((q) => q.hand)) have.forEach((q, i) => { if (q.alts) q.c = q.alts[pick[i]].quad.map((c) => c.slice()); });
     S.dirty = true;
     render();
   }
@@ -2339,7 +2475,7 @@
       dom.result.textContent = r.sheet ? T('pho.result', { size: U.size(r.sheet.w, r.sheet.h), area: U.area(r.sheet.area) }) : '';
       const m = r.m;
       const warn = m && m.warn, digits = { digits: U.isInch() ? 2 : 0 };
-      dom.warn.textContent = warn ? T('pho.warn.' + warn, m.card >= 0 ? { i: m.card + 1 } : m.worst >= 0 ? { i: m.worst + 1, v: U.fmtU(Math.abs(m.diff[m.worst]), digits) } : {}) : '';
+      dom.warn.textContent = warn ? T('pho.warn.' + (warn === 'card' && S.how === 'paper' ? 'paper' : warn), m.card >= 0 ? { i: m.card + 1 } : m.worst >= 0 ? { i: m.worst + 1, v: U.fmtU(Math.abs(m.diff[m.worst]), digits) } : {}) : '';
       dom.warn.hidden = !warn;
       const acc = r.sheet && m.error && m.error.plus < 0.2 * m.error.len ? m.error : null;
       dom.acc.hidden = !acc;
@@ -2448,7 +2584,7 @@
     if (S.step === 2 && S.tool === 'points') S.outline.forEach((p, i) => out.push({ type: 'point', i, s: toScreen(p) }));
     if (S.step === 3) {
       if (S.how === 'rect' && !S.noPhoto && S.corners) S.corners.forEach((p, i) => out.push({ type: 'corner', i, s: toScreen(p) }));
-      if (S.how === 'cards' && !S.noPhoto) S.cards.forEach((q, i) => q.c.forEach((p, j) => out.push({ type: 'card', i, j, s: toScreen(p) })));
+      if (byRef() && !S.noPhoto) refs().forEach((q, i) => q.c.forEach((p, j) => out.push({ type: 'card', i, j, s: toScreen(p) })));
       S.pairs.forEach((p, i) => { out.push({ type: 'a', i, s: toScreen(p.a) }); out.push({ type: 'b', i, s: toScreen(p.b) }); });
     }
     return out;
@@ -2458,9 +2594,9 @@
     for (const h of handles()) { const k = len(h.s, at); if (k <= d) { d = k; best = h; } }
     return best;
   }
-  function getPoint(h) { return h.type === 'card' ? S.cards[h.i].c[h.j] : h.type === 'corner' ? S.corners[h.i] : h.type === 'point' ? S.outline[h.i] : S.pairs[h.i][h.type]; }
+  function getPoint(h) { return h.type === 'card' ? refs()[h.i].c[h.j] : h.type === 'corner' ? S.corners[h.i] : h.type === 'point' ? S.outline[h.i] : S.pairs[h.i][h.type]; }
   function setPoint(h, p) {
-    if (h.type === 'card') { S.cards[h.i].c[h.j] = p; S.cards[h.i].alts = null; } else if (h.type === 'corner') { S.corners[h.i] = p; S.cornersAuto = false; } else if (h.type === 'point') S.outline[h.i] = p; else S.pairs[h.i][h.type] = p;
+    if (h.type === 'card') { refs()[h.i].c[h.j] = p; refs()[h.i].alts = null; } else if (h.type === 'corner') { S.corners[h.i] = p; S.cornersAuto = false; } else if (h.type === 'point') S.outline[h.i] = p; else S.pairs[h.i][h.type] = p;
   }
   // the nearest place on the outline: {i: edge, p (screen), d}
   function onEdge(at) {
@@ -2561,7 +2697,7 @@
       }
     } else if (g.moved) {
       if (g.h && g.h.type === 'point') remember(g.before);
-      if (g.h && g.h.type === 'card') settle(S.cards[g.h.i]);
+      if (g.h && g.h.type === 'card') settle(refs()[g.h.i]);
       render();
     } else tap(g);
   }
@@ -2596,7 +2732,7 @@
         return;
       }
       render();
-    } else if (S.step === 3 && S.how === 'cards' && !S.noPhoto && inside && !S.cards.some((q) => within(q.c, world))) addCard(world);
+    } else if (S.step === 3 && byRef() && !S.lookingPaper && !S.noPhoto && inside && !refs().some((q) => within(q.c, world))) addCard(world);
   }
   const within = (q, p) => { const s = q.map((a, i) => { const b = q[(i + 1) % 4]; return (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]); }); return s.every((v) => v > 0) || s.every((v) => v < 0); };
 
@@ -2684,7 +2820,7 @@
       line(g, c, true, col, 2);
       for (const p of c) { g.beginPath(); g.arc(p[0], p[1], 13, 0, 2 * Math.PI); g.strokeStyle = 'rgba(0,0,0,.55)'; g.lineWidth = 4; g.stroke(); g.strokeStyle = col; g.lineWidth = 2; g.stroke(); dot(g, p, 3, col); }
     }
-    if (S.how === 'cards' && !S.noPhoto) S.cards.forEach((q, i) => {
+    if (byRef() && !S.noPhoto) refs().forEach((q, i) => {
       const c = q.c.map(toScreen), col = !quadOk(q.c) ? '#ff6b5e' : q.hand ? '#ffb347' : '#8fe0a0';
       line(g, c, true, col, 2);
       const b = Geo.bbox(c), size = Math.min(b.maxX - b.minX, b.maxY - b.minY), r = Math.max(2, Math.min(5, size / 14));
@@ -2713,7 +2849,7 @@
     g.drawImage(bmp, cx - world[0] * z, cy - world[1] * z, bmp.width * z, bmp.height * z);
     // the lines that end in this point
     const near = [];
-    if (h.type === 'card') near.push(S.cards[h.i].c[(h.j + 3) % 4], S.cards[h.i].c[(h.j + 1) % 4]);
+    if (h.type === 'card') near.push(refs()[h.i].c[(h.j + 3) % 4], refs()[h.i].c[(h.j + 1) % 4]);
     else if (h.type === 'corner') near.push(S.corners[(h.i + 3) % 4], S.corners[(h.i + 1) % 4]);
     else if (h.type === 'point') {
       const n = S.outline.length;
@@ -2731,7 +2867,7 @@
 
   const api = { open, has: (id) => pictures.has(id), isOpen: () => !!S,
     homography, invert, applyH, quadOk, orderCorners, estimateAspect, rectify, selfIntersects, simplify, inset, solveScale, finish,
-    segmentationCore, straighten, levelAngle, focalPixels, planeHomography, solveCamera, CARD, refineQuad, findCard, pickCards, solveCards, exifFocal, STRINGS };
+    segmentationCore, straighten, levelAngle, focalPixels, planeHomography, solveCamera, CARD, PAPER, refineQuad, findCard, findPaper, pickCards, solveCards, exifFocal, STRINGS };
   root.PhotoSheet = api;
   if (isNode) module.exports = api;
 })(typeof self !== 'undefined' ? self : globalThis);
