@@ -302,3 +302,8 @@ Design: DESIGN-JOBS-AND-SHEETS.md. The engine is unchanged.
 - Staircase, Chrome, 14 workers, 150 s, seed offsets 0/8/16/24, fitness (lower is better): live 44.26 44.68 44.23 44.70 (mean 44.47), by net area 44.34 44.39 44.40 44.56 (44.42), by unitCost 44.37 44.08 44.30 44.30 (44.26). Last sheet live 38/59/60/52%, unitCost 41/60/41/44%. All nine sheets. Two offsets better, two slightly worse: a small gain, four runs only.
 - CutNest tests, 10 workers, 60 s, one run: test 2 five -> four sheets (after 25 s); test 3 equal (one sheet); test 4 five sheets both, fitness 23.62 -> 23.72 (0.4% worse).
 - Open: about 100 tries in 150 s is few; 9 of 10 fail. Ideas: tell beforehand which tries can fit (a learned guess), start sparrow from the present layout instead of from nothing (its wasm interface has no start layout).
+
+## Moving parts by hand (2026-12-26)
+- js/hand-place.js (view, queue, worker) and js/shove.js (engine: insert, queue, angles), message `shove` in js/nest-worker.js, applyHand in js/app.js. Built on search() of js/separate.js: `pin` (unit that does not move), `tol` (part that only just fits the sheet), `setNear(r)` (units only move locally). Those three are unused by the normal search.
+- Every result goes through adoptSheet. A hand-made layout becomes `best`; a resumed search replaces it as soon as it finds a better fitness (there is no lock on hand-placed parts yet).
+- A part in a hole cannot be picked on its own: the whole block comes along.

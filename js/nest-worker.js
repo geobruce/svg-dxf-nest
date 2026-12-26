@@ -19,7 +19,7 @@
  * check -> {type: 'checked', result: {fits: [bool per type], why: [string per type]}, nOri}
  * Placements carry angle and flip as the truth; r is the index into the type's orientation list,
  * or -1 for an angle found by edge matching (cfg.edgeMatch) that is not in the list. */
-importScripts('profiler.js', '../lib/clipper.js', 'geometry.js', 'minkowski.js', 'ga.js', 'polyomino.js', 'ring-pattern.js', 'offcut.js', 'nest-core.js', 'sparrow-bridge.js', 'separate.js', 'part-roles.js', 'tight-fill.js', 'partners.js', 'sheet-fill.js');
+importScripts('profiler.js', '../lib/clipper.js', 'geometry.js', 'minkowski.js', 'ga.js', 'polyomino.js', 'ring-pattern.js', 'offcut.js', 'nest-core.js', 'sparrow-bridge.js', 'separate.js', 'shove.js', 'part-roles.js', 'tight-fill.js', 'partners.js', 'sheet-fill.js');
 try { importScripts('nearest.js'); } catch (_) { /* JS distance fallback */ }
 importScripts('search-lab.js');
 let core = null, initData = null, sepJob = null, lab = null, filling = null, fillClip = null;
@@ -129,6 +129,18 @@ async function handle(e) {
     } catch (err) {
       self.postMessage({ type: 'separated', job: m.job, ok: false, info: { error: String(err && err.stack || err) } });
     }
+  } else if (m.type === 'shove') {
+    // a part put down by hand on a paused layout (js/shove.js): {op: 'insert' | 'queue' | 'angles', ...} -> shoved {seq, info}
+    let info;
+    try {
+      if (!sepJob) {
+        const instances = [];
+        (initData.counts || []).forEach((n, t) => { for (let k = 0; k < n; k++) instances.push({ id: instances.length, t }); });
+        sepJob = { types: initData.types, sheets: initData.sheets, cfg: initData.cfg, instances, queue: m.sheetQueue };
+      }
+      info = Shove[m.op](core, sepJob, m);
+    } catch (err) { info = { ok: false, why: 'error', error: String(err && err.stack || err) }; }
+    self.postMessage({ type: 'shoved', seq: m.seq, op: m.op, info });
   } else if (m.type === 'fill') {
     // one slice of the sheet-by-sheet filling (js/sheet-fill.js); the search itself stays here between the slices
     try {

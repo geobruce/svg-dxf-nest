@@ -1928,11 +1928,13 @@
     }
     $('btnShowCurrent').hidden = !best;
     $('btnAddSheetRun').hidden = !best || !(best.layout.unplaced || []).length;
+    if (hand) hand.redraw();
     updateSteps();
   }
   // Start / Resume / Pause / New run buttons: Resume only while the paused search still matches the job
   function setRunUI() {
     const running = !!run, can = canResume();
+    if (hand && running) hand.stop();
     if (!running) $('stWorkers').textContent = '0';
     for (const id of ['btnStart', 'btnStart2']) { const b = $(id); b.hidden = running; b.textContent = can ? T('btn.resume') : paused ? T('btn.startShort') : T('btn.start'); }
     for (const id of ['btnStop', 'btnStop2']) { const b = $(id); b.hidden = !running; b.textContent = T('btn.pause'); b.title = T('btn.pause.title'); }
@@ -2951,6 +2953,7 @@
       }
       scene.appendChild(g);
     });
+    if (hand) hand.redraw();
     if (keepView) return;
     if (!viewFitted || !run || !run.userView) viewFitted = fit(width, height) !== false;
   }
@@ -3044,6 +3047,28 @@
     if (window.ResizeObserver) { let raf = 0; new ResizeObserver(() => { cancelAnimationFrame(raf); raf = requestAnimationFrame(refit); }).observe(el); }
     else window.addEventListener('resize', refit);
   })();
+  // parts moved by hand on a paused or finished layout (js/hand-place.js)
+  var hand = window.HandPlace ? HandPlace.create({
+    svg: $('view'), T, toast: (m) => toast(m), offsets: (l, k) => sheetOffsets(l, k),
+    status: () => ({ best, idle: !run && !!best && shownLayout === best.layout && !distWorker && !SheetEditor.isOpen() && screen !== 'parts' }),
+    toWorld: (e) => { const r = $('view').getBoundingClientRect(); return { x: viewBox.x + ((e.clientX - r.left) / r.width) * viewBox.w, y: viewBox.y + ((e.clientY - r.top) / r.height) * viewBox.h }; },
+    showTo: (bottom) => { if (viewBox.y + viewBox.h < bottom && shownLayout) { const o = sheetOffsets(shownLayout, shownLookup); if (viewBox.w > o.width) fit(o.width, bottom); } },
+    apply: applyHand,
+  }) : null;
+  // the layout made by hand is the best one from now on; a search that is resumed starts from it
+  function applyHand(layout, i) {
+    const before = best, worse = layout.fitness > before.layout.fitness + 1e-9;
+    layout.by = undefined;
+    if (paused && paused.run) paused.run.compactQueue = null; // (made from the layout before)
+    showBest({ layout, lookup: before.lookup, job: before.job }, true);
+    commit(i.queued ? HL('hist.handQueue', { n: i.queued }) : HL('hist.hand', { name: i.name }), null, null, { before, after: best });
+    const msg = [i.queued ? T('hand.doneQueue', { n: i.queued }) : T('hand.done', { name: i.name, sheet: i.sheet })];
+    if (i.moved) msg.push(T('hand.moved', { n: i.moved }));
+    if (i.out) msg.push(T('hand.out', { n: i.out }));
+    if (i.left) msg.push(T('hand.left', { n: i.left }));
+    if (worse && canResume()) msg.push(T('hand.worse'));
+    toast(msg.join(' '));
+  }
   $('btnFit').addEventListener('click', () => {
     if (run) run.userView = false;
     if (SheetEditor.isOpen()) { const e = SheetEditor.current(); fit(e.w, e.h); } else fit();
@@ -4371,6 +4396,9 @@
   function setStatus(s) { statusFn = typeof s === 'function' ? s : null; $('status').title = $('status').textContent = statusFn ? statusFn() : s; }
 
   function startOrResume() {
+    if (hand && hand.busy) return;
+    // parts waiting in the queue of a sheet get their place first
+    if (hand && hand.queued && canResume()) { hand.fitIn(() => { if (!run && canResume()) resume(); }); return; }
     if (items.some((x) => x.fresh)) { for (const x of items) delete x.fresh; renderLists(true); }
     if (paused && restartDiff(paused.run.settingsAt).length) { restartNeeded(); return; }
     if (canResume()) resume(); else start();
@@ -4596,10 +4624,12 @@
     if (!a.prev.every((p, i) => p === b.prev[i])) return false;
     return jeq(a.rect, b.rect) && jeq(a.settings, b.settings);
   }
-  function commit(label, key, undoBest) {
+  // byHand: {before, after}: the results before and after parts were moved by hand
+  function commit(label, key, undoBest, byHand) {
     const s = takeSnap(label, undoBest);
+    if (byHand) s.byHand = byHand;
     const cur = hist.stack[hist.idx];
-    if (cur && sameJobs(cur, s) && !undoBest) return;
+    if (cur && sameJobs(cur, s) && !undoBest && !byHand) return;
     const now = Date.now();
     if (cur && key && key === hist.key && now - hist.at < COALESCE_MS && hist.idx > 0 && hist.idx === hist.stack.length - 1) {
       hist.stack[hist.idx] = s; // the same field edited again: one step
@@ -4634,12 +4664,12 @@
     updateSteps();
   }
   // put a kept result back on screen (undo of Clear / Nest leftovers) or take it away (redo)
-  function showBest(b) {
+  function showBest(b, keepView) {
     best = b;
     $('btnSVG').disabled = $('btnDXF').disabled = $('btnReport').disabled = !b;
     if (b) {
       computeCuts(b);
-      drawLayout(b.layout, b.lookup, false);
+      drawLayout(b.layout, b.lookup, false, keepView);
       $('stats').hidden = false; $('empty').hidden = true;
       const total = b.job.instances.length;
       $('stPlaced').textContent = `${total - b.layout.unplaced.length}/${total}`;
@@ -4658,6 +4688,7 @@
     hist.idx--; hist.key = null;
     applyHist(hist.stack[hist.idx], was.job);
     if (was.undoBest && !best) showBest(was.undoBest);
+    if (was.byHand && best === was.byHand.after) showBest(was.byHand.before, true); // (not when the search found something better since)
     updateUndoButtons();
     toast(T('toast.undone', { label: labelText(was.label) }));
   }
@@ -4668,6 +4699,7 @@
     const now = hist.stack[hist.idx];
     applyHist(now, now.job);
     if (now.undoBest && best === now.undoBest) showBest(null);
+    if (now.byHand && best === now.byHand.before) showBest(now.byHand.after, true);
     updateUndoButtons();
     toast(T('toast.redone', { label: labelText(now.label) }));
   }
@@ -4729,6 +4761,7 @@
     actPoke();
     if (statusFn) $('status').title = $('status').textContent = statusFn();
     if (shownLayout && shownLookup) drawLayout(shownLayout, shownLookup, false, true);
+    if (hand) hand.redraw();
     if (SheetEditor.isOpen() && SheetEditor.refreshUnits) SheetEditor.refreshUnits();
   }
   if (window.I18n) { I18n.onChange(relang); I18n.apply(document); }

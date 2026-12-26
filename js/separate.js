@@ -309,7 +309,7 @@
         const ov = ext(PB, px, py) - L;
         if (ov > wd) { wd = ov; wx = ax ? px : px - ov; wy = ax ? py - ov : py; }
         if (lim2 !== Infinity) { const o2 = ext2(PB, px, py) - lim2; if (o2 > wd) { wd = o2; wx = ax ? px - o2 : px; wy = ax ? py : py - o2; } }
-        if (wd > CLEAR) { c += wd * W[i * n + i]; if (det) det.push([i, wd, wx - (pt ? pt.dx : 0), wy - (pt ? pt.dy : 0), 1]); }
+        if (wd > CLEAR + (U[i].tol || 0)) { c += wd * W[i * n + i]; if (det) det.push([i, wd, wx - (pt ? pt.dx : 0), wy - (pt ? pt.dy : 0), 1]); }
       }
       if (c >= cap) return c;
       const near = !LEGACY && IX && IX.U === U ? ixNear(x + bb.minX, y + bb.minY, x + bb.maxX, y + bb.maxY) : null, nn = near ? near.length : n;
@@ -381,8 +381,30 @@
       return out;
     }
 
+    // setNear(r): units keep their angle and only go to the cheapest place within r microns of where they are (0: only pushed out of their overlaps)
+    let near = null;
+    function nudge(U, i, L, W) {
+      const u = U[i], c0 = cost(U, i, u.B, u.x, u.y, L, W, Infinity);
+      if (c0 === 0) return false;
+      let best = refine(U, i, u.B, u.x, u.y, L, W, c0);
+      for (let k = 0; near > 0 && k < 6 && best[0] > 0; k++) {
+        const x = Math.round(u.x + (rnd() - 0.5) * 2 * near), y = Math.round(u.y + (rnd() - 0.5) * 2 * near), q = cost(U, i, u.B, x, y, L, W, Infinity);
+        if (!isFinite(q)) continue;
+        const r = refine(U, i, u.B, x, y, L, W, q);
+        if (r[0] < best[0]) best = r;
+      }
+      if (!(best[0] < c0)) return false;
+      const ix = IX && IX.U === U;
+      if (ix) ixDrop(i);
+      u.x = best[1]; u.y = best[2];
+      if (ix) ixPut(i);
+      return true;
+    }
+
     // move unit i to its cheapest place: random places (any angle for a single part), the best few refined
     function move(U, i, L, W) {
+      if (U[i].pin) return false; // (js/shove.js: the part put down by hand; the others make room for it)
+      if (near !== null) return nudge(U, i, L, W);
       const u = U[i], list = u.list || anglesOf(u.t);
       let best = [cost(U, i, u.B, u.x, u.y, L, W, Infinity), u.x, u.y, u.B];
       if (best[0] === 0) return false;
@@ -472,7 +494,7 @@
       }
     }
     if (PF) { depth = PF.fn('sep.depth', depth); depthG = PF.fn('sep.depth', depthG); cost = PF.fn('sep.search.cost', cost); refine = PF.fn('sep.refine', refine); move = PF.fn('sep.move', move); separate = PF.fn('sep.separate()', separate); }
-    return { separate, cost, depth, depthG, flat, nearest: () => [NX, NY], anglesOf, ext, lo, S, partsOf, partsFor, isFree, setL2: (v) => { lim2 = v; } };
+    return { separate, cost, depth, depthG, flat, nearest: () => [NX, NY], anglesOf, ext, lo, S, partsOf, partsFor, isFree, setL2: (v) => { lim2 = v; }, refine: (...a) => refine(...a), setNear: (v) => { near = v; } };
   }
 
   // ---------- units of a task ----------
