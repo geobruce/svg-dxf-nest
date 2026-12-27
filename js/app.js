@@ -1984,6 +1984,25 @@
     start();
   }
 
+  // Reset: as before the first Start. The layout, the paused search and the locks go; parts, sheets and settings stay. Undo brings the layout back
+  const canReset = () => !relocking && !!(run || paused || best);
+  function resetNest() {
+    if (!canReset()) return;
+    if (run) { holdBatch(); pause(); }
+    if (hand) hand.stop();
+    cancelDistribute(); hideRestart();
+    const b = best;
+    if (b && !b.stale) b.goOn = paused && paused.sig === jobSig() ? paused.sig : b.goOn; // (after Undo, Resume goes on from it)
+    abortRun();
+    locks = [];
+    chartRun = null; exportedOnce = false;
+    showBest(null); drawChart();
+    if (b) commit(HL('hist.reset'), null, b);
+    setRunUI(); renderLists(); updateSteps();
+    setStatus(() => T('status.ready'));
+    toast(T(b ? 'toast.reset' : 'toast.resetNone'));
+  }
+
   // ---------- settings that only count when nesting starts again ----------
   /* While nesting runs, a change to such a setting (everything in the settings panel except the live view, SVG units,
    * merging, cut lines and export options; also the goal chips) pauses the search and shows an overlay on the view that
@@ -2166,6 +2185,7 @@
     for (const id of ['btnStart', 'btnStart2']) { const b = $(id); b.hidden = running; b.textContent = can ? T('btn.resume') : paused ? T('btn.startShort') : T('btn.start'); }
     for (const id of ['btnStop', 'btnStop2']) { const b = $(id); b.hidden = !running; b.textContent = T('btn.pause'); b.title = T('btn.pause.title'); }
     for (const id of ['btnNewRun', 'btnNewRun2']) $(id).hidden = running || !can;
+    $('btnReset').disabled = !canReset();
     updateUndoButtons();
   }
   function setProgress(pct) {
@@ -4282,6 +4302,7 @@
   $('btnStart2').addEventListener('click', startOrResume);
   $('btnReadyStart').addEventListener('click', startOrResume);
   $('btnStop2').addEventListener('click', pause);
+  $('btnReset').addEventListener('click', resetNest);
   $('btnNewRun2').addEventListener('click', newRun);
   $('btnDistribute2').addEventListener('click', distribute);
   $('btnLeftovers2').addEventListener('click', nestLeftovers);
