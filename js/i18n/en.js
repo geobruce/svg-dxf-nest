@@ -640,6 +640,7 @@ I18n.add('en', {
   'ex.opt.chairLegs': 'Chair legs (mirrored parts)',
   'ex.opt.leftovers': 'Leftover sheets: L, U, round, no-cut zone',
   'ex.leftovers': 'Five kinds of sheets in one job: an L, a U, a round one, one with a no-cut zone in the middle, and full plates. {sp} spacing. Start nesting: all sheets are packed at once and parts move between them.',
+  'brand.home': 'Go to the start page (your job stays as it is)',
   'ex.opt.jigsaw': 'Jigsaw coasters (snug fits)',
   'ex.opt.staircase': 'Staircase (102 parts)',
   'ex.opt.meccano': 'Meccano plates (DXF)',

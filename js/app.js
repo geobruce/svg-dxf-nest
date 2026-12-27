@@ -4608,6 +4608,13 @@
     jigsaw: { file: 'showcase-jigsaw-coasters.svg', settings: withTested({ tolerance: 0.1 }), sheets: [{ w: 870, h: 570, qty: 1 }],
       note: () => T('ex.jigsaw', { sp: Units.fmtU(2), tol: Units.fmtU(0.1, { digits: Units.isInch() ? 4 : 2 }), size: Units.size(870, 570, UD) }) },
   };
+  // the name at the top: to the first step, without loading the page again (that would throw the job away)
+  $('brandHome').addEventListener('click', (e) => {
+    if (e.ctrlKey || e.metaKey || e.shiftKey) return; // (a new tab: the plain link)
+    e.preventDefault();
+    setScreen('parts');
+    window.scrollTo(0, 0);
+  });
   const loadEx = (k) => () => loadExample(EXAMPLES[k].file, EXAMPLES[k]);
   $('exampleMore').addEventListener('change', (e) => {
     const k = e.target.value;

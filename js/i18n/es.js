@@ -623,6 +623,7 @@ I18n.add('es', {
   'ex.opt.chairLegs': 'Patas de silla (piezas en espejo)',
   'ex.opt.leftovers': 'Retales: L, U, redonda, zona sin corte',
   'ex.leftovers': 'Cinco tipos de chapa en un solo trabajo: una L, una U, una redonda, una con una zona sin corte en el centro y chapas enteras. Separación {sp}. Inicia el anidado: todas las chapas se llenan a la vez y las piezas pasan de una a otra.',
+  'brand.home': 'Ir a la página de inicio (tu trabajo se conserva)',
   'ex.opt.jigsaw': 'Posavasos puzle (encajes ajustados)',
   'ex.opt.staircase': 'Escalera (102 piezas)',
   'ex.opt.meccano': 'Placas Meccano (DXF)',
