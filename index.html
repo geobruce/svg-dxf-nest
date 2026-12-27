@@ -125,6 +125,10 @@
       </footer>
     </aside>
     <div class="table-pane">
+      <section id="partSheets" class="psheets" aria-labelledby="psTitle" hidden>
+        <div class="ps-head"><button type="button" id="psFold" class="ps-fold" aria-expanded="true" aria-controls="psSlot"><span class="ps-tri" aria-hidden="true">▾</span> <b id="psTitle" data-i18n="steps.sheets.title">Sheets</b></button> <span id="psCount" class="muted"></span></div>
+        <div id="psSlot"></div>
+      </section>
       <div class="table-tools">
         <input id="partFilter" type="search" placeholder="Filter" aria-label="Filter parts" data-i18n-placeholder="table.filter" data-i18n-aria="table.filter.aria">
         <div id="bulkBar" class="bulk-bar" role="toolbar" aria-label="Change the selected parts" data-i18n-aria="bulk.aria" hidden></div>
@@ -272,6 +276,7 @@
             <button class="primary small" data-i18n="mat.ok">Save</button>
             <button type="button" id="matCancel" class="ghost small" data-i18n="mat.cancel">Cancel</button>
           </form>
+          <div id="sheetHome"><div id="sheetCore">
           <div id="sheets" class="list"></div>
           <form id="addSheet" class="row add-sheet">
             <input name="w" type="number" min="0" step="any" value="1000" aria-label="Sheet width" data-i18n-aria="steps.sheets.width"> ×
@@ -279,6 +284,10 @@
             <span class="muted" data-i18n="steps.sheets.qty">qty</span> <input name="q" type="number" min="1" value="1" class="qty" aria-label="Quantity" data-i18n-aria="steps.sheets.qty.aria">
             <button class="ghost small" data-i18n="steps.sheets.add">Add sheet</button>
           </form>
+          <div class="row std-sheet stock-row">
+            <select id="stockPick" aria-label="Add a sheet from your library" data-i18n-aria="stock.pick"></select>
+            <button type="button" id="btnStock" class="ghost small" title="The sheets you have in stock: material, thickness, size and how many" data-i18n="stock.open" data-i18n-title="stock.open.title">Library…</button>
+          </div>
           <div class="row std-sheet">
             <select id="stdSheet" aria-label="Add a standard sheet size" title="Add a standard material sheet or laser bed size" data-i18n-aria="steps.sheets.std.aria" data-i18n-title="steps.sheets.std.title"><option value="" data-i18n="steps.sheets.std.ph">+ Standard sheet size…</option></select>
           </div>
@@ -291,6 +300,7 @@
           </div>
           <div class="row std-sheet"><select id="partSheet" aria-label="Use a part as sheet" data-i18n-aria="sheets.fromPart"></select></div>
           <div class="row std-sheet"><select id="mySheets" aria-label="Sheets of other jobs" data-i18n-aria="sheets.mine"></select></div>
+          </div></div>
           <p class="hint" data-i18n-html="sheets.asSheet">Any part can be a sheet: switch <b>Use as</b> to <b>Sheet</b> in the parts table (offcuts, round blanks, plates with holes…).</p>
           <p class="hint adv" data-i18n-html="steps.sheets.hint2"><b>No-cut zones</b> keep parts away from clamps, pins and screws. <b>Automatic</b> uses the fixture spots (default: four corners). <b>Manual</b> lets you draw your own.</p>
         </div>
@@ -496,6 +506,7 @@
 <script src="js/activity.js"></script>
 <script src="js/zip.js"></script>
 <script src="js/materials.js"></script>
+<script src="js/stock.js"></script>
 <script src="js/locks.js"></script>
 <script src="js/hand-place.js"></script>
 <script src="js/app.js"></script>

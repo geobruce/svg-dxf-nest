@@ -345,3 +345,63 @@ header button.tour-help { font-weight: 700; font-size: 14px; width: 30px; paddin
 .tour-wait::before { content: "👉 "; }
 @media (prefers-reduced-motion: reduce) { .tour-spot { transition: none; } .tour-spot.flash { animation: none; box-shadow: 0 0 0 6px var(--pri), 0 0 0 9999px rgba(38,43,45,.45); } }
 .tour-exit { font-size: 13px; color: var(--muted); }
+
+/* the list of sheets above the parts table (step 1): the same block as in the side panel, spread out */
+.psheets { padding: 0; margin: 10px 14px 0; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); flex: none; }
+.psheets[hidden] { display: none; }
+.ps-head { display: flex; align-items: center; gap: 8px; padding: 6px 10px; }
+.ps-fold { border: 0; background: none; padding: 2px 4px; font: inherit; cursor: pointer; color: inherit; }
+.psheets.folded .ps-tri { display: inline-block; transform: rotate(-90deg); }
+.psheets #sheetCore { padding: 0 10px 10px; display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; }
+.psheets #sheets { flex: 1 1 100%; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(300px, 100%), 1fr)); gap: 6px; max-height: 232px; overflow: auto; }
+.psheets #sheets > .hint { grid-column: 1 / -1; margin: 0; }
+.psheets .sheet-row ~ .hint { display: none; }
+.psheets .sheet-btns { gap: 4px; }
+.psheets .ko-row, .psheets #partSheet { display: none; }
+.psheets .std-sheet, .psheets .add-sheet, .psheets .shape-btns { margin: 0; }
+.psheets .std-sheet select { width: auto; max-width: 260px; }
+.psheets .shape-btns { display: flex; flex-wrap: wrap; }
+.stock-row { display: flex; gap: 6px; }
+.stock-row select { flex: 1 1 0; min-width: 0; }
+.psheets .stock-row select { flex: 0 1 auto; }
+.psheets .stock-row { order: 1; }
+.psheets .add-sheet { order: 0; }
+.psheets #stdSheet { max-width: 210px; }
+.psheets .shape-btns { order: 3; gap: 4px; }
+.psheets .std-sheet:not(.stock-row) { order: 2; }
+@media (min-width: 761px) { .table-pane { overflow: auto; } .psheets:not([hidden]) ~ .ptable-wrap { min-height: 190px; } }
+.stock-row button { white-space: nowrap; }
+.sheet-btns { flex-wrap: wrap; justify-content: flex-end; }
+.stock-left { color: var(--ok); font-weight: 600; white-space: nowrap; }
+.stock-left.few { color: var(--warn); }
+.stock-keep { white-space: nowrap; }
+
+/* the material library */
+.gm.stk { width: min(980px, 96vw); height: auto; max-height: min(780px, 94vh); }
+.gm.stk:focus { outline: none; }
+.gm.stk .gm-x { margin-left: auto; }
+.stk-body { padding: 12px 14px; overflow: auto; display: flex; flex-direction: column; gap: 10px; }
+.stk-body > .hint { margin: 0; }
+.stk-add, .stk-row { display: grid; grid-template-columns: minmax(130px, 1fr) 92px 92px 92px 74px 60px minmax(150px, auto); gap: 8px; align-items: end; }
+.stk-add { padding: 10px; border-radius: 8px; background: #f3eee4; }
+.stk-add > button { grid-column: 6 / 8; }
+.stk-row { padding: 6px 10px; border-bottom: 1px solid var(--line2); }
+.stk-row.out { opacity: .65; }
+.stk-c { display: flex; flex-direction: column; gap: 2px; min-width: 0; font-size: 12px; color: var(--muted); }
+.stk-c input, .stk-c select { width: 100%; min-width: 0; color: var(--text); }
+.stk-c input[type=text] { padding: 4px 8px; border: 1px solid var(--line); border-radius: 7px; background: #fff; font: inherit; font-size: 13px; min-height: 31px; }
+.stk-row:not(:first-child) .stk-c > span { display: none; }
+.stk-b { display: flex; gap: 6px; align-items: center; justify-content: flex-end; }
+.stk-log h4 { margin: 4px 0; font-size: 13px; }
+.stk-l { display: flex; gap: 10px; align-items: center; justify-content: space-between; padding: 4px 0; font-size: 13px; border-bottom: 1px solid var(--line2); }
+.stk-l button { flex: none; }
+.stk-foot { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.stk-foot .hint { flex: 1 1 260px; margin: 0; }
+@media (max-width: 760px) {
+  .gm.stk { width: 100vw; height: 100dvh; max-height: 100dvh; }
+  .stk-add, .stk-row { grid-template-columns: repeat(6, 1fr); }
+  .stk-row { padding: 10px 0; }
+  .stk-row .stk-c > span, .stk-row:not(:first-child) .stk-c > span { display: block; }
+  .stk-c.mat { grid-column: span 6; } .stk-c.len { grid-column: span 2; } .stk-c.n, .stk-c.g { grid-column: span 2; }
+  .stk-b { grid-column: span 2; } .stk-b small { display: none; } .psheets #sheets { max-height: none; } .stk-add > button { grid-column: span 4; }
+}
