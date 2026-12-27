@@ -86,8 +86,12 @@
     let ox = 0;
     const gap = opts.gap;
     const overlays = opts.overlays || [];
+    // how often a sheet is made ("13x"), in front of it; on the layer of the labels: information only
+    const counts = opts.counts ? layout.sheets.map((s) => (s.times || 1) + 'x') : null;
+    const ch = counts ? Math.max(5, Math.min(120, 0.12 * Math.max(...layout.sheets.map((s) => lookup.sheet(s.si).h)))) : 0;
     layout.sheets.forEach((s, si) => {
       const sheet = lookup.sheet(s.si);
+      if (counts) { ox += (0.75 * counts[si].length + 0.3) * ch; out.labels.push({ x: ox - 0.4 * ch, y: ch, h: ch, rot: 0, str: counts[si], anchor: 'end' }); }
       out.sheets.push({ rings: sheet.rings.map((r) => r.map((p) => [p[0] + ox, p[1]])), name: sheet.name });
       for (const k of sheet.keepouts || []) out.keepouts.push(k.map((p) => [p[0] + ox, p[1]]));
       if (withTexts) for (const t of sheet.texts || []) out.texts.push(placeText(t, { x: 0, y: 0, angle: 0, flip: false }, ox));

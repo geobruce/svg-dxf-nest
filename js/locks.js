@@ -45,6 +45,7 @@
   const made = new WeakMap();
   // the layout as people see it: the locked parts on their sheets, a sheet with nothing else on it too. at[k]: where sheet k of the given one is
   function full(layout, job) {
+    if (job && job.series) return root.Series.full(layout, job); // (a large series, js/series.js: no locked parts there)
     if (!layout || layout.locked || !job || !(job.total > job.free)) return layout;
     const hit = made.get(layout);
     if (hit && hit.of === job) return hit.full;
@@ -64,6 +65,7 @@
   }
   // the layout as the engine knows it; keep: this sheet stays, also without any part that may move
   function bare(layout, job, keep) {
+    if (layout && layout.series) return layout.base;
     if (!layout || !job || !(job.total > job.free || layout.filled)) return layout; // (filler parts, js/filler.js, have ids from job.total on)
     const b = Object.assign({}, layout, { sheets: layout.sheets.map((s) => Object.assign({}, s, { placements: s.placements.filter((p) => p.id < job.free) })).filter((s, k) => s.placements.length || k === keep) });
     delete b.locked; delete b.at; delete b.filled;
@@ -106,6 +108,6 @@
     return { sheets, unplaced };
   }
 
-  root.Locks = { place, box, sheetZones, full, bare, from, carry };
+  root.Locks = { place, box, solid, sheetZones, full, bare, from, carry };
   if (typeof module !== 'undefined' && module.exports) module.exports = root.Locks;
 })(typeof self !== 'undefined' ? self : globalThis);

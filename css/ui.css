@@ -189,7 +189,7 @@ button.big { padding: 11px; font-size: 16px; font-weight: 700; }
 .goal-chips button.on { background: var(--sel); border-color: var(--pri); font-weight: 700; }
 .goal-chips button:hover:not(.on) { border-color: #b5b5a6; }
 #goalNote { margin-top: 6px; }
-.exp-btns { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-bottom: 8px; }
+.exp-btns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-bottom: 8px; }
 .finish { display: flex; flex-direction: column; gap: 6px; }
 .finish button { text-align: left; }
 .item.sheet-row:hover { background: #fff; }
@@ -419,3 +419,4 @@ header button.tour-help { font-weight: 700; font-size: 14px; width: 30px; paddin
 .filler-btn.on { background: var(--head); border-color: var(--head); color: #fff; }
 .dt-box .filler-btn { margin: 6px 0 0; }
 #view.carrying .sheet-label { visibility: hidden; } /* (the queues of the row above are there) */
+.sheet-times { font-weight: 700; fill: var(--head); }

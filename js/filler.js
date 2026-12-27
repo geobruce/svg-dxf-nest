@@ -101,7 +101,7 @@
         for (const p of s.placements) own[p.t].push(p.id);
         const rings = [], placements = g.list.map((p) => {
           const id = own[p.t].length ? own[p.t].shift() : next++, extra = id >= job.total;
-          if (extra) count++;
+          if (extra) count += s.times || 1;
           rings.push(Locks.place([types[p.t].rings[0]], p)[0]);
           return Object.assign({ id, t: p.t, angle: p.angle, flip: p.flip, r: 0, x: p.xi / SC, y: p.yi / SC, xi: p.xi, yi: p.yi }, extra ? { filler: true } : {});
         }), b = Locks.box(rings);

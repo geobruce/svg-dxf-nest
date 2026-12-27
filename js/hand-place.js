@@ -175,7 +175,7 @@
         if (!info.ok) { ctx.toast(T(info.why === 'sheet' ? 'hand.noSheet' : 'hand.full')); if (dragging) { cancel(); return; } preview = { key: '', info, of: k }; redraw(); return; }
         const m = carry;
         queue = remap(b.layout, info.layout, queue.filter((q) => q.id !== m.id)); of = info.layout; carry = null; preview = null; sticky = false; dragging = false;
-        ctx.apply(info.layout, { name: nameOf(b, m.t), sheet: info.k + 1, moved: info.moved.length, out: info.out.length });
+        ctx.apply(info.layout, { name: nameOf(b, m.t), sheet: Series.no(info.layout, info.k), moved: info.moved.length, out: info.out.length });
       });
     }
     // queue entries for a new layout: a sheet may be gone (empty) or have another number
@@ -198,7 +198,7 @@
           return;
         }
         const k = todo[0].k, ids = todo.filter((q) => q.k === k).map((q) => q.id);
-        busy = T('hand.busyQueue', { sheet: k + 1 }); redraw();
+        busy = T('hand.busyQueue', { sheet: Series.no(b.layout, k) }); redraw();
         ask(b.job, 'queue', { layout: cur, k, ids, ms: QUEUE_MS * Math.min(3, ids.length) }, (info) => {
           const ok = info.done || [];
           got += ok.length; moved += (info.moved || []).length;
@@ -234,12 +234,13 @@
         // the zones below the sheets
         const over = carry && spot(b, at.x, at.y);
         G.sheets.forEach((s, k) => {
+          if (G.times && !G.times[k]) return; // (the same as an earlier one, drawn once)
           const mine = queue.filter((q) => q.k === k);
           if (!carry && !mine.length) return;
           const y = s.y + s.h + G.gap, on = over && over.k === k && (over.zone || !inserting());
           el('rect', { x: s.x, y, width: s.w, height: G.zone, class: 'hand-zone' + (on ? ' on' : '') }, zones);
           const tx = el('text', { x: s.x + fs * 0.6, y: y + fs * 1.2, 'font-size': fs, class: 'hand-zone-t' }, zones);
-          tx.textContent = T('hand.zone', { sheet: k + 1 });
+          tx.textContent = T('hand.zone', { sheet: Series.no(b.layout, k) });
           let x = s.x + fs * 0.6;
           for (const q of mine) {
             const t = b.job.instances[q.id].t, o = Joined.points(b.lookup.part(t)), X = o.map((v) => v[0]), Y = o.map((v) => v[1]), x0 = Math.min(...X), y0 = Math.min(...Y), w = Math.max(...X) - x0, h = Math.max(...Y) - y0;
