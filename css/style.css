@@ -27,6 +27,10 @@ header button { white-space: nowrap; flex: none; }
 .mat-row { display: flex; gap: 6px; margin-bottom: 8px; }
 .mat-row select, .mat-row input { flex: 1 1 0; min-width: 0; }
 .mat-row[hidden] { display: none; }
+.sheet-btns { gap: 2px; }
+.sheet-tool:disabled { opacity: .3; cursor: default; }
+.sheet-tool.on { background: var(--accent, #b88a63); color: #fff; border-radius: 6px; }
+.sheet-inf { min-width: 50px; text-align: center; font-size: 18px; line-height: 1; }
 .std-sheet select { width: 100%; }
 button.ghost:hover:not(:disabled) { background: rgba(127,127,127,.12); }
 button.small { padding: 3px 8px; font-size: 12px; }
@@ -434,3 +438,6 @@ main { flex: 1; position: relative; overflow: hidden; container: stage / inline-
 .cutter dd { margin: 0; text-align: right; overflow-wrap: anywhere; }
 .cutter dd small { display: block; color: var(--muted); }
 .cutter .cut-row { margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+
+.sheet-dims input[type=number] { appearance: textfield; -moz-appearance: textfield; }
+.sheet-dims input[type=number]::-webkit-inner-spin-button { display: none; }

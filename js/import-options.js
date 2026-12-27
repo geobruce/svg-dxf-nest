@@ -263,7 +263,7 @@
     const pieces = j.files.reduce((n, f) => n + f.pieces, 0), b = document.createElement('b'), about = document.createElement('small');
     b.textContent = j.name || T('io.job.setup');
     const drawn = drawnSheets(j), line = () => {
-      const n = sheetsFor(j), bits = n.map((s) => `${s.qty} × ${U.size(s.w, s.h, { digits: U.isInch() ? 2 : 0 })}`);
+      const n = sheetsFor(j), bits = n.map((s) => `${s.inf ? '∞' : s.qty} × ${U.size(s.w, s.h, { digits: U.isInch() ? 2 : 0 })}`);
       if (drawn) bits.unshift(T('io.job.drawn', { n: drawn }));
       about.textContent = [`${T('io.files', { n: j.files.length })}, ${T('io.sum.pieces', { n: pieces })}`, bits.join(' + ') || T('io.job.noSheets'), T('io.job.gap', { v: U.fmtU(set.spacing, { digits: U.isInch() ? 3 : 1 }) })].join(' · ');
       about.classList.toggle('bad', !bits.length);
@@ -276,7 +276,7 @@
     const mine = () => { if (!set.sheets) set.sheets = sheetsFor(j); return set.sheets; };
     sheetsFor(j).forEach((s, i) => {
       const row = document.createElement('div'); row.className = 'io-sheetrow';
-      row.append(numField(T('io.job.w', { u }), s.w, 1, (v) => { mine()[i].w = v; line(); }), numField(T('io.job.h', { u }), s.h, 1, (v) => { mine()[i].h = v; line(); }), numField(T('io.job.qty'), s.qty, 1, (v) => { mine()[i].qty = v; line(); }, true));
+      row.append(numField(T('io.job.w', { u }), s.w, 1, (v) => { mine()[i].w = v; line(); }), numField(T('io.job.h', { u }), s.h, 1, (v) => { mine()[i].h = v; line(); }), numField(T('io.job.qty'), s.qty, 1, (v) => { mine()[i].qty = v; delete mine()[i].inf; line(); }, true));
       const x = document.createElement('button'); x.type = 'button'; x.className = 'ghost small'; x.textContent = '×'; x.title = T('io.job.del'); x.setAttribute('aria-label', x.title);
       x.addEventListener('click', () => { mine().splice(i, 1); render(); });
       row.appendChild(x); box.appendChild(row);

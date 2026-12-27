@@ -257,7 +257,7 @@
     const size = sheetOf(srcs[0]), allSheets = !!size && srcs.every((s) => sheetOf(s) === size);
     ImportOptions.openMany({
       splits, split: splits[0].id,
-      sheets: rectSheets.filter((x) => !x.shape).map((x) => ({ w: x.w, h: x.h, qty: x.qty })), untouched: rectSheets.length === 1 && rectSheets[0].id === 'r1' && jeq(rectSheets[0], FIRST_SHEET),
+      sheets: rectSheets.filter((x) => !x.shape).map((x) => Object.assign({ w: x.w, h: x.h, qty: x.qty }, x.inf ? { inf: true } : {})), untouched: rectSheets.length === 1 && rectSheets[0].id === 'r1' && jeq(rectSheets[0], FIRST_SHEET),
       settings: { spacing: +settings.spacing || 0, margin: +settings.margin || 0, rotations: settings.rotations | 0 },
       files: srcs.map((src) => Object.assign(optionsInfo(src, allSheets), {
         problems: () => ImportPanel.status(src).problems,
@@ -1080,7 +1080,41 @@
   const sheetArea = (r) => (r.shape ? sheetRings(r).reduce((a, g, i) => a + (i ? -1 : 1) * Math.abs(Geo.area(g)), 0) : r.w * r.h);
   const sizeText = (w, h) => Units.size(w, h, { digits: Units.isInch() ? 2 : 0 });
   const sheetTitle = (r) => (!r.shape ? sizeText(r.w, r.h) : r.name || (r.shape.kind !== 'photo' && window.SheetShapes ? SheetShapes.label(r.shape.kind, r.shape.p) : T('shape.photo') + ' ' + sizeText(r.w, r.h)));
+  /* The sheets in the order they are used: outlines drawn in a file, the sheets added here, parts used as a sheet, until the arrows
+   * change it (ord on every one of them; what is added later comes last). */
+  function sheetOrder() {
+    const drawn = items.filter((it) => it.isSheet), l = drawn.filter((it) => it.srcSheet).concat(rectSheets, drawn.filter((it) => !it.srcSheet));
+    const at = (h) => (h.ord == null ? Infinity : h.ord);
+    return l.map((h, i) => [h, i]).sort((a, b) => (at(a[0]) === at(b[0]) ? a[1] - b[1] : at(a[0]) - at(b[0]))).map((x) => x[0]);
+  }
+  function moveSheet(h, by) {
+    const l = sheetOrder(), i = l.indexOf(h), j = i + by;
+    if (i < 0 || j < 0 || j >= l.length) return;
+    l.splice(j, 0, l.splice(i, 1)[0]);
+    l.forEach((x, k) => { x.ord = k; });
+    renderLists(); commit(HL('hist.sheetOrder'));
+    const again = document.querySelector(`#sheets .sheet-row:nth-of-type(${j + 1}) .${by < 0 ? 'sheet-up' : 'sheet-down'}`);
+    if (again && !again.disabled) again.focus();
+  }
+  // unlimited: as many as the job needs (see buildJob); the number typed before comes back when it is switched off
+  function endless(h, ql, q) {
+    if (h.inf) { q.hidden = true; ql.append(mk('b', { className: 'sheet-inf', textContent: '∞' })); }
+    const b = mk('button', { type: 'button', className: 'icon sheet-tool' + (h.inf ? ' on' : ''), textContent: '∞', title: T(h.inf ? 'sheet.inf.off' : 'sheet.inf.on') });
+    b.setAttribute('aria-label', T('sheet.inf')); b.setAttribute('aria-pressed', !!h.inf);
+    b.addEventListener('click', () => { if (h.inf) delete h.inf; else { h.inf = true; if (!(h.qty > 0)) h.qty = 1; } renderLists(); commit(HL('hist.sheetQty')); });
+    return b;
+  }
+  function orderButtons(h, l) {
+    const i = l.indexOf(h);
+    if (l.length < 2) return [];
+    return [[-1, 'sheet-up', '↑', 'sheet.up', i === 0], [1, 'sheet-down', '↓', 'sheet.down', i === l.length - 1]].map(([by, cls, sign, key, off]) => {
+      const b = mk('button', { type: 'button', className: 'icon sheet-tool ' + cls, textContent: sign, title: T(key), disabled: off });
+      b.setAttribute('aria-label', T(key)); b.addEventListener('click', () => moveSheet(h, by));
+      return b;
+    });
+  }
   function renderSheets() {
+    const order = sheetOrder(), rows = new Map();
     renderSheetPickers();
     const sl = $('sheets');
     sl.innerHTML = '';
@@ -1110,10 +1144,10 @@
       sub.appendChild(grainLabel(r.grain, (v) => { r.grain = v; renderLists(); commit(HL('hist.sheetGrain')); }));
       const del = document.createElement('button'); del.className = 'icon'; del.textContent = '×'; del.title = T('sheet.remove');
       del.addEventListener('click', () => { if (editingHolder === r) closeEditor(); rectSheets = rectSheets.filter((x) => x !== r); renderLists(); commit(HL('hist.sheetRemove')); });
-      sub.appendChild(sheetButtons(del));
+      sub.appendChild(sheetButtons(endless(r, ql, q), ...orderButtons(r, order), del));
       row.appendChild(sub);
       row.appendChild(koRow(r, r.w, r.h, rings, sheetTitle(r)));
-      sl.appendChild(row);
+      rows.set(r, row);
     }
     for (const it of items.filter((x) => x.isSheet)) {
       const row = document.createElement('div');
@@ -1138,11 +1172,14 @@
         it.isSheet = false; renderLists();
         commit(HL('hist.usedAsPart', { name: it.name }));
       });
-      sub.appendChild(sheetButtons(un));
+      sub.appendChild(sheetButtons(endless(it, ql, q), ...orderButtons(it, order), un));
       row.appendChild(sub);
       row.appendChild(koRow(it, it.w, it.h, [it.outer].concat(it.holes), it.name));
-      sl.appendChild(row);
+      rows.set(it, row);
     }
+    for (const h of order) if (rows.has(h)) sl.appendChild(rows.get(h));
+    const open = order.findIndex((h) => h.inf);
+    if (order.length > 1) sl.appendChild(mk('p', { className: 'hint', textContent: T(open >= 0 && open < order.length - 1 ? 'sheet.order.inf' : 'sheet.order') }));
     if (!rectSheets.length && !items.some((x) => x.isSheet)) sl.innerHTML = `<div class="hint">${esc(T('sheet.none'))}</div>`;
   }
   function grainSelect(v, cb) {
@@ -1176,10 +1213,10 @@
   function resyncFixtures(holder, w, h) { if (holder.fixtures && holder.fixtures.pos && holder.fixtures.pos.length) SheetEditor.syncFixtures(holder, w, h); }
   function keepoutCount(h) { return (h.keepouts || []).length; }
   // "Edit" + remove buttons for a sheet row
-  function sheetButtons(removeBtn) {
+  function sheetButtons(...buttons) {
     const wrap = document.createElement('div');
     wrap.className = 'row sheet-btns';
-    wrap.append(removeBtn);
+    wrap.append(...buttons);
     return wrap;
   }
   // "No-cut zones" line of a sheet row: None / Automatic / Manual, plus Adjust (automatic) or Edit (manual)
@@ -1425,8 +1462,9 @@
   function jobSig() {
     try {
       const parts = items.filter((x) => !x.isSheet && x.qty > 0).map((it) => [it.id, it.qty, it.area, it.w, it.h, it.outer.length, it.holes.length, workSig(it), jobOrient(it, true), !!it.noFill]);
-      const shapes = items.filter((x) => x.isSheet && x.qty > 0).map((it) => [it.id, it.qty, it.area, it.w, it.h, it.grain == null ? null : it.grain, keepoutRings(it)]);
-      const rects = rectSheets.filter((r) => r.qty > 0 && r.w > 0 && r.h > 0).map((r) => [r.w, r.h, r.qty, r.grain == null ? null : r.grain, keepoutRings(r)].concat(r.shape ? [r.shape.rings] : []));
+      const order = sheetOrder(), many = (h) => (h.inf ? 'inf' : h.qty);
+      const shapes = items.filter((x) => x.isSheet && x.qty > 0).map((it) => [order.indexOf(it), it.id, many(it), it.area, it.w, it.h, it.grain == null ? null : it.grain, keepoutRings(it)]);
+      const rects = rectSheets.filter((r) => r.qty > 0 && r.w > 0 && r.h > 0).map((r) => [order.indexOf(r), r.w, r.h, many(r), r.grain == null ? null : r.grain, keepoutRings(r)].concat(r.shape ? [r.shape.rings] : []));
       return JSON.stringify([parts, shapes, rects, jobCfg()]);
     } catch (e) { return 'unknown ' + Math.random(); }
   }
@@ -1434,12 +1472,12 @@
     const partItems = items.filter((x) => !x.isSheet && x.qty > 0);
     const sheetDefs = [];
     const grainOf = (g) => (g === 0 || g === 90 ? g : null);
-    // sheets drawn in an imported file (its outer outline) are used first: the drawing was made for them
-    const fileSheets = items.filter((it) => it.isSheet && it.srcSheet), otherShapes = items.filter((it) => it.isSheet && !it.srcSheet);
-    const addShape = (it) => { if (it.qty > 0) sheetDefs.push({ name: it.name, rings: [it.outer].concat(it.holes), w: it.w, h: it.h, qty: it.qty, area: it.area, grain: grainOf(it.grain), keepouts: keepoutRings(it), ignored: ignoredRings(it), texts: it.texts || null }); };
-    fileSheets.forEach(addShape);
-    for (const r of rectSheets) if (r.qty > 0 && r.w > 0 && r.h > 0) sheetDefs.push({ name: r.shape ? sheetTitle(r) : 'Plain sheet', rings: sheetRings(r), w: r.w, h: r.h, qty: r.qty, area: sheetArea(r), grain: grainOf(r.grain), keepouts: keepoutRings(r), ignored: ignoredRings(r) });
-    otherShapes.forEach(addShape);
+    // in the order of the list: an outline drawn in an imported file comes first (the drawing was made for it), see sheetOrder
+    const nParts = partItems.reduce((n, x) => n + x.qty, 0), partArea = partItems.reduce((n, x) => n + x.qty * x.area, 0);
+    const many = (h, area) => (h.inf ? Math.min(nParts, Math.max(40, Math.ceil(4 * partArea / Math.max(1, area))), 400) || 1 : h.qty); // unlimited: more than any layout takes
+    for (const h of sheetOrder()) {
+      if (h.isSheet) { const it = h; if (it.qty > 0) sheetDefs.push({ name: it.name, rings: [it.outer].concat(it.holes), w: it.w, h: it.h, qty: many(it, it.area), area: it.area, grain: grainOf(it.grain), keepouts: keepoutRings(it), ignored: ignoredRings(it), texts: it.texts || null }); } else { const r = h; if (r.qty > 0 && r.w > 0 && r.h > 0) sheetDefs.push({ name: r.shape ? sheetTitle(r) : 'Plain sheet', rings: sheetRings(r), w: r.w, h: r.h, qty: many(r, sheetArea(r)), area: sheetArea(r), grain: grainOf(r.grain), keepouts: keepoutRings(r), ignored: ignoredRings(r) }); }
+    }
     if (!partItems.length) throw new Error(T('err.noParts'));
     if (!sheetDefs.length) throw new Error(T('err.noSheets'));
     const cfg = jobCfg();
@@ -3733,7 +3771,7 @@
     if (set.sheets) {
       const old = here ? rectSheets : j.live.rect, rect = old.filter((x) => x.shape).concat(set.sheets.filter((x) => x.w > 0 && x.h > 0).map((x, i) => {
         const same = old.find((y) => !y.shape && y.w === x.w && y.h === x.h); // (keeps its grain and no-cut zones)
-        return Object.assign({ grain: null, koMode: 'none' }, same, { id: 'r' + Date.now() + '-' + j.id + '-' + i, w: x.w, h: x.h, qty: x.qty });
+        return Object.assign({ grain: null, koMode: 'none' }, same, { id: 'r' + Date.now() + '-' + j.id + '-' + i, w: x.w, h: x.h, qty: x.qty, inf: x.inf || undefined });
       }));
       if (here) rectSheets = rect; else j.live.rect = rect;
     }
@@ -3877,7 +3915,7 @@
     else if (left) { st = T('jobs.st.leftOver', { n: left }); cls = 'warn'; }
     else if (b) { st = pz ? T('jobs.st.ready') : T('runs.st.done'); cls = 'ok'; }
     else st = T('runs.notStarted');
-    const res = b ? T('n.sheets', { n: b.layout.sheets.length }) + ' · ' + utilisation(b.layout, b.lookup, b.job.cfg.placement) : T('n.sheets', { n: sheetN }) + ' ' + T('jobs.available');
+    const res = b ? T('n.sheets', { n: b.layout.sheets.length }) + ' · ' + utilisation(b.layout, b.lookup, b.job.cfg.placement) : (rect.concat(list.filter((x) => x.isSheet)).some((x) => x.inf) ? '∞' : T('n.sheets', { n: sheetN })) + ' ' + T('jobs.available');
     return { on, pcs: T('n.pieces', { n: pcs }), res, st, cls, b };
   }
   const jobCards = new Map(); // job id -> {el, ...}
@@ -4181,7 +4219,7 @@
       app: 'SVG/DXF Nest', time: new Date().toISOString(), url: location.href.split('?')[0],
       browser: navigator.userAgent, cores, language: I18n.lang, mode: uiMode,
       settings: Object.assign({}, settings),
-      sheets: rectSheets.map((r) => Object.assign({ w: r.w, h: r.h, qty: r.qty, grain: r.grain, noCutZones: r.koMode }, r.shape ? { name: r.name, shape: r.shape } : {})),
+      sheets: rectSheets.map((r) => Object.assign({ w: r.w, h: r.h, qty: r.qty, grain: r.grain, noCutZones: r.koMode }, r.inf ? { inf: true } : {}, r.ord == null ? {} : { ord: r.ord }, r.shape ? { name: r.name, shape: r.shape } : {})),
       files: [...sources.values()].map((s) => ({ name: s.name, options: s.opts })),
       parts: items.map((it) => ({ name: it.name, file: it.file, size: [r1(it.w), r1(it.h)], area: r1(it.area), holes: (it.holes || []).length, qty: it.qty, useAs: it.isSheet ? 'sheet' : 'part', orient: it.orient || undefined, fit: it.fitWhy || undefined })),
       pieces: job ? job.instances.length : 0,
@@ -4416,7 +4454,7 @@
       for (const k of Object.keys(settings)) if (!skip.has(k) && dbg.settings && k in dbg.settings) settings[k] = dbg.settings[k];
       for (const f of fields) if (f !== 'units') showField(f);
       if (Array.isArray(dbg.sheets)) { // exactly the package's plain sheets (none: the sheet is a drawn outline, restored with its file)
-        rectSheets = dbg.sheets.map((s, i) => ({ id: 'r' + Date.now() + i, w: s.w, h: s.h, qty: s.qty, grain: s.grain == null ? null : s.grain, koMode: s.noCutZones || 'none', ...(s.shape ? { name: s.name, shape: s.shape } : {}) }));
+        rectSheets = dbg.sheets.map((s, i) => ({ id: 'r' + Date.now() + i, w: s.w, h: s.h, qty: s.qty, grain: s.grain == null ? null : s.grain, koMode: s.noCutZones || 'none', ...(s.inf ? { inf: true } : {}), ...(s.ord == null ? {} : { ord: s.ord }), ...(s.shape ? { name: s.name, shape: s.shape } : {}) }));
       }
       // sources, read with the options they had
       const safe = (n) => String(n).replace(/[\\/:*?"<>|\x00-\x1f]/g, '_') || 'file';

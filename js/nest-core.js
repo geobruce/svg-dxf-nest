@@ -3039,6 +3039,7 @@
         }
         remaining = left;
         if (ss.placed.length) states.push(ss);
+        else while (qi + 1 < sheetQueue.length && sheetQueue[qi + 1] === si) qi++; // (nothing fits on an empty one: nor on the next of the same kind)
       }
       return finish(states, remaining, sheetQueue, broken);
     }
@@ -3068,6 +3069,19 @@
       return Math.min(1, cfg.placement === 'box' ? w * h : cfg.placement === 'gravity-y' ? h * 0.8 + w * 0.2 : w * 0.8 + h * 0.2);
     }
 
+    /* The sheets are in order of priority: one that is passed over while a later one is used counts as if it were used, so that leaving
+     * it out never pays. Returns that area (none when all sheets are of one kind). */
+    function passedOver(states, sheetQueue) {
+      const used = new Map();
+      for (const ss of states) used.set(ss.si, (used.get(ss.si) || 0) + 1);
+      let area = 0, open = 0;
+      for (const si of sheetQueue) {
+        const n = used.get(si) || 0;
+        if (n) { used.set(si, n - 1); area += open; open = 0; } else open += prepSheet(si).area;
+      }
+      return area;
+    }
+
     // fitness: sheet area used + compactness on each sheet + heavy penalty for unplaced parts
     // broken: sets the GA chose to break up (split genes): each costs 0.5% of a sheet, so a set is
     // only kept broken when that saves real material
@@ -3092,6 +3106,7 @@
         if (i === states.length - 1) fit += W_EXT * minSheetArea * extentCost(ss); // the remnant
         else others += Math.max(0, Math.min(1, ss.free / S.area)) / (states.length - 1); // free share of an earlier sheet
       });
+      fit += passedOver(states, sheetQueue);
       fit += W_FREE * minSheetArea * others;
       fit += W_OFF * minSheetArea * (1 - off);
       fit += remaining.length * 3 * (maxSheetArea || 1);

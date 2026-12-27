@@ -341,3 +341,8 @@ Design: DESIGN-JOBS-AND-SHEETS.md. The engine is unchanged.
 - Whole app, 150 s, 9 threads, against the version before (two starts each; last sheet used to, mm): c1 on L 7/398 -> 6/274, 6/899 -> 5/870; c2 on U 11/1054 -> 10/764, 11/1004 -> 10/1041; c3 on round 6/505 -> 6/357, 6/490 -> 6/425; c4 on L + U + round + full 9/1156 -> 9/775, 10/354 -> 9/661; cheap18 with a zone in the middle 8/619 four times (two parts fit nowhere). 8 tighter, 2 equal. All parts checked against the true outlines.
 - Example `leftovers` (tools/make-showcase.js): 78 parts on four leftovers, no full plate needed. Test: `test/sparrow-shapes.test.js`.
 - Not done: sheets with different grain in one job.
+
+### Order of the sheets, unlimited sheets (27 Dec 2026)
+
+- `sheetOrder()` in js/app.js: the list order is the order of use (`ord` on every sheet once an arrow was used). `inf`: `buildJob` puts as many in the queue as could ever be needed (at most 400).
+- js/nest-core.js `passedOver`: a sheet that is skipped while a later one is used counts as used, so leaving it out never pays. Nothing changes when all sheets are of one kind. `evaluate` tries a part that fits nowhere on one empty sheet of a kind only.
