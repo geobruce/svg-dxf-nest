@@ -105,7 +105,7 @@
     }
     return hit.size === 4 ? b : null;
   }
-  const clearanceOf = (cfg) => Math.max(0, +(cfg && cfg.spacing) || 0) + EXTRA;
+  const clearanceOf = (cfg) => Math.max(0, +(cfg && cfg.spacing) || 0) + EXTRA + ((cfg && cfg.sparrowExtra) || 0);
 
   /* null when sparrow may be used on this job, else a short reason. Needs the setting, true shapes, a first sheet that is a
    * rectangle (no holes; no-cut zones only near its two ends, see zonesOf: sparrow packs a strip), room for the parts' material on it
@@ -560,14 +560,16 @@
       if (!it || !pl.transformation) return null;
       const slot = it.slots[next[pl.item_id]++];
       if (!slot) return null;
-      const th = norm360(+pl.transformation.rotation), tr = pl.transformation.translation;
+      const mirrored = !!pl.transformation.reflected; // (y becomes -y before the turn: the engine's mirror x -> -x and half a turn)
+      const th = norm360(+pl.transformation.rotation - (mirrored ? 180 : 0)), tr = pl.transformation.translation;
       let ent = null;
-      for (const e of it.angles) if (angDiff(e.theta, th) < 0.02 && (!ent || angDiff(e.theta, th) < angDiff(ent.theta, th))) ent = e;
+      for (const e of (mirrored ? it.mirrored || [] : it.angles)) if (angDiff(e.theta, th) < 0.02 && (!ent || angDiff(e.theta, th) < angDiff(ent.theta, th))) ent = e;
       if (!ent && it.free) ent = { theta: th, a: norm360(th - ctx.qa) }; // (turned freely: any angle)
       if (!ent || !tr || !isFinite(tr[0]) || !isFinite(tr[1])) return null;
       // (item point q of the part, mirrored when flip) -> strip: R(theta)(q - min) + translation, with theta the listed value
-      const Ms = mul(poseOf(ent.theta, false, tr[0], tr[1]), mul([1, 0, 0, 1, -it.min[0], -it.min[1]], [it.flip ? -1 : 1, 0, 0, 1, 0, 0]));
-      const row = { it, slot, ent, Ms, dx: 0 };
+      const Ms = mul(poseOf(ent.theta, mirrored, tr[0], tr[1]), mul([1, 0, 0, 1, -it.min[0], -it.min[1]], [it.flip ? -1 : 1, 0, 0, 1, 0, 0]));
+      const row = { it, slot, ent, Ms, dx: 0, flip: it.flip !== mirrored };
+      if (ctx.period) { row.k = Math.floor(app(Ms, it.probe)[0] / ctx.period); row.dx = -row.k * ctx.period; } // (sheets in a row, see solveAll)
       if (K) { // the item's outline in the strip: x from x0 to x1
         const Mi = poseOf(ent.theta, false, tr[0], tr[1]);
         let x0 = Infinity, x1 = -Infinity;
@@ -592,15 +594,17 @@
     }
     for (const r of rows) {
       const { it, slot, ent } = r;
-      const Me = mul(ctx.Ginv, K ? mul([1, 0, 0, 1, r.dx, 0], r.Ms) : r.Ms);
-      const Mhost = poseOf(ent.a, it.flip, Me[4], Me[5]); // the linear part is that of angle a (the exact value of the list)
-      if (!put(slot.id, it.t, ent.a, it.flip, Mhost)) return null;
+      const Me = mul(ctx.Ginv, r.dx ? mul([1, 0, 0, 1, r.dx, 0], r.Ms) : r.Ms);
+      const Mhost = poseOf(ent.a, r.flip, Me[4], Me[5]); // the linear part is that of angle a (the exact value of the list)
+      if (!put(slot.id, it.t, ent.a, r.flip, Mhost)) return null;
+      if (ctx.period) out[out.length - 1].k = r.k;
       for (const m of slot.members) {
         const Mm = mul(Mhost, m.rel), d = decompose(Mm);
         let angle = d.angle;
         for (const o of ctx.oris[m.t]) if (o.flip === d.flip && angDiff(o.angle, angle) < 0.011) { angle = o.angle; break; }
         angle = Math.round(angle * 1e9) / 1e9;
         if (!put(m.id, m.t, angle >= 360 ? 0 : angle, d.flip, Mm, true)) return null;
+        if (ctx.period) out[out.length - 1].k = r.k;
       }
     }
     return out.length === ctx.total ? out : null;
@@ -1124,6 +1128,86 @@
     return info;
   }
 
+  // ---------- several sheets, all of them at once (our own sparrow, engine/) ----------
+  /* Equal sheets lie one after the other in one strip, with a bar between them; parts move from sheet to sheet while they are packed and may be
+   * mirrored. Only the last sheet gets shorter, and when nothing fits in what is left of it, it goes. */
+  const ALL = { gap: 1, extra: 0.008 }; // mm between two sheets; mm on top of the spacing: the strip is long, positions are 32-bit numbers
+  function reasonAll(job) {
+    const si = job.queue && job.queue[0];
+    if (!job.queue || !job.queue.length) return 'no sheet';
+    if (!job.queue.every((x) => x === si || (plainRect(job, x) && JSON.stringify(plainRect(job, x)) === JSON.stringify(plainRect(job, si))))) return 'different sheets';
+    return plainRect(job, si) ? '' : 'the sheet is not a plain rectangle';
+  }
+  function allInput(job, oris, layout, opts) {
+    const j2 = Object.assign({}, job, { cfg: Object.assign({}, job.cfg, { sparrowExtra: ALL.extra }) });
+    const T = toInput(j2, oris, layout, false, true), F = frameOf(j2), c = F.clearance;
+    if (!fitsStrip(T)) throw new Error('a unit does not fit the height of the sheet');
+    const seg = F.length + 2 * c, period = seg + ALL.gap;
+    T.period = T.ctx.period = period;
+    T.input.segments = job.queue.map((_, k) => [k * period, k * period + seg]);
+    T.ctx.items.forEach((it, i) => {
+      const item = T.input.items[i];
+      it.probe = item.shape.data[0];
+      if (it.slots.some((s) => s.members.length) || !oris[it.t].some((o) => !!o.flip !== it.flip)) return;
+      const list = listAngles(j2, oris, it.t, !it.flip, false);
+      it.mirrored = list.map((a) => ({ theta: norm360(a + F.qa), a }));
+      item.mirrored_orientations = it.mirrored.map((x) => norm360(x.theta + 180));
+    });
+    if (opts && opts.free) { freeItems(j2, T); T.ctx.items.forEach((it, i) => { if (it.free) { delete T.input.items[i].mirrored_orientations; if (it.mirrored) T.input.items[i].mirror = true; } }); }
+    if (layout && !(layout.unplaced || []).length && !(opts && opts.scratch)) { // begin with this layout
+      const slot = new Map(), placed = [];
+      T.ctx.items.forEach((it, i) => it.slots.forEach((s) => slot.set(s.id, { it, i })));
+      let end = 0;
+      layout.sheets.forEach((s, k) => { for (const p of s.placements) {
+        const e = slot.get(p.id);
+        if (!e) continue;
+        const M = mul([1, 0, 0, 1, k * period, 0], mul(F.G, poseOf(p.angle, !!p.flip, p.x, p.y))), th = norm360(p.angle + F.qa), R = poseOf(th, false, 0, 0), m = app(R, e.it.min);
+        const at = poseOf(th, false, M[4] + m[0], M[5] + m[1]);
+        for (const q of T.input.items[e.i].shape.data) end = Math.max(end, app(at, q)[0]);
+        placed.push({ id: e.i, rotation: th, x: at[4], y: at[5] });
+      } });
+      T.input.start = { strip_width: Math.min(end + c, (layout.sheets.length - 1) * period + seg), placed };
+    }
+    return T;
+  }
+  /* One run (synchronous). msg: {layout (the best so far, or null), seconds, seed, drop (give up its last sheet at once), scratch (do not begin with it), free, samples, explore,
+   * bestFitness, sheetQueue}. Posts {type: 'improve', result} for every better layout. */
+  function solveAll(job, core, wasm, msg, post) {
+    const t0 = Date.now(), info = { kind: 'all', ok: false, seen: 0, tried: 0, adopted: 0, rejected: {}, error: '', width: null, sheets: null, ms: 0 };
+    try {
+      const j2 = Object.assign({}, job, { queue: msg.sheetQueue }), why = reasonAll(j2);
+      if (why) throw new Error(why);
+      const T = allInput(j2, core.oris, msg.layout || null, msg);
+      for (const k of ['samples', 'explore']) if (msg[k] !== undefined) T.input[k] = msg[k];
+      if (msg.drop) T.input.drop = true;
+      let best = msg.bestFitness === undefined || msg.bestFitness === null ? Infinity : msg.bestFitness, shortest = Infinity, last = 0;
+      const take = (m) => {
+        info.tried++;
+        const pl = fromSolution(m.solution, T.ctx);
+        if (!pl) { info.rejected['does not match the input'] = (info.rejected['does not match the input'] || 0) + 1; return; }
+        const by = new Map();
+        for (const p of pl) { if (!by.has(p.k)) by.set(p.k, []); by.get(p.k).push(p); }
+        const list = [...by.keys()].sort((a, b) => a - b).map((k, i) => ({ si: msg.sheetQueue[i], placements: by.get(k) }));
+        const res = core.adoptLayout(list, [], msg.sheetQueue, { maxFitness: best, prev: msg.layout || undefined, anyAngle: !!msg.free });
+        if (!res) { const w = String(core.adoptWhy()).replace(/[0-9.]+/g, '#'); info.rejected[w] = (info.rejected[w] || 0) + 1; return; }
+        best = res.fitness; res.by = 'sparrow'; info.ok = true; info.adopted++; info.sheets = list.length;
+        post({ type: 'improve', result: res });
+      };
+      let held = null; // (small steps follow each other quickly: at most four full checks a second, and always the last one)
+      wasm.run(JSON.stringify(T.input), msg.seconds, String(msg.seed), T.clearance, 'standard', (text) => {
+        const m = JSON.parse(text);
+        if (m.type !== 'candidate') return;
+        info.seen++;
+        if (!(m.solution.strip_width < shortest - 1e-3)) return;
+        shortest = info.width = m.solution.strip_width; held = m;
+        if (Date.now() - last > 250) { last = Date.now(); held = null; take(m); }
+      });
+      if (held) take(held);
+    } catch (e) { info.error = String(e && e.message || e); }
+    info.ms = Date.now() - t0;
+    return info;
+  }
+
   /* How the app (js/app.js) and the benchmark (tools/sparrow-bench.js) schedule it: of `total` threads a quarter (1 to 4) run
    * sparrow and the rest the nesting search; only one thread: no sparrow. The first worker starts with a quick run of 30 s, the others with
    * 60 s (30 s is often too short to beat the nesting search), every later run lasts 120 s (sparrow takes 10, 30, 60, 120, 300 or 600 s), each with a seed of its own: base + 7919 * n for the n-th run started. */
@@ -1395,7 +1479,7 @@
     rootsOf = P.fn('bridge.rootsOf', rootsOf); layoutUnits = P.fn('bridge.layoutUnits', layoutUnits); outline = P.fn('bridge.outline', outline);
     Object.assign(SparrowBridge, { toInput, fromSolution, solve, solveSheet, solveStrip, mergeSheet, rootsOf, layoutUnits, outline });
   }
-  const SparrowBridge = { _profile, poseOf, decompose, mul, angDiff, solve, solveSheet, solveGaps, applyWork, makeStall, sheetEff, rankSheets, focusTasks, swapTasks, gapsTask, nextWork, reportWork, recFor, solveStrip, pickUnits, unitReach, mergeSheet, runSeconds, extraAngles, seedFor, threadSplit, reason, modeOf, sheetRect, plainRect, zonesOf, zoneArea, buildKey, toInput, fromSolution, rectOf, frameOf, clearanceOf, outline, simplifyOutward, rootsOf, layoutUnits, newPlan, planTasks, reportTask, nextTask, createDriver, PLAN, MAX_ITEMS, donorOf, pourBetter, pourTask, mulberry };
+  const SparrowBridge = { _profile, poseOf, decompose, mul, angDiff, solve, solveSheet, solveAll, allInput, reasonAll, solveGaps, applyWork, makeStall, sheetEff, rankSheets, focusTasks, swapTasks, gapsTask, nextWork, reportWork, recFor, solveStrip, pickUnits, unitReach, mergeSheet, runSeconds, extraAngles, seedFor, threadSplit, reason, modeOf, sheetRect, plainRect, zonesOf, zoneArea, buildKey, toInput, fromSolution, rectOf, frameOf, clearanceOf, outline, simplifyOutward, rootsOf, layoutUnits, newPlan, planTasks, reportTask, nextTask, createDriver, PLAN, MAX_ITEMS, donorOf, pourBetter, pourTask, mulberry };
   root.SparrowBridge = SparrowBridge;
   if (typeof module !== 'undefined' && module.exports) module.exports = SparrowBridge;
 })(typeof self !== 'undefined' ? self : globalThis);

@@ -47,7 +47,7 @@ fn check(input: &Value, sol: &Value, n: usize, sep: f32) {
 }
 fn job(n: u64, w: f32, h: f32) -> Value {
     json!({"strip_height": H, "items": [{"id": 0, "demand": n, "allowed_orientations": [0, 90], "mirror": true, "shape": {"type": "simple_polygon", "data": [[0, 0], [w, 0], [w, h], [0, h]]}},
-        {"id": 1, "demand": 3, "allowed_orientations": [0, 90, 180, 270], "shape": {"type": "simple_polygon", "data": [[0, 0], [23.0, 0], [23.0, 11.0], [0, 11.0]]}}],
+        {"id": 1, "demand": 3, "allowed_orientations": [0, 90, 180, 270], "mirrored_orientations": [0, 180], "shape": {"type": "simple_polygon", "data": [[0, 0], [23.0, 0], [23.0, 11.0], [0, 11.0]]}}],
         "segments": [[0, 150], [155, 305], [310, 460], [465, 615]]})
 }
 fn sheets(sol: &Value, input: &Value) -> usize {

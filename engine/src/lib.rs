@@ -1,7 +1,8 @@
 //! sparrow (strip packing) for SVG/DXF Nest, as WebAssembly.
 //!
 //! `run(input, seconds, seed, clearance, preset, callback)`; input is JSON:
-//!   {name, strip_height, items: [{id, demand, allowed_orientations?: [degrees] (missing: any angle), mirror?: true or the angle of the axis,
+//!   {name, strip_height, items: [{id, demand, allowed_orientations?: [degrees] (missing: any angle), mirror?: true (the same angles),
+//!    mirrored_orientations?: [degrees] (its own angles),
 //!    shape: {type: 'simple_polygon', data: [[x, y], ...]}}],
 //!    segments?: [[start, end], ...]   sheets one after the other in the strip, with a bar between them
 //!    zones?: [[[x, y], ...], ...]     fixed shapes that stay free (only together with segments)
@@ -27,6 +28,7 @@ use sparrow::consts::{DEFAULT_FAIL_DECAY_RATIO_CMPR, DEFAULT_MAX_CONSEQ_FAILS_EX
 use sparrow::optimizer::optimize;
 use sparrow::util::listener::{ReportType, SolutionListener};
 use sparrow::util::terminator::{BasicTerminator, Terminator};
+use std::sync::Arc;
 use std::time::Duration;
 use wasm_bindgen::prelude::*;
 
@@ -81,12 +83,8 @@ fn read_items(input: &Value) -> Result<Vec<ExtItem>, String> {
             Some(a) => ExtRotation::Discrete { angles: a.iter().map(|x| num(x, "angle")).collect::<Result<_, _>>()? },
             None => ExtRotation::Continuous {},
         };
-        // true: x becomes -x, an axis of 90 degrees; the angles are applied after it
-        let reflection_axes = match &it["mirror"] {
-            Value::Bool(true) => vec![90.0],
-            Value::Number(n) => vec![n.as_f64().unwrap_or(90.0) as f32],
-            _ => vec![],
-        };
+        // (x becomes -x: an axis of 90 degrees; the angles are applied after it)
+        let reflection_axes = if it["mirror"] == true { vec![90.0] } else { vec![] };
         Ok(ExtItem {
             base: BaseItem {
                 id: it["id"].as_u64().ok_or("item without id")?,
@@ -167,6 +165,12 @@ pub fn solve(input: &str, seconds: f64, seed: u64, clearance: f32, preset: &str,
 
     let importer = Importer::new(config.cde_config, config.poly_simpl_tolerance, config.narrow_concavity_cutoff_ratio);
     let mut instance = import_instance(&importer, &ext).map_err(|e| e.to_string())?;
+    for (item, it) in instance.items.iter_mut().zip(list(&input["items"], "items")?) {
+        if let Some(a) = it["mirrored_orientations"].as_array() {
+            let angles = a.iter().map(|x| num(x, "angle").map(f32::to_radians)).collect::<Result<_, _>>()?;
+            Arc::get_mut(&mut item.0).ok_or("item in use")?.allow_reflected(angles).map_err(|e| e.to_string())?;
+        }
+    }
     if !input["segments"].is_null() {
         let zones = match input["zones"].is_null() {
             true => vec![],

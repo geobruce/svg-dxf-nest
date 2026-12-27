@@ -1,3 +1,36 @@
+diff --git a/jagua-rs/src/entities/item.rs b/jagua-rs/src/entities/item.rs
+index 6d5c056..3e143b0 100644
+--- a/jagua-rs/src/entities/item.rs
++++ b/jagua-rs/src/entities/item.rs
+@@ -86,6 +86,11 @@ impl Item {
+         &self.shape_cd
+     }
+ 
++    /// svg-dxf-nest: the item may also be reflected about the x-axis and then rotated by one of `angles` (radians).
++    pub fn allow_reflected(&mut self, angles: Vec<f32>) -> Result<()> {
++        self.allowed_orientations.set_after_reflection(angles)
++    }
++
+     /// Allowed rotations and reflections in which the item can be placed
+     #[must_use]
+     pub fn allowed_orientations(&self) -> &AllowedOrientations {
+diff --git a/jagua-rs/src/geometry/allowed_orientations.rs b/jagua-rs/src/geometry/allowed_orientations.rs
+index 0c281a6..21d90f9 100644
+--- a/jagua-rs/src/geometry/allowed_orientations.rs
++++ b/jagua-rs/src/geometry/allowed_orientations.rs
+@@ -72,6 +72,12 @@ impl AllowedOrientations {
+         })
+     }
+ 
++    /// svg-dxf-nest: its own list of rotations (radians) for the reflected item.
++    pub(crate) fn set_after_reflection(&mut self, angles: Vec<f32>) -> Result<()> {
++        self.rotations_after_reflection = Some(discrete_rotations(angles)?);
++        Ok(())
++    }
++
+     /// Permitted rotations without reflection, in radians.
+     /// [`RotationRange::None`] means fixed zero.
+     #[must_use]
 diff --git a/jagua-rs/src/probs/spp/entities/mod.rs b/jagua-rs/src/probs/spp/entities/mod.rs
 index 70de49c..bec60d2 100644
 --- a/jagua-rs/src/probs/spp/entities/mod.rs
