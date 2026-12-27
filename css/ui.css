@@ -362,6 +362,7 @@ header button.tour-help { font-weight: 700; font-size: 14px; width: 30px; paddin
 .psheets .std-sheet select { width: auto; max-width: 260px; }
 .psheets .shape-btns { display: flex; flex-wrap: wrap; }
 .stock-row { display: flex; gap: 6px; }
+.stock-row[hidden] { display: none; }
 .stock-row select { flex: 1 1 0; min-width: 0; }
 .psheets .stock-row select { flex: 0 1 auto; }
 .psheets .stock-row { order: 1; }

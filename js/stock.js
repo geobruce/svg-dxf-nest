@@ -76,6 +76,9 @@
   }
   const byName = (a, b) => a.material.localeCompare(b.material) || (a.th || 0) - (b.th || 0) || b.w * b.h - a.w * a.h;
   const Stock = {
+    // the setting "Manage stock", kept in this browser; off (the default): no library on screen and exports take nothing. The library itself stays
+    on: () => { try { return store().getItem(KEY + '-on') === '1'; } catch (e) { return false; } },
+    setOn: (v) => { try { store().setItem(KEY + '-on', v ? '1' : '0'); return true; } catch (e) { return false; } },
     KEY, add, update, book, fromText,
     list: () => read().items.sort(byName),
     get: (id) => (id ? read().items.find((x) => x.id === id) || null : null),

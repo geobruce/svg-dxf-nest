@@ -49,6 +49,10 @@
       <button type="button" role="radio" data-mode="easy" data-i18n="mode.easy">Easy</button><button type="button" role="radio" data-mode="advanced" data-i18n="mode.advanced">Advanced</button>
     </div>
       <button id="btnMenuAdv" class="link sm-adv" type="button" data-i18n="menu.adv">Go to the advanced settings ↓</button></div>
+      <div class="sm-group"><div class="sm-h" data-i18n="stock.set.h">Stock</div>
+      <label class="check"><input id="manageStock" type="checkbox"> <span data-i18n="stock.set">Manage stock</span></label>
+      <p class="hint" data-i18n="stock.set.hint">Keep a library of your sheets and track what is left: every export takes the sheets it uses off the stock.</p>
+      <button id="btnStockMenu" class="ghost" type="button" hidden data-i18n="stock.open">Library…</button></div>
       <div class="sm-group"><div class="sm-h" data-i18n="menu.history">Undo and redo</div>
       <div class="sm-row"><button id="btnUndo" class="ghost hist-btn" disabled title="Nothing to undo (Ctrl+Z)" aria-label="Undo" data-i18n-aria="hist.undo.aria"><span aria-hidden="true">↶</span> <span data-i18n="hist.undo.aria">Undo</span></button><button id="btnRedo" class="ghost hist-btn" disabled title="Nothing to redo (Ctrl+Y)" aria-label="Redo" data-i18n-aria="hist.redo.aria"><span aria-hidden="true">↷</span> <span data-i18n="hist.redo.aria">Redo</span></button></div></div>
       <div class="sm-group" id="installGroup"><div class="sm-h" data-i18n="app.h">App</div>
@@ -284,7 +288,7 @@
             <span class="muted" data-i18n="steps.sheets.qty">qty</span> <input name="q" type="number" min="1" value="1" class="qty" aria-label="Quantity" data-i18n-aria="steps.sheets.qty.aria">
             <button class="ghost small" data-i18n="steps.sheets.add">Add sheet</button>
           </form>
-          <div class="row std-sheet stock-row">
+          <div class="row std-sheet stock-row" hidden>
             <select id="stockPick" aria-label="Add a sheet from your library" data-i18n-aria="stock.pick"></select>
             <button type="button" id="btnStock" class="ghost small" title="The sheets you have in stock: material, thickness, size and how many" data-i18n="stock.open" data-i18n-title="stock.open.title">Library…</button>
           </div>

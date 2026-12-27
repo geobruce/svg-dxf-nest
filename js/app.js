@@ -1248,6 +1248,7 @@
   }
   // the library side of a sheet: how many are in stock, or the button that keeps the sheet in the library
   function stockTool(h) {
+    if (!Stock.on()) return null;
     const e = h.stock && Stock.get(h.stock);
     if (h.stock) {
       const own = e ? Stock.booked(activeJob && activeJob.bookKey, e.id) : 0, n = e ? e.qty + own : 0, few = !e || (!h.inf && h.qty > n);
@@ -1313,7 +1314,7 @@
   function sheetButtons(...buttons) {
     const wrap = document.createElement('div');
     wrap.className = 'row sheet-btns';
-    wrap.append(...buttons);
+    wrap.append(...buttons.filter(Boolean));
     return wrap;
   }
   // "No-cut zones" line of a sheet row: None / Automatic / Manual, plus Adjust (automatic) or Edit (manual)
@@ -1537,7 +1538,11 @@
   var mySheets = [];
   $('stockPick').addEventListener('change', (e) => { const x = Stock.get(e.target.value); e.target.value = ''; fromStock(x); });
   $('btnStock').addEventListener('click', () => openStock(null));
-  window.addEventListener('storage', (e) => { if (e.key === Stock.KEY) renderSheets(); }); // (changed in another tab)
+  $('btnStockMenu').addEventListener('click', () => { $('smClose').click(); openStock(null); });
+  function showStock() { const on = Stock.on(); $('manageStock').checked = on; $('btnStockMenu').hidden = !on; $('stockPick').parentNode.hidden = !on; }
+  $('manageStock').addEventListener('change', (e) => { if (!Stock.setOn(e.target.checked)) toast(T('stock.fail')); showStock(); renderSheets(); });
+  showStock();
+  window.addEventListener('storage', (e) => { if (e.key === Stock.KEY || e.key === Stock.KEY + '-on') { showStock(); renderSheets(); } }); // (changed in another tab)
   $('partSheet').addEventListener('change', (e) => { const it = items.find((x) => String(x.id) === e.target.value); if (it) setUseAs([it], true); });
   $('mySheets').addEventListener('change', (e) => {
     const m = mySheets[+e.target.value];
@@ -3403,7 +3408,7 @@
   // ---------- export ----------
   // an export takes the sheets it uses from the material library; owner: the job (or the kept nest) the layout belongs to
   function bookStock(b, owner) {
-    if (!b || !owner) return '';
+    if (!b || !owner || !Stock.on()) return '';
     const ids = new Set(b.job.partItems.map((x) => x.id));
     if (!owner.bookKey || !(owner.bookParts || []).some((id) => ids.has(id))) { // other parts in the same job: another nesting
       owner.bookKey = 'n' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);

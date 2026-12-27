@@ -3,7 +3,7 @@ const assert = require('node:assert');
 const mem = new Map(); let full = false;
 Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: { getItem: (k) => (mem.has(k) ? mem.get(k) : null), setItem: (k, v) => { if (full) throw new Error('full'); mem.set(k, v); } } });
 const S = require('../js/stock.js'), q = (id) => S.get(id).qty;
-assert.deepStrictEqual(S.list(), []);
+assert.deepStrictEqual(S.list(), []); assert.strictEqual(S.on(), false, 'off until it is switched on'); S.setOn(true); assert.strictEqual(S.on(), true); S.setOn(false); assert.strictEqual(S.on(), false);
 const a = S.add({ material: ' Birch ', th: 18, w: 2440, h: 1220, qty: 5, grain: 0 }), b = S.add({ material: 'MDF', th: 6, w: 1220, h: 610, qty: 2 });
 assert.strictEqual(S.add({ material: 'birch', th: 18, w: 2440, h: 1220, qty: 1, grain: 0 }), a, 'equal sheets are added up'); assert.strictEqual(q(a), 6);
 assert.notStrictEqual(S.add({ material: 'Birch', th: 12, w: 2440, h: 1220, qty: 1, grain: 0 }), a, 'another thickness is another entry');

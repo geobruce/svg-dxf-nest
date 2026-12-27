@@ -385,6 +385,7 @@ Design: DESIGN-JOBS-AND-SHEETS.md. The engine is unchanged.
 ### Sheets above the parts, material library (27 Dec 2026)
 
 - `#sheetCore` (list of sheets and all add buttons) is one block that `placeSheets()` moves: `#psSlot` above the parts table in step 1, `#sheetHome` in the side panel otherwise. Shapes used as a sheet are left out of the parts table; they are only in that list.
+- Setting "Manage stock" (`Stock.on()`, localStorage `nest-stock-on`, off by default): off hides the library and exports take nothing; the library itself is kept.
 - js/stock.js: the library (localStorage `nest-stock`) and its dialog. A sheet of a job points to it with `stock` (id) and `mat` (name); `sheetDefs[].stock` carries it along with a result.
 - `bookStock(best, owner)` runs on SVG, DXF and zip exports, not on reports. `owner.bookKey` (a job, or a kept nest) says which nesting it is: a second export only books the difference. Nest leftovers and other parts in the same job start a new key.
 - The older "materials" (js/materials.js: spacing, turning, sheets under a name) are called "Saved settings" on screen now.
