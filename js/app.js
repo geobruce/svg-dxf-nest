@@ -193,17 +193,18 @@
   let nextSrc = 1;
   const baseName = (name) => name.replace(/\.(svg|dxf|nsp)$/i, '');
   const textCount = (raw) => (raw.texts && raw.texts.length ? (raw.report && raw.report.texts) || raw.texts.length : 0);
-  const defaultOpts = (raw) => ({ nested: 'separate', outerAsSheet: false, texts: textCount(raw) ? 'info' : 'drop' });
-  const sameOpts = (a, b) => a.nested === b.nested && !!a.outerAsSheet === !!b.outerAsSheet && a.texts === b.texts && rolesKey(a) === rolesKey(b);
+  const defaultOpts = (raw) => ({ nested: 'separate', outerAsSheet: false, together: 'apart', texts: textCount(raw) ? 'info' : 'drop' });
+  const sameOpts = (a, b) => a.nested === b.nested && !!a.outerAsSheet === !!b.outerAsSheet && (a.together || 'apart') === (b.together || 'apart') && a.texts === b.texts && rolesKey(a) === rolesKey(b);
   // roles: what the lines of a layer are ({layer: 'cut' | 'op' | 'info' | 'drop'}), only where the user chose it (Shapes.layerRoles)
   const rolesKey = (o) => JSON.stringify(Object.entries((o && o.roles) || {}).sort((x, y) => (x[0] < y[0] ? -1 : 1)));
   // other answers for a file: a sheet that was removed stays away as long as the outline is still "the sheet"
-  const newOpts = (ans, old) => Object.assign({ nested: ans.nested, outerAsSheet: ans.outerAsSheet, texts: ans.texts }, old.noSheet && ans.outerAsSheet ? { noSheet: true } : {}, ans.roles && Object.keys(ans.roles).length ? { roles: Object.assign({}, ans.roles) } : {});
+  const newOpts = (ans, old) => Object.assign({ nested: ans.nested, outerAsSheet: ans.outerAsSheet, together: ans.together || 'apart', texts: ans.texts }, old.noSheet && ans.outerAsSheet ? { noSheet: true } : {}, ans.roles && Object.keys(ans.roles).length ? { roles: Object.assign({}, ans.roles) } : {});
   // nested: 'separate' (shapes inside holes are their own parts) | 'keep' (each outline stays whole)
+  // together: 'apart' | 'groups' (the shapes of a group in the drawing are one part) | 'all' (the whole drawing is one part)
   // outerAsSheet: the one outline around everything becomes a shape sheet; texts: 'info' keeps them on the parts
   function interpret(raw, opts) {
     const layers = Shapes.layerRoles(raw.contours, opts.roles);
-    const r = Shapes.buildParts(raw.contours, { roles: Object.fromEntries(layers.map((l) => [l.layer, l.role])), joinTolerance: 0.05, nested: opts.nested || 'separate', outerAsSheet: !!opts.outerAsSheet, texts: opts.texts === 'info' ? raw.texts : null });
+    const r = Shapes.buildParts(raw.contours, { roles: Object.fromEntries(layers.map((l) => [l.layer, l.role])), joinTolerance: 0.05, nested: opts.nested || 'separate', outerAsSheet: !!opts.outerAsSheet, together: opts.together, texts: opts.texts === 'info' ? raw.texts : null });
     // part type of every piece, as mergeIdentical groups them (first appearance; mirror images apart)
     const cls = settings.merge ? Shapes.classify(r.parts) : null;
     r.parts.forEach((p, i) => { p.ti = cls ? cls[i].k : i; });
@@ -218,7 +219,7 @@
     return { parts, dropped: r.droppedOpen, nestInfo: r.nested, sheet: (!opts.noSheet && r.sheet) || null };
   }
   // questions the options dialog would ask for this file
-  const hasQuestions = (src) => !!(src.nestInfo && (src.nestInfo.single || src.nestInfo.inHoles)) || textCount(src.raw) > 0 || Shapes.layerRoles(src.raw.contours).length > 1;
+  const hasQuestions = (src) => !!(src.nestInfo && (src.nestInfo.single || src.nestInfo.inHoles || src.nestInfo.groups)) || textCount(src.raw) > 0 || Shapes.layerRoles(src.raw.contours).length > 1;
 
   // what the options dialog needs to know about one file
   function optionsInfo(src, isSheet) {
@@ -229,7 +230,7 @@
     const base = baseName(src.name);
     return {
       name: src.name, current: src.opts, initial, texts: textCount(src.raw),
-      build: (o) => { if (of !== src.raw) { cache = new Map(); of = src.raw; } const k = [o.nested, !!o.outerAsSheet, o.texts, rolesKey(o)].join('|'); if (!cache.has(k)) cache.set(k, interpret(src.raw, o)); return cache.get(k); },
+      build: (o) => { if (of !== src.raw) { cache = new Map(); of = src.raw; } const k = [o.nested, !!o.outerAsSheet, o.together, o.texts, rolesKey(o)].join('|'); if (!cache.has(k)) cache.set(k, interpret(src.raw, o)); return cache.get(k); },
       color: (ti) => colorFor(src.colorBase + ti),
       partName: (ti, types) => (types > 1 ? `${base} #${ti + 1}` : base),
     };
@@ -331,6 +332,7 @@
     const o = src.opts || {}, ni = src.nestInfo || {}, tips = [];
     if (ni.single) tips.push(o.outerAsSheet ? T('chip.tip.sheet') : T('chip.tip.part'));
     if (ni.inHoles) tips.push(o.nested === 'keep' ? T('chip.tip.keep') : T('chip.tip.separate'));
+    if (o.together === 'groups' || o.together === 'all') tips.push(T('chip.tip.' + o.together));
     if (textCount(src.raw)) tips.push(o.texts === 'info' ? T('chip.tip.textInfo') : T('chip.tip.textDrop'));
     b.title = T('chip.options.title') + (tips.length ? T('chip.options.title.more') + tips.join('\n') : '.');
     b.addEventListener('click', (e) => { e.stopPropagation(); if (!run) askOptions(src); else toast(T('toast.pauseFirst')); });
@@ -349,7 +351,7 @@
     const oldSheet = items.find((it) => it.srcId === src.id && it.srcSheet);
     if (editingHolder && (mine.includes(editingHolder) || editingHolder === oldSheet)) closeEditor();
     const base = baseName(src.name);
-    const geom = (p) => ({ outer: p.outer, holes: p.holes, extras: p.extras, curves: p.curves || null, layers: p.layers || null, w: p.w, h: p.h, area: p.area, texts: p.texts && p.texts.length ? p.texts : null, drawn: p.drawn && p.drawn.length ? p.drawn : null });
+    const geom = (p) => ({ outer: p.outer, holes: p.holes, extras: p.extras, curves: p.curves || null, layers: p.layers || null, join: p.join || null, w: p.w, h: p.h, area: p.area, texts: p.texts && p.texts.length ? p.texts : null, drawn: p.drawn && p.drawn.length ? p.drawn : null });
     if (mine.length && parts.length === mine.length) {
       // same number of parts: keep names, quantities, orientation and group; only the geometry changes.
       // New objects are used so a layout that is still on screen keeps the old shapes it was made from.
@@ -362,7 +364,7 @@
       nameQuantity(src, group);
     }
     if (sheet) {
-      const g = Object.assign(geom(sheet), { holes: [], extras: [], curves: null, layers: null });
+      const g = Object.assign(geom(sheet), { holes: [], extras: [], curves: null, layers: null, join: null });
       if (oldSheet) items[items.indexOf(oldSheet)] = Object.assign({}, oldSheet, g);
       else {
         const it = addItem(g, `${base} (sheet)`, null, null, { file: src.name, srcId: src.id });
@@ -389,6 +391,7 @@
     const mult = g && g.mult > 0 ? g.mult : 1;
     const it = { id, name, file: extra.file || null, group: group || null, outer: p.outer, holes: p.holes, extras: p.extras, w: p.w, h: p.h, area: p.area, qty, baseQty: qty / mult, isSheet: false, color: extra.color || colorFor(id) };
     if (p.texts && p.texts.length) it.texts = p.texts; // information only: drawn and exported, never cut or nested
+    if (p.join) it.join = p.join; // several shapes that stay together (js/joined.js)
     if (p.layers) it.layers = p.layers; // the layer of every line in the drawing: the DXF export puts them back
     if (p.curves) it.curves = p.curves; // the drawing's exact arcs and Béziers per ring: the export writes these (js/curves.js)
     if (extra.orient) it.orient = Object.assign({}, extra.orient);
@@ -400,8 +403,48 @@
   // number of texts on an item (lines of one multi-line text count once)
   const textsOf = (it) => (it.texts && it.texts.length ? new Set(it.texts.map((t, i) => (t.g != null ? t.g : 'i' + i))).size : 0);
 
+  // a file whose parts were taken apart or put together by hand no longer matches its drawing: it leaves the geometry check
+  function leaveSource(ids) { for (const x of items) if (x.srcId && ids.has(x.srcId)) delete x.srcId; for (const id of ids) sources.delete(id); }
+  // the shapes that stay together as parts of their own again
+  function takeApart(item) {
+    let parts = Joined.split(item);
+    if (settings.merge) parts = Shapes.mergeIdentical(parts); else parts.forEach((p) => { p.qty = 1; p.drawn = [[p.origin[0], p.origin[1], 0]]; });
+    for (const p of parts) { // where they are in the file: every drawn copy of the group has them all
+      p.qty *= item.qty;
+      p.drawn = (item.drawn || []).flatMap((d) => p.drawn.map((q) => { if (!d || !q) return null; const v = Geo.rotatePts([[q[0], q[1]]], d[2] || 0)[0]; return [v[0] + d[0], v[1] + d[1], (q[2] + (d[2] || 0)) % 360]; }));
+    }
+    const idx = items.indexOf(item), group = item.group || newGroup(item.name);
+    items.splice(idx, 1);
+    leaveSource(new Set([item.srcId]));
+    const made = parts.map((p, i) => addItem(p, `${item.name}.${i + 1}`, group, idx + i, { file: item.file, orient: item.orient }));
+    selected.clear(); for (const it of made) selected.add(it.id);
+    renderLists();
+    commit(HL('hist.apart', { name: item.name }));
+    toast(T('toast.apart', { n: item.join.length }));
+  }
+  /* Put the selected parts together as one part, at the distance they were drawn. All copies in the drawing take part; when there are more
+   * copies than drawn (three sets of the file), the new part gets that quantity. What is left over stays a part of its own. */
+  function putTogether(list) {
+    list = list.filter((x) => !x.isSheet && x.qty > 0);
+    const file = list.length ? list[0].file : null;
+    if (list.some((x) => x.file !== file || !x.drawn || !x.drawn.length || x.drawn.some((d) => !d))) { toast(T('toast.together.no')); return; }
+    const take = list.map((x) => Math.min(x.qty, x.drawn.length)), n = Math.min(...list.map((x, i) => Math.floor(x.qty / take[i])));
+    const all = list.flatMap((x, i) => x.drawn.slice(0, take[i]).map((at) => ({ p: x, at })));
+    if (all.length < 2) return;
+    const p = Joined.make(all), first = items.indexOf(list[0]), name = T('join.name', { name: file ? baseName(file) : list[0].name, n: p.join.length });
+    p.qty = n; p.drawn = [[p.origin[0], p.origin[1], 0]];
+    const same = (f) => (list.every((x) => jeq(f(x), f(list[0]))) ? f(list[0]) : null), it = addItem(p, name, list[0].group, first, { file, orient: same((x) => x.orient || null) });
+    list.forEach((x, i) => { const left = x.qty - n * take[i]; if (left > 0) items[items.indexOf(x)] = Object.assign({}, x, { qty: left, baseQty: left, drawn: null }); else items.splice(items.indexOf(x), 1); });
+    leaveSource(new Set(list.map((x) => x.srcId).filter(Boolean)));
+    selected.clear(); selected.add(it.id);
+    renderLists();
+    commit(HL('hist.together', { name }));
+    toast(T('toast.together', { n: p.join.length }));
+  }
+
   // Split a part into the shapes inside it (e.g. when a frame/border was drawn around everything)
   function explode(item) {
+    if (Joined.is(item)) { takeApart(item); return; }
     const cv = item.curves || null, ly = item.layers || { holes: [], extras: [] };
     const withCurve = (o, c) => (c ? Object.assign({}, o, { curve: c }) : o);
     const contours = item.holes.map((h, i) => withCurve({ pts: h, closed: true, layer: ly.holes[i] }, cv && cv.holes[i])).concat(item.extras.map((e, i) => withCurve(Object.assign({}, e, { layer: ly.extras[i] }), cv && cv.extras[i])));
@@ -427,7 +470,7 @@
     s.setAttribute('class', 'thumb');
     s.setAttribute('viewBox', `${-pad} ${-pad} ${it.w + 2 * pad} ${it.h + 2 * pad}`);
     const p = document.createElementNS(SVGNS, 'path');
-    p.setAttribute('d', ringsPath([it.outer].concat(it.holes)));
+    p.setAttribute('d', ringsPath(Joined.rings(it)));
     p.setAttribute('fill', it.isSheet ? '#dfe4ea' : it.color);
     p.setAttribute('fill-rule', 'evenodd');
     p.setAttribute('stroke', '#333'); p.setAttribute('vector-effect', 'non-scaling-stroke'); p.setAttribute('stroke-width', '0.6');
@@ -478,7 +521,7 @@
     const o = normOrient(it), flip = effFlip(it); // the job gets the effective value
     const extra = !noFit && it.fitAngles && it.fitAngles.length ? it.fitAngles.slice() : null;
     const fill = settings.fillAngles !== false && settings.trueShape !== false && it.qty >= FILL_MIN && o.rotations == null && o.grain == null && (settings.freeRotation || (settings.rotations | 0) >= 2)
-      ? GA.fillAngles([it.outer].concat(it.holes), { partInPart: settings.partInPart !== false }) : null;
+      ? GA.fillAngles(Joined.is(it) ? Shapes.cutOutline(it) : [it.outer].concat(it.holes), { partInPart: settings.partInPart !== false }) : null;
     if (o.rotations == null && o.grain == null && !flip && !extra && !(fill && fill.length)) return null;
     const r = { rotations: o.rotations, flip, grain: o.grain };
     if (extra) r.extraAngles = extra;
@@ -813,13 +856,14 @@
     const nm = mk('td', { className: inGroup ? 'indent' : '' }, mk('div', { className: 'pt-name', textContent: it.name, title: it.name + (it.file ? ' (' + it.file + ')' : '') }));
     const extra = [];
     if (it.holes.length) extra.push(T('part.holes', { n: it.holes.length }));
+    if (Joined.is(it)) extra.unshift(T('part.shapes', { n: it.join.length }));
     if (textsOf(it)) extra.push(T('part.texts', { n: textsOf(it) }));
     const size = mk('td', { className: 'pt-size', textContent: num(it.w) + ' × ' + num(it.h) + (extra.length ? ' · ' + extra.join(' · ') : '') });
     const ck = mk('td');
     const acts = mk('td');
     if (!it.isSheet && (it.holes.length || it.extras.length)) {
-      const ex = mk('button', { type: 'button', className: 'icon', textContent: '⇲', title: T('part.separate.title') });
-      ex.setAttribute('aria-label', T('part.separate.title'));
+      const ex = mk('button', { type: 'button', className: 'icon', textContent: '⇲', title: T(Joined.is(it) ? 'part.apart.title' : 'part.separate.title') });
+      ex.setAttribute('aria-label', ex.title);
       ex.addEventListener('click', (e) => { e.stopPropagation(); explode(it); });
       acts.appendChild(ex);
     }
@@ -928,6 +972,11 @@
     });
     bar.appendChild(mk('label', {}, T('bulk.qty'), qi));
     bar.appendChild(moveSelect(list));
+    if (parts.length > 1 && parts.length === list.length) {
+      const tg = mk('button', { type: 'button', className: 'ghost small', textContent: T('bulk.together'), title: T('bulk.together.title') });
+      tg.addEventListener('click', () => putTogether(parts));
+      bar.appendChild(tg);
+    }
     const rm = mk('button', { type: 'button', className: 'ghost small', textContent: T('bulk.remove') });
     rm.addEventListener('click', () => removeItems(list, HL('hist.removeN', { n: list.length })));
     const clr = mk('button', { type: 'button', className: 'link', textContent: T('bulk.clear') });
@@ -1462,7 +1511,7 @@
   });
   // Everything that decides what the search computes: parts (shape, quantity, orientation), sheets (size, quantity,
   // grain, no-cut zones) and the nesting settings. A paused search can only be resumed while this stays the same.
-  const workSig = (it) => (it.extras || []).map((e) => (e.info ? 'i' : 'w')).join('');
+  const workSig = (it) => (it.extras || []).map((e) => (e.info ? 'i' : 'w')).join('') + (it.join ? 'j' + it.join.length : '');
   function jobSig() {
     try {
       const parts = items.filter((x) => !x.isSheet && x.qty > 0).map((it) => [it.id, it.qty, it.area, it.w, it.h, it.outer.length, it.holes.length, workSig(it), jobOrient(it, true), !!it.noFill]);
@@ -1504,7 +1553,7 @@
       for (const s of sheetDefs) {
         const l = (s.locked || []).map((p) => Object.assign({ t: turned.get(p.item) }, p)), z = Locks.sheetZones(s.keepouts, l.map((p) => Locks.place(outlines[p.t], p)), cfg.spacing, zoneGap);
         cfg.keepoutGap = z.gap; s.zones = z.keepouts;
-        if (l.length) { s.locked = l; s.lockedBox = Locks.box(l.map((p) => Locks.place([partItems[p.t].outer], p)[0])); }
+        if (l.length) { s.locked = l; s.lockedBox = Locks.box(l.map((p) => Locks.place([Joined.points(partItems[p.t])], p)[0])); }
       }
     }
     const sheets = sheetDefs.map((s) => { const o = { rings: s.rings, area: s.area, bbW: s.w, bbH: s.h }; if (s.grain != null) o.grain = s.grain; const ko = s.zones || s.keepouts; if (ko.length) o.keepouts = ko; return o; });
@@ -1557,7 +1606,7 @@
     for (const l of locks) {
       const it = parts.get(l.item), h = holders.get(l.holder), c = count.get(l.item) || 0;
       if (!it || !h || c >= it.qty) continue;
-      const b = Locks.box(Locks.place([it.outer], l));
+      const b = Locks.box(Locks.place([Joined.points(it)], l));
       if (b.x0 < -0.1 || b.y0 < -0.1 || b.x1 > h.w + 0.1 || b.y1 > h.h + 0.1) continue;
       if (!on.has(l.holder)) on.set(l.holder, []);
       const g = on.get(l.holder);
@@ -2911,7 +2960,7 @@
           if (!it) continue;
           area += it.area || 0;
           const a = m.angle * Math.PI / 180, c = Math.cos(a), s = Math.sin(a);
-          for (const q of it.outer) {
+          for (const q of Joined.points(it)) {
             const px = m.flip ? -q[0] : q[0], x = px * c - q[1] * s + m.x, y = px * s + q[1] * c + m.y;
             if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
           }
@@ -3011,7 +3060,7 @@
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
     for (const p of s.placements) {
       const a = p.angle * Math.PI / 180, c = Math.cos(a), n = Math.sin(a);
-      for (const q of lookup.part(p.t).outer) {
+      for (const q of Joined.points(lookup.part(p.t))) {
         const px = p.flip ? -q[0] : q[0], x = px * c - q[1] * n + p.x, y = px * n + q[1] * c + p.y;
         if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
       }
@@ -3068,7 +3117,7 @@
       const g = document.createElementNS(SVGNS, 'g');
       g.id = (mirrored ? 'ptm' : 'pt') + t;
       const p = document.createElementNS(SVGNS, 'path');
-      p.setAttribute('d', ringsPath([it.outer].concat(it.holes)));
+      p.setAttribute('d', ringsPath(Joined.rings(it)));
       p.setAttribute('class', 'part-shape');
       p.setAttribute('fill', it.color);
       g.appendChild(p);
@@ -4253,7 +4302,7 @@
       for (const p of s.placements) {
         const it = lookup.part(p.t), a = p.angle * Math.PI / 180, c = Math.cos(a), sn = Math.sin(a);
         ctx.beginPath();
-        for (const ring of [it.outer].concat(it.holes || [])) {
+        for (const ring of Joined.rings(it)) {
           ring.forEach((q, j) => {
             const px = p.flip ? -q[0] : q[0], x = px * c - q[1] * sn + p.x, y = px * sn + q[1] * c + p.y;
             if (j) ctx.lineTo(ox + x * k, oy + y * k); else ctx.moveTo(ox + x * k, oy + y * k);
@@ -4809,6 +4858,10 @@
       extra: Object.assign({}, ...Array.from({ length: 15 }, (_, i) => ({ [`meccano-rounded #${i + 2}`]: i < 9 ? 4 : 10 }))),
       sheets: [{ w: 400, h: 300, qty: 3 }],
       note: () => T('ex.rounded', { sp: Units.fmtU(1), size: Units.size(400, 300, UD) }) },
+    // tools/make-clock.js: "Hours" by MyLaserTools, all 52 parts
+    clock: { file: 'wooden-clock.svg', replace: true, settings: withTested({ spacing: 1, margin: 5, separate: true, adaptive: true }),
+      sheets: [{ w: 600, h: 400, qty: 4 }],
+      note: () => T('ex.clock', { sp: Units.fmtU(1), size: Units.size(600, 400, UD) }) },
     // tools/make-connectors.js: every connector drawn once; the arms of one part fit in the sockets of another
     connectors: { file: 'toy-connectors.svg', replace: true, settings: withTested({ spacing: 1, margin: 3, separate: true, adaptive: true }),
       extra: { 'toy-connectors #1': 11, 'toy-connectors #2': 15, 'toy-connectors #3': 11, 'toy-connectors #4': 15, 'toy-connectors #5': 11, 'toy-connectors #6': 11, 'toy-connectors #7': 11 },
@@ -5038,7 +5091,7 @@
   window.NestApp = { jobs: () => jobs, openJob: (id) => openJob(jobs.find((j) => j.id === id)), newJob, splitJobs, moveItems, startBatch, get batch() { return batch; }, get activeJob() { return activeJob; }, sheets: () => rectSheets, addSheet: (r) => { rectSheets.push(Object.assign({ id: 'r' + Date.now(), qty: 1, grain: null, koMode: 'none' }, r)); renderLists(); commit(HL('hist.addSheet')); }, importText, start, stop: pause, pause, resume, newRun, undo, redo, commit, buildJob, jobSig,
     get best() { return best; }, get run() { return run; }, get paused() { return paused; }, get canResume() { return canResume(); },
     toast, history: () => ({ idx: hist.idx, labels: hist.stack.map((s) => s.label) }), items: () => items, renderLists, settings, Units,
-    // load an example by its EXAMPLES key (meccano, meccano50, crosses, parts, chair, puzzle, brackets, shelfKit, frames, gussets, slanted, chairLegs, leftovers, connectors, hornby, rounded, jigsaw);
+    // load an example by its EXAMPLES key (meccano, meccano50, crosses, parts, chair, puzzle, brackets, shelfKit, frames, gussets, slanted, chairLegs, leftovers, connectors, hornby, rounded, clock, jigsaw);
     // the promise resolves once the parts are in the list
     setSheets: (list) => { rectSheets = list.map((r, i) => Object.assign({ id: 'r' + (i + 1), qty: 1, grain: null, koMode: 'none' }, r)); renderLists(); },
     loadExample: (key) => (EXAMPLES[key] ? loadExample(EXAMPLES[key].file, EXAMPLES[key]) : Promise.reject(new Error('unknown example ' + key))),

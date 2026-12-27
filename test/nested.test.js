@@ -9,7 +9,7 @@ const contours = [sq(0, 0, 100), sq(10, 10, 20), sq(50, 50, 40), sq(60, 60, 20),
 
 const sep = Shapes.buildParts(contours, { nested: 'separate' });
 assert.strictEqual(sep.parts.length, 3, 'separate: plate, island, loose square');
-assert.deepStrictEqual(sep.nested, { inHoles: 2, maxDepth: 3, outlines: 2 });
+assert.deepStrictEqual(sep.nested, { inHoles: 2, maxDepth: 3, outlines: 2, groups: 0 });
 const plateS = sep.parts.find((p) => p.w === 100);
 assert.strictEqual(plateS.holes.length, 2);
 

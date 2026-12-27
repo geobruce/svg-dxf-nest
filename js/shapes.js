@@ -11,6 +11,8 @@
  *    'op' = work on a part (pocket, drill hole): never a part or a hole of its own, stays with the part it lies on, and other
  *    parts keep their distance from it (cutOutline); 'info' = the same, but it does not count for the spacing
  *    (extras[i].info); 'drop' = left out. Without opts.roles every layer is 'cut'
+ *  - opts.together: 'groups' = the shapes of one group of the drawing (contour.grp) are one part, 'all' = the whole drawing is
+ *    one part (js/joined.js)
  *  - open lines (engraving, ...) travel with the part they are drawn on
  *  - opts.outerAsSheet: when there is exactly one outermost outline, it becomes result.sheet
  *    ({outer, origin, w, h, area, texts?}) and everything inside moves up one level (part outlines are
@@ -25,17 +27,19 @@
 
   // Contours may carry .curve (the exact arcs / Béziers, see curves.js): joined chains get the joined curve,
   // as long as one of their pieces has curves (straight pieces are added as lines)
+  const Joined = root.Joined || (typeof require !== 'undefined' ? require('./joined.js') : null);
+
   function joinOpen(contours, tol) {
-    const closed = [], open = [], openCurve = [], openLayer = [];
+    const closed = [], open = [], openCurve = [], openLayer = [], openGrp = [];
     const t2 = tol * tol;
     for (const c of contours) {
       if (c.pts.length < 2) continue;
       if (c.closed) { if (c.pts.length >= 3) closed.push(c); continue; }
       if (c.pts.length > 2 && Geo.dist2(c.pts[0], c.pts[c.pts.length - 1]) <= t2) {
-        const o = { pts: c.pts.slice(0, -1), closed: true, layer: c.layer };
+        const o = { pts: c.pts.slice(0, -1), closed: true, layer: c.layer, grp: c.grp };
         if (c.curve && Curves) o.curve = Curves.withClosed(c.curve, true);
         closed.push(o);
-      } else { open.push(c.pts.slice()); openCurve.push(c.curve || null); openLayer.push(c.layer); }
+      } else { open.push(c.pts.slice()); openCurve.push(c.curve || null); openLayer.push(c.layer); openGrp.push(c.grp); }
     }
     const anyCurve = !!Curves && openCurve.some(Boolean);
     const curveOf = (i) => openCurve[i] || Curves.polyline(open[i], false);
@@ -88,7 +92,7 @@
         chain.reverse();
         if (curve) curve = Curves.reverse(curve);
       }
-      const o = { pts: chain, closed: false, layer: openLayer[i] };
+      const o = { pts: chain, closed: false, layer: openLayer[i], grp: openGrp[i] };
       if (chain.length > 3 && Geo.dist2(chain[0], chain[chain.length - 1]) <= t2) {
         chain.pop();
         o.closed = true;
@@ -125,7 +129,7 @@
   /* The layers of a drawing with what their lines are: [{layer ('' = none), n (lines), role, guess}]. The role is guessed
    * from the name, given ({layer: role}) goes first. */
   const ROLES = ['cut', 'op', 'info', 'drop'];
-  const OP_NAME = /pocket|drill|bor(e|ing)(?![a-z])|counter.?(bore|sink)|groove|dado|rabbet|rebate|engrav|chamfer|v.?carve|(^|[^a-z])(boor|boren|boringen|kamer|groef|sponning|graveren|gravure|poche|per[cç]age|rainure|taladr\w*|cajera|ranura|tasche|bohr\w*|nut)(?![a-z])/i;
+  const OP_NAME = /pocket|(^|[^a-z])scor(e|ing)(?![a-z])|drill|bor(e|ing)(?![a-z])|counter.?(bore|sink)|groove|dado|rabbet|rebate|engrav|chamfer|v.?carve|(^|[^a-z])(boor|boren|boringen|kamer|groef|sponning|graveren|gravure|poche|per[cç]age|rainure|taladr\w*|cajera|ranura|tasche|bohr\w*|nut)(?![a-z])/i;
   const INFO_NAME = /(^|[^a-z])(info\w*|texts?|tekst\w*|labels?|notes?|annot\w*|dims?|dimensions?|remarks?|comments?|title.?block|maten|maatvoering|cotes?|cotas?)(?![a-z])/i;
   const layerKey = (l) => (l == null || l === '0' ? '' : String(l));
   function layerRoles(contours, given) {
@@ -155,7 +159,7 @@
       contours = contours.filter((c) => roleOf(c) === 'cut');
     }
     const j = joinOpen(contours, tol);
-    const closed = j.closed.map((c) => ({ pts: dedupeRing(c.pts), curve: c.curve || null, layer: c.layer })).filter((c) => c.pts.length >= 3);
+    const closed = j.closed.map((c) => ({ pts: dedupeRing(c.pts), curve: c.curve || null, layer: c.layer, grp: c.grp })).filter((c) => c.pts.length >= 3);
     for (const c of closed) { c.area = Math.abs(Geo.area(c.pts)); c.bb = Geo.bbox(c.pts); }
     const minArea = opts.minArea || 1e-4;
     let cs = closed.filter((c) => c.area > minArea).sort((a, b) => b.area - a.area);
@@ -270,6 +274,11 @@
     const inHoles = cs.filter((c) => c.depth >= 2).length;
     const maxDepth = cs.reduce((m, c) => Math.max(m, c.depth), 0);
     const nested = { inHoles, maxDepth, outlines: cs.filter((c) => c.depth === 0).length };
+    // shapes that stay together as one part: opts.together = 'groups' (as grouped in the drawing) or 'all' (the whole drawing)
+    const byGroup = new Map();
+    tops.forEach((t, i) => { const k = opts.together === 'all' ? 'all' : t.grp == null ? 'one ' + i : t.grp; if (!byGroup.has(k)) byGroup.set(k, []); byGroup.get(k).push(i); });
+    nested.groups = new Set(tops.filter((t, i) => t.grp != null && tops.some((u, k) => k !== i && u.grp === t.grp)).map((t) => t.grp)).size;
+    if ((opts.together === 'all' || opts.together === 'groups') && byGroup.size < parts.length) parts = [...byGroup.values()].map((l) => (l.length > 1 ? Joined.make(l.map((i) => ({ p: parts[i] }))) : parts[l[0]]));
     // single: one outline with everything else inside it (the "is it your sheet?" question applies);
     // outer: is that outline a rectangle, and how many shapes sit directly inside it
     if (single) { nested.single = true; nested.outer = outerInfo; }
@@ -303,11 +312,12 @@
   const outlineOf = new WeakMap();
   function cutOutline(p) {
     const plain = () => [p.outer].concat(p.holes || []);
-    const work = (p.extras || []).filter((e) => !e.info && e.pts.length > 1);
+    const joined = Joined.is(p), of = Joined.roles(p), work = (p.extras || []).filter((e, i) => !e.info && e.pts.length > 1 && !of.has(i));
     const C = root.ClipperLib || (typeof require !== 'undefined' ? require('../lib/clipper.js') : null);
-    if (!work.length || !C) return plain();
+    if ((!work.length && !joined) || !C) return plain();
     const old = outlineOf.get(p.extras);
     if (old && old.outer === p.outer && old.holes === p.holes) return old.rings;
+    if (joined) { const rings = Joined.outline(p, work); outlineOf.set(p.extras, { outer: p.outer, holes: p.holes, rings }); return rings; }
     const K = 1e4, path = (r) => r.map((q) => ({ X: Math.round(q[0] * K), Y: Math.round(q[1] * K) })), back = (r) => r.map((q) => [q.X / K, q.Y / K]);
     const NZ = C.PolyFillType.pftNonZero, up = (r) => (C.Clipper.Orientation(r) ? r : r.slice().reverse());
     const op = (type, subj, clip) => { const c = new C.Clipper(), out = new C.Paths(); c.AddPaths(subj, C.PolyType.ptSubject, true); if (clip.length) c.AddPaths(clip, C.PolyType.ptClip, true); c.Execute(type, out, NZ, NZ); return out; };
@@ -391,7 +401,7 @@
     const r = (v) => Math.round(v * 20) / 20;
     let per = 0;
     for (let i = 0; i < p.outer.length; i++) per += Math.sqrt(Geo.dist2(p.outer[i], p.outer[(i + 1) % p.outer.length]));
-    let s = [r(p.area), r(per), r(p.w), r(p.h), p.holes.length, p.extras.length, p.outer.length].join('|');
+    let s = [r(p.area), r(per), r(p.w), r(p.h), p.holes.length, p.extras.length, p.outer.length].concat(Joined.is(p) ? 'j' + p.join.length : []).join('|');
     if (p.layers) s += '|' + [p.layers.outer].concat(p.layers.holes, p.layers.extras).map(String).sort().join('\u0002'); // (a drill hole is not a through hole)
     // parts with different labels (texts kept as information) are different parts
     return p.texts && p.texts.length ? s + '|' + p.texts.map((t) => t.str).sort().join('\u0001') : s;

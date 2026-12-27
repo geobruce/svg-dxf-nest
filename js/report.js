@@ -141,7 +141,7 @@ var k=t.getAttribute('data-k');clear();if(sel===k){sel=null;return}sel=k;hl(k,1)
         if (!wanted.has(s)) return;
         // bbox of the placed outer ring (for label position / size)
         let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-        for (const q of p.outer) {
+        for (const q of root.Joined ? root.Joined.points(p) : p.outer) {
           const m = pl.flip ? [-q[0], q[1]] : q;
           const w = rot(m, pl.angle || 0);
           const X = w[0] + pl.x, Y = w[1] + pl.y;
@@ -223,7 +223,7 @@ var k=t.getAttribute('data-k');clear();if(sel===k){sel=null;return}sel=k;hl(k,1)
         H.push('<defs><pattern id="hatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="6" height="6" fill="rgba(179,84,30,.08)"/><line x1="0" y1="0" x2="0" y2="6" stroke="#b3541e" stroke-width="2"/></pattern>');
         for (const t of usedTypes) {
           const p = part(t);
-          const ring = [p.outer].concat(p.holes || []);
+          const ring = root.Joined ? root.Joined.rings(p) : [p.outer].concat(p.holes || []);
           let g = '<g id="pt' + t + '"><path fill-rule="evenodd" d="' + ring.map(ringD).join('') + '"/>';
           for (const e of p.extras || []) g += '<path fill="none" stroke-width=".4" d="' + lineD(e.pts, e.closed) + '"/>';
           H.push(g + '</g>');

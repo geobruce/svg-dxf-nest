@@ -132,7 +132,9 @@
     };
     add('outline', name(ly.outer), p.outer, cv.outer, -1, all);
     (p.holes || []).forEach((h, i) => add('hole', name((ly.holes || [])[i]), h, (cv.holes || [])[i], 1, all));
+    const own = root.Joined ? root.Joined.roles(p) : new Map(); // (shapes that stay together: their lines are outlines and holes)
     p.extras.forEach((e, i) => {
+      if (own.has(i)) { add(own.get(i), name((ly.extras || [])[i]), e.pts, (cv.extras || [])[i], own.get(i) === 'hole' ? 1 : -1, all); return; }
       if (e.info || !e.closed || e.pts.length < 3) return;
       add('pocket', name((ly.extras || [])[i]), e.pts, (cv.extras || [])[i], 1, inPart);
       const m = list[list.length - 1];

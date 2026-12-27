@@ -8,6 +8,7 @@
  *  - report: {entities: {tag: n}, skipped: {tag: n}, approximated: {}, notes: {hidden, missingRefs, clipped}} */
 (function (root) {
   'use strict';
+  const Joined = root.Joined || (typeof require !== 'undefined' ? require('./joined.js') : null);
   const Geo = root.Geo || (typeof require !== 'undefined' ? require('./geometry.js') : null);
   const Curves = root.Curves || (typeof require !== 'undefined' ? require('./curves.js') : null);
   const M = Geo.M;
@@ -271,13 +272,15 @@
 
     const classes = classColors(text);
     // line and fill colour of an element: its style, its class, its attributes, else those of the group around it
+    let groupNo = 0;
     function look(el, up) {
       const css = (el.getAttribute('class') || '').split(/\s+/).map((c) => classes.get(c) || '').join(';') + ';' + (el.getAttribute('style') || '');
       const get = (k) => { const m = css.match(new RegExp('(?:^|[;\\s])' + k + '\\s*:\\s*([^;!]+)', 'gi')); return m ? m[m.length - 1].replace(/^[^:]*:/, '') : el.getAttribute(k); };
-      const c = get('color'), now = { stroke: up.stroke, fill: up.fill, color: up.color, layer: up.layer };
+      const c = get('color'), now = { stroke: up.stroke, fill: up.fill, color: up.color, layer: up.layer, path: up.path };
       if (c) now.color = colorOf(c, up.color) || up.color;
       for (const k of ['stroke', 'fill']) { const v = get(k); if (v && v !== 'inherit') { const q = colorOf(v, now.color); if (q !== null) now[k] = q; } }
       if (el.getAttribute('inkscape:groupmode') === 'layer') now.layer = el.getAttribute('inkscape:label') || el.getAttribute('id') || '';
+      else if (el.localName !== 'svg') now.path = up.path.concat(++groupNo); // (a drawn copy of a group, too, is one of its own)
       return now;
     }
     function walk(el, m, depth, up) {
@@ -313,7 +316,7 @@
           const s = M.scaleFactor(cm);
           for (const c of shapeContours(ch, tol / s)) {
             const pts = c.pts.map((p) => M.apply(cm, p));
-            const o = { pts, closed: c.closed, src: tag, in: now.layer, ink: now.stroke || now.fill };
+            const o = { pts, closed: c.closed, src: tag, in: now.layer, ink: now.stroke || now.fill, path: now.path };
             // the exact curves (arcs, Béziers), for an export that writes the original geometry
             if (Curves && c.curve && Curves.hasCurves(c.curve)) o.curve = Curves.transform(c.curve, cm);
             out.push(o);
@@ -321,7 +324,8 @@
         }
       }
     }
-    walk(svg, rootM, 0, look(svg, { stroke: '', fill: '', color: '#000000', layer: '' }));
+    walk(svg, rootM, 0, look(svg, { stroke: '', fill: '', color: '#000000', layer: '', path: [] }));
+    Joined.tagGroups(out);
     const inks = new Set(out.map((c) => c.ink)), layers = new Set(out.map((c) => c.in));
     for (const c of out) {
       const name = [layers.size > 1 ? c.in : '', inks.size > 1 && inks.size <= MAX_COLORS ? c.ink : ''].filter(Boolean).join(' ');

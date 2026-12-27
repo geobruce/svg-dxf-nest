@@ -7,7 +7,7 @@
  *
  * ImportOptions.open(info, cb)
  *   info.name           file name (shown as text)
- *   info.current        {nested: 'separate'|'keep', outerAsSheet: bool, texts: 'info'|'drop'} in use now
+ *   info.current        {nested: 'separate'|'keep', outerAsSheet: bool, together: 'apart'|'groups'|'all', texts: 'info'|'drop'} in use now
  *   info.initial        answers to pre-select (defaults the first time, else = current)
  *   info.texts          number of texts in the file (0: no texts question)
  *   info.build(opts)    -> {parts, types, sheet, looseTexts, nested}; parts are not merged, each with
@@ -36,6 +36,7 @@
   const QUESTIONS = {
     outerAsSheet: { title: 'io.q.sheet', opts: [[true, 'io.q.sheet.yes'], [false, 'io.q.sheet.no']] },
     nested: { title: 'io.q.nested', opts: [['keep', 'io.q.nested.keep'], ['separate', 'io.q.nested.sep']] },
+    together: { title: 'io.q.together', opts: [['apart', 'io.q.together.apart'], ['groups', 'io.q.together.groups'], ['all', 'io.q.together.all']] },
     texts: { title: 'io.q.texts', opts: [['info', 'io.q.texts.info'], ['drop', 'io.q.texts.drop']] },
   };
 
@@ -180,7 +181,7 @@
     res.parts.map((p, i) => ({ p, i })).sort((a, b) => b.p.w * b.p.h - a.p.w * a.p.h).forEach(({ p, i }) => {
       const [ox, oy] = p.origin;
       const pg = el('g', { 'data-i': i, class: 'io-part' }, g);
-      el('path', { d: [p.outer].concat(p.holes).map((r) => ring(r, ox, oy) + 'Z').join(''), fill: cur.info.color(p.ti), 'fill-rule': 'evenodd', class: 'io-shape' }, pg);
+      el('path', { d: root.Joined.rings(p).map((r) => ring(r, ox, oy) + 'Z').join(''), fill: cur.info.color(p.ti), 'fill-rule': 'evenodd', class: 'io-shape' }, pg);
       for (const [info, cls] of [[false, 'io-extra'], [true, 'io-extra info']]) {
         const l = p.extras.filter((x) => !!x.info === info);
         if (l.length) el('path', { d: l.map((x) => ring(x.pts, ox, oy) + (x.closed ? 'Z' : '')).join(''), class: cls }, pg);
@@ -194,6 +195,7 @@
     const q = [];
     if (res.nested && res.nested.single) q.push('outerAsSheet');
     if (res.nested && res.nested.inHoles) q.push('nested');
+    if (res.nested && res.nested.groups) q.push('together');
     if ((info || cur.info).texts) q.push('texts');
     return q;
   }
@@ -205,6 +207,7 @@
       return T('io.hint.sheet', { size: s ? ` (${U.size(s.w, s.h, { digits: U.isInch() ? 2 : 0 })})` : '' });
     }
     if (k === 'nested') return T('io.hint.nested', { n: n.inHoles });
+    if (k === 'together') return T('io.hint.together', { n: n.groups });
     return T('io.hint.texts', { n: cur.info.texts });
   }
 
@@ -355,7 +358,7 @@
     const svg = document.createElementNS(NS, 'svg'), b = bounds(res);
     svg.setAttribute('viewBox', `${b.x - b.w * 0.02} ${b.y - b.h * 0.02} ${b.w * 1.04} ${b.h * 1.04}`);
     if (res.sheet) el('path', { d: ring(res.sheet.outer, res.sheet.origin[0], res.sheet.origin[1]) + 'Z', class: 'io-sheet' }, svg);
-    res.parts.slice().sort((a, c) => c.w * c.h - a.w * a.h).forEach((p) => el('path', { d: [p.outer].concat(p.holes).map((r) => ring(r, p.origin[0], p.origin[1]) + 'Z').join(''), fill: f.info.color(p.ti), 'fill-rule': 'evenodd', class: 'io-shape' }, svg));
+    res.parts.slice().sort((a, c) => c.w * c.h - a.w * a.h).forEach((p) => el('path', { d: root.Joined.rings(p).map((r) => ring(r, p.origin[0], p.origin[1]) + 'Z').join(''), fill: f.info.color(p.ti), 'fill-rule': 'evenodd', class: 'io-shape' }, svg));
     return svg;
   }
   function renderMany() {

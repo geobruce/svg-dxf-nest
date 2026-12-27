@@ -310,17 +310,17 @@
     const typeCache = new Map();
     const typeInfo = (t) => {
       if (typeCache.has(t)) return typeCache.get(t);
-      const it = job.partItems[t];
-      const cp = convexPolys(it.outer, sp);
-      const info = { it, polys: cp ? cp.polys : [], grown: cp ? cp.grown : it.outer };
+      const it = job.partItems[t], outer = Joined.is(it) ? Shapes.cutOutline(it)[0] : it.outer;
+      const cp = convexPolys(outer, sp);
+      const info = { it, polys: cp ? cp.polys : [], grown: cp ? cp.grown : outer, outer };
       const c = centroid(info.grown);
       info.cen = [c[0] * K, c[1] * K];
       let rp = 0; for (const p of info.grown) rp = Math.max(rp, Math.hypot(p[0] - c[0], p[1] - c[1]));
       info.rp = rp * K;
-      const bb = Geo.bboxOf([it.outer]);
+      const bb = Geo.bboxOf([outer]);
       info.bullet = Math.max(bb.maxX - bb.minX, bb.maxY - bb.minY) < 50; // only small parts: bullets are costly
       const path = new Path2D();
-      for (const r of [it.outer].concat(it.holes || [])) { r.forEach((p, i) => (i ? path.lineTo(p[0], p[1]) : path.moveTo(p[0], p[1]))); path.closePath(); }
+      for (const r of Joined.rings(it)) { r.forEach((p, i) => (i ? path.lineTo(p[0], p[1]) : path.moveTo(p[0], p[1]))); path.closePath(); }
       info.path = path;
       typeCache.set(t, info);
       return info;
@@ -536,7 +536,7 @@
   }
   function isInside(S, p) { // quick test with the actual outline
     const tr = bodyInSheet(S, p);
-    const ring = ringOf(p.info.it.outer, tr);
+    const ring = ringOf(p.info.outer, tr);
     for (const v of ring) {
       if (!Geo.pointInPolygon(v, S.testOuter)) return false;
       for (const o of S.testObs) if (Geo.pointInPolygon(v, o)) return false;
@@ -572,7 +572,7 @@
       if (!p.body) continue;
       if (!isInside(S, p)) continue;
       const tr = bodyInSheet(S, p);
-      cand.push({ id: p.id, t: p.t, tr, ring: ringOf(p.info.it.outer, tr), area: p.area });
+      cand.push({ id: p.id, t: p.t, tr, ring: ringOf(p.info.outer, tr), area: p.area });
     }
     const bad = validate(cand, S.sheetDef, S.cfg);
     const good = cand.filter((c) => !bad.has(c.id));

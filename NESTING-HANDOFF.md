@@ -366,3 +366,14 @@ Design: DESIGN-JOBS-AND-SHEETS.md. The engine is unchanged.
 - The job bar shows as soon as there are parts, also with one job; "+ New job" is in that bar. One file in a job without a name gives the job its name; the import dialog has a "Job name" field (`info.job`, `many.job`; `jobs[].title` in the answer).
 
 **Toy examples:** `tools/make-connectors.js`, `tools/make-patent-crane.js` and `tools/make-rounded-parts.js` draw `examples/toy-connectors.svg`, `hornby-crane.svg` and `meccano-rounded.svg`; their heads say what comes from a patent and what is assumed.
+
+### Shapes kept together (js/joined.js, 27 Dec 2026)
+
+- A joined part is an ordinary part with `p.join = [{o, h}]` (o: its outline, -1 = `p.outer`, else an index in `p.extras`; h: its holes in `p.extras`). Drawing, layers, undo and export need nothing special. Only `Shapes.cutOutline(p)`, the outline for every engine, links the shapes with 0.4 mm bridges; the bridges are never drawn or exported. Use `Joined.shapes/covers/rings` instead of `p.outer` when a question is about the material.
+- Groups: import-svg.js / import-dxf.js put `contour.path`, `Joined.tagGroups` makes `contour.grp` of it; `Shapes.buildParts({together: 'apart'|'groups'|'all'})`. joined.js loads before the importers.
+
+### Parts with fine teeth (js/nest-core.js, 27 Dec 2026)
+
+- A clock with ten gears had no layout after a minute. `bridgeNotches`: a grown outline with more than 300 corners gets its narrow notches (mouth at most 8 mm and a tenth of the part) bridged, only when that halves the corners. Outward only, so spacing is safe; sparrow still gets the real outline. `cfg.bridgeNotches: false` turns it off.
+- The work limit of the hole plans weighs a check by the corners of both outlines (above a product of 300). The five fixture jobs give identical plans and layouts; the clock went from over 70 s to 4 s for the plan and from 63 s to 0.3 s per layout.
+- `tools/make-clock.js` makes `examples/wooden-clock.svg` from the three cut files of the "Hours" clock (MyLaserTools, AGPL-3.0-only, credit in the file).
