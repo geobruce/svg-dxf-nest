@@ -382,6 +382,11 @@ Design: DESIGN-JOBS-AND-SHEETS.md. The engine is unchanged.
 - The work limit of the hole plans weighs a check by the corners of both outlines (above a product of 300). The five fixture jobs give identical plans and layouts; the clock went from over 70 s to 4 s for the plan and from 63 s to 0.3 s per layout.
 - `tools/make-clock.js` makes `examples/wooden-clock.svg` from the three cut files of the "Hours" clock (MyLaserTools, AGPL-3.0-only, credit in the file).
 
+### Local site, version time (27 Dec 2026)
+
+- `python tools/serve.py [port]` serves the app on this computer with `Cache-Control: no-cache` (plain `http.server` lets the browser keep old files). A newer version is now announced on localhost too.
+- `AppVersion.date` holds the time as well, in UTC (`2026-12-27T18:30Z`): set it with every version.
+
 ### Sheets above the parts, material library (27 Dec 2026)
 
 - `#sheetCore` (list of sheets and all add buttons) is one block that `placeSheets()` moves: `#psSlot` above the parts table in step 1, `#sheetHome` in the side panel otherwise. Shapes used as a sheet are left out of the parts table; they are only in that list.
