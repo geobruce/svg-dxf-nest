@@ -131,7 +131,41 @@
     <div class="table-pane">
       <section id="partSheets" class="psheets" aria-labelledby="psTitle" hidden>
         <div class="ps-head"><button type="button" id="psFold" class="ps-fold" aria-expanded="true" aria-controls="psSlot"><span class="ps-tri" aria-hidden="true">▾</span> <b id="psTitle" data-i18n="steps.sheets.title">Sheets</b></button> <span id="psCount" class="muted"></span></div>
-        <div id="psSlot"></div>
+        <div id="psSlot"><div id="sheetCore">
+          <div id="sheets" class="list"></div>
+          <form id="addSheet" class="row add-sheet">
+            <input name="w" type="number" min="0" step="any" value="1000" aria-label="Sheet width" data-i18n-aria="steps.sheets.width"> ×
+            <input name="h" type="number" min="0" step="any" value="500" aria-label="Sheet height" data-i18n-aria="steps.sheets.height"> <span class="u-len unit">mm</span>
+            <span class="muted" data-i18n="steps.sheets.qty">qty</span> <input name="q" type="number" min="1" value="1" class="qty" aria-label="Quantity" data-i18n-aria="steps.sheets.qty.aria">
+            <button class="ghost small" data-i18n="steps.sheets.add">Add sheet</button>
+          </form>
+          <div class="row std-sheet stock-row" hidden>
+            <select id="stockPick" aria-label="Add a sheet from your library" data-i18n-aria="stock.pick"></select>
+            <button type="button" id="btnStock" class="ghost small" title="The sheets you have in stock: material, thickness, size and how many" data-i18n="stock.open" data-i18n-title="stock.open.title">Library…</button>
+          </div>
+          <div class="row std-sheet">
+            <select id="stdSheet" aria-label="Add a standard sheet size" title="Add a standard material sheet or laser bed size" data-i18n-aria="steps.sheets.std.aria" data-i18n-title="steps.sheets.std.title"><option value="" data-i18n="steps.sheets.std.ph">+ Standard sheet size…</option></select>
+          </div>
+          <div class="shape-btns" role="group" aria-label="Add a special sheet" data-i18n-aria="shape.aria">
+            <button type="button" class="ghost small shape-btn" data-shape="L"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M4 4h7v9h9v7H4z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg><span data-i18n="shape.L">L shape</span></button>
+            <button type="button" class="ghost small shape-btn" data-shape="U"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M4 4h5v10h6V4h5v16H4z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg><span data-i18n="shape.U">U shape</span></button>
+            <button type="button" class="ghost small shape-btn" data-shape="tri"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M4 20L10 4l10 16z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg><span data-i18n="shape.tri">Triangle</span></button>
+            <button type="button" class="ghost small shape-btn" data-shape="round"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M12 4a8 8 0 100 16 8 8 0 000-16z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg><span data-i18n="shape.round">Circle</span></button>
+            <button type="button" class="ghost small shape-btn" data-shape="photo"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M3 7h4l2-3h6l2 3h4v12H3zM12 9.5a3.5 3.5 0 100 7 3.5 3.5 0 000-7z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg><span data-i18n="shape.photo">From a photo</span></button>
+          </div>
+          <div class="row std-sheet"><select id="mySheets" aria-label="Sheets of other jobs" data-i18n-aria="sheets.mine"></select></div>
+          <div class="row mat-row">
+            <select id="matPick" aria-label="Material" data-i18n-aria="mat.aria" title="Spacing, sheet edge, turning and sheets kept under a name, in this browser only" data-i18n-title="mat.title"></select>
+            <button type="button" id="matSave" class="ghost small" data-i18n="mat.save">Save…</button>
+            <button type="button" id="matDel" class="ghost small" hidden data-i18n="mat.del">Delete</button>
+          </div>
+          <form id="matForm" class="row mat-row" hidden>
+            <input id="matName" type="text" maxlength="60" autocomplete="off" aria-label="Name of the material" data-i18n-aria="mat.name" placeholder="e.g. Birch 18 mm, router" data-i18n-placeholder="mat.ph">
+            <button class="primary small" data-i18n="mat.ok">Save</button>
+            <button type="button" id="matCancel" class="ghost small" data-i18n="mat.cancel">Cancel</button>
+          </form>
+          <p class="hint adv" data-i18n-html="steps.sheets.hint2"><b>No-cut zones</b> keep parts away from clamps, pins and screws. <b>Automatic</b> uses the fixture spots (default: four corners). <b>Manual</b> lets you draw your own.</p>
+        </div></div>
       </section>
       <div class="table-tools">
         <input id="partFilter" type="search" placeholder="Filter" aria-label="Filter parts" data-i18n-placeholder="table.filter" data-i18n-aria="table.filter.aria">
@@ -155,13 +189,15 @@
     <aside id="partDetail" class="detail-pane" aria-label="Selected part" data-i18n-aria="detail.aria"></aside>
     <footer class="screen-foot">
       <span id="partsFoot" class="foot-msg"></span>
-      <button id="btnToNest" class="primary big-next" type="button" data-i18n="foot.next">Next: sheets and nesting →</button>
+      <button id="btnToNest" class="primary big-next" type="button" data-i18n="foot.next">Next: nesting →</button>
     </footer>
   </section>
 
   <!-- ============ 2–4. Nest and export screen ============ -->
   <section id="scrNest" class="screen scr-nest">
     <aside id="rail" class="rail" aria-label="Parts" data-i18n-aria="nav.parts">
+      <div class="rail-head"><b data-i18n="steps.sheets.title">Sheets</b> <button id="railSheetsEdit" class="link" type="button" data-i18n="rail.edit">Edit</button></div>
+      <div id="railSheets" class="rail-list"></div>
       <div class="rail-head"><b data-i18n="steps.parts.title">Parts</b> <span id="railCount" class="muted"></span><button id="railEdit" class="link" type="button" data-i18n="rail.edit">Edit</button></div>
       <button id="btnOpen" class="drop-zone small" type="button" title="Import SVG or DXF files (or drop them anywhere)" data-i18n-title="btn.import.title">
         <b data-i18n="rail.drop">+ Drop extra parts here</b><span class="muted" data-i18n="rail.dropSub">or click to choose</span>
@@ -199,10 +235,9 @@
           <div class="empty-btns"><button id="btnEmptyParts" class="primary" data-i18n="empty.nest.btn">Go to parts</button></div>
         </div>
         <div id="ready" class="empty" hidden>
-          <h1 data-i18n="ready.h">Ready to nest</h1>
-          <p id="readyP"></p>
+          <h1 data-i18n="ready.no">Not ready yet</h1>
           <p id="readyWhy" class="bad"></p>
-          <div class="empty-btns"><button id="btnReadyStart" class="primary big" data-i18n="btn.start">▶ Start nesting</button></div>
+          <div class="empty-btns"><button id="btnReadySheets" class="primary" data-i18n="ready.sheets">Set up the sheets</button></div>
         </div>
         <div id="restartOv" class="restart-ov" hidden role="alertdialog" aria-labelledby="restartH" aria-describedby="restartP">
           <div class="restart-box">
@@ -223,12 +258,15 @@
     <aside id="side" class="side">
       <!-- nest panel -->
       <div id="panelNest" class="panel">
-        <div class="run-box">
+          <div class="run-top">
           <div class="run-main">
           <button id="btnStart2" class="primary big" data-i18n="btn.start">▶ Start nesting</button>
           <button id="btnStop2" class="dark big" hidden data-i18n="btn.pause">⏸ Pause</button>
           <button id="btnReset" class="ghost big" disabled data-i18n="btn.reset" data-i18n-title="btn.reset.title">⟲ Reset</button>
           </div>
+          <button id="btnToExport" class="primary next-export" type="button" disabled data-i18n="nest.toExport">Compare and export →</button>
+          </div>
+        <div class="run-box">
           <div id="progChart" class="prog-chart" hidden>
             <div class="pc-head">
               <b data-i18n="chart.title">Material use</b>
@@ -259,54 +297,12 @@
             <button id="btnLeftovers2" class="ghost small" hidden title="Keep this result under Previous nests, then set every quantity to the parts that did not fit, so you can nest them on other sheets" data-i18n="btn.leftovers" data-i18n-title="btn.leftovers.title">⤵ Nest leftovers</button>
           </div>
           <p id="reviewHint" class="hint"></p>
-          <button id="btnToExport" class="primary next-export" type="button" hidden data-i18n="nest.toExport">Compare and export →</button>
         </div>
 
         <div class="psec" id="secGoal">
           <h3 class="sec-h"><span data-i18n="goal.title">Goal</span> <span id="goalRun" class="muted"></span></h3>
           <div id="goalChips" class="goal-chips" role="group" aria-label="Goal" data-i18n-aria="goal.title"></div>
           <p id="goalNote" class="hint"></p>
-        </div>
-
-        <div class="psec" id="step2">
-          <h3 class="sec-h" data-i18n="steps.sheets.title">Sheets</h3>
-          <div class="row mat-row">
-            <select id="matPick" aria-label="Material" data-i18n-aria="mat.aria" title="Spacing, sheet edge, turning and sheets kept under a name, in this browser only" data-i18n-title="mat.title"></select>
-            <button type="button" id="matSave" class="ghost small" data-i18n="mat.save">Save…</button>
-            <button type="button" id="matDel" class="ghost small" hidden data-i18n="mat.del">Delete</button>
-          </div>
-          <form id="matForm" class="row mat-row" hidden>
-            <input id="matName" type="text" maxlength="60" autocomplete="off" aria-label="Name of the material" data-i18n-aria="mat.name" placeholder="e.g. Birch 18 mm, router" data-i18n-placeholder="mat.ph">
-            <button class="primary small" data-i18n="mat.ok">Save</button>
-            <button type="button" id="matCancel" class="ghost small" data-i18n="mat.cancel">Cancel</button>
-          </form>
-          <div id="sheetHome"><div id="sheetCore">
-          <div id="sheets" class="list"></div>
-          <form id="addSheet" class="row add-sheet">
-            <input name="w" type="number" min="0" step="any" value="1000" aria-label="Sheet width" data-i18n-aria="steps.sheets.width"> ×
-            <input name="h" type="number" min="0" step="any" value="500" aria-label="Sheet height" data-i18n-aria="steps.sheets.height"> <span class="u-len unit">mm</span>
-            <span class="muted" data-i18n="steps.sheets.qty">qty</span> <input name="q" type="number" min="1" value="1" class="qty" aria-label="Quantity" data-i18n-aria="steps.sheets.qty.aria">
-            <button class="ghost small" data-i18n="steps.sheets.add">Add sheet</button>
-          </form>
-          <div class="row std-sheet stock-row" hidden>
-            <select id="stockPick" aria-label="Add a sheet from your library" data-i18n-aria="stock.pick"></select>
-            <button type="button" id="btnStock" class="ghost small" title="The sheets you have in stock: material, thickness, size and how many" data-i18n="stock.open" data-i18n-title="stock.open.title">Library…</button>
-          </div>
-          <div class="row std-sheet">
-            <select id="stdSheet" aria-label="Add a standard sheet size" title="Add a standard material sheet or laser bed size" data-i18n-aria="steps.sheets.std.aria" data-i18n-title="steps.sheets.std.title"><option value="" data-i18n="steps.sheets.std.ph">+ Standard sheet size…</option></select>
-          </div>
-          <div class="shape-btns" role="group" aria-label="Add a special sheet" data-i18n-aria="shape.aria">
-            <button type="button" class="ghost small shape-btn" data-shape="L"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M4 4h7v9h9v7H4z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg><span data-i18n="shape.L">L shape</span></button>
-            <button type="button" class="ghost small shape-btn" data-shape="U"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M4 4h5v10h6V4h5v16H4z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg><span data-i18n="shape.U">U shape</span></button>
-            <button type="button" class="ghost small shape-btn" data-shape="tri"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M4 20L10 4l10 16z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg><span data-i18n="shape.tri">Triangle</span></button>
-            <button type="button" class="ghost small shape-btn" data-shape="round"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M12 4a8 8 0 100 16 8 8 0 000-16z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg><span data-i18n="shape.round">Circle</span></button>
-            <button type="button" class="ghost small shape-btn" data-shape="photo"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M3 7h4l2-3h6l2 3h4v12H3zM12 9.5a3.5 3.5 0 100 7 3.5 3.5 0 000-7z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg><span data-i18n="shape.photo">From a photo</span></button>
-          </div>
-          <div class="row std-sheet"><select id="partSheet" aria-label="Use a part as sheet" data-i18n-aria="sheets.fromPart"></select></div>
-          <div class="row std-sheet"><select id="mySheets" aria-label="Sheets of other jobs" data-i18n-aria="sheets.mine"></select></div>
-          </div></div>
-          <p class="hint" data-i18n-html="sheets.asSheet">Any part can be a sheet: switch <b>Use as</b> to <b>Sheet</b> in the parts table (offcuts, round blanks, plates with holes…).</p>
-          <p class="hint adv" data-i18n-html="steps.sheets.hint2"><b>No-cut zones</b> keep parts away from clamps, pins and screws. <b>Automatic</b> uses the fixture spots (default: four corners). <b>Manual</b> lets you draw your own.</p>
         </div>
 
         <div class="psec" id="step3">

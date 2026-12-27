@@ -178,7 +178,10 @@ body[data-screen=nest] #panelNest, body[data-screen=export] #panelExport { displ
 .run-main > #btnReset { flex: 0 1 auto; padding-left: 18px; padding-right: 18px; }
 .run-box .nest-bar { margin: 6px 0 2px; }
 .run-box .hint { margin: 2px 0 0; }
-.next-export { margin-top: 6px; }
+.next-export { margin-top: 6px; width: 100%; }
+.run-top { padding: 14px 14px 4px; background: var(--panel); }
+.run-top + .run-box { padding-top: 0; }
+@media (min-width: 761px) { .run-top { position: sticky; top: 0; z-index: 4; padding-bottom: 8px; } } /* (Start, Pause and export stay in sight) */
 button.big { padding: 11px; font-size: 16px; font-weight: 700; }
 .nest-bar div, .progress div { background: var(--pri); }
 .goal-chips { display: flex; flex-wrap: wrap; gap: 6px; }
@@ -357,7 +360,11 @@ header button.tour-help { font-weight: 700; font-size: 14px; width: 30px; paddin
 .psheets #sheets > .hint { grid-column: 1 / -1; margin: 0; }
 .psheets .sheet-row ~ .hint { display: none; }
 .psheets .sheet-btns { gap: 4px; }
-.psheets .ko-row, .psheets #partSheet { display: none; }
+.psheets .mat-row, .psheets .hint.adv { order: 4; margin: 0; }
+.psheets .mat-row select { flex: 0 1 auto; width: auto; max-width: 260px; }
+.psheets .hint.adv { flex: 1 1 100%; }
+#railSheets { margin-bottom: 6px; }
+#railSheets .hint { margin: 0; padding: 0 12px 6px; }
 .psheets .std-sheet, .psheets .add-sheet, .psheets .shape-btns { margin: 0; }
 .psheets .std-sheet select { width: auto; max-width: 260px; }
 .psheets .shape-btns { display: flex; flex-wrap: wrap; }

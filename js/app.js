@@ -1176,6 +1176,7 @@
     const order = sheetOrder(), rows = new Map();
     renderSheetPickers();
     $('partSheets').hidden = !items.length;
+    renderRailSheets(order);
     $('psCount').textContent = order.length ? T(order.length > 1 ? 'ps.count' : 'ps.count1', { kinds: order.length, n: order.some((h) => h.inf) ? '∞' : order.reduce((t, h) => t + (h.qty > 0 ? h.qty : 0), 0) }) : '';
     const sl = $('sheets');
     sl.innerHTML = '';
@@ -1245,6 +1246,16 @@
     const open = order.findIndex((h) => h.inf);
     if (order.length > 1) sl.appendChild(mk('p', { className: 'hint', textContent: T(open >= 0 && open < order.length - 1 ? 'sheet.order.inf' : 'sheet.order') }));
     if (!rectSheets.length && !items.some((x) => x.isSheet)) sl.innerHTML = `<div class="hint">${esc(T('sheet.none'))}</div>`;
+  }
+  // the nest screen only lists the sheets; they are changed in step 1
+  function renderRailSheets(order) {
+    $('railSheets').replaceChildren(...order.map((h) => {
+      const rings = h.isSheet ? [h.outer].concat(h.holes) : sheetRings(h), name = h.isSheet ? h.name : sheetTitle(h);
+      const th = thumb({ w: h.w, h: h.h, outer: rings[0], holes: rings.slice(1), isSheet: true }, keepoutRings(h));
+      th.setAttribute('aria-hidden', 'true');
+      return mk('div', { className: 'rail-row' }, th, mk('span', { className: 'r-name', textContent: name, title: name }), mk('span', { className: 'r-st', textContent: h.inf ? '∞' : '× ' + (h.qty | 0) }));
+    }));
+    if (!order.length) $('railSheets').append(mk('p', { className: 'hint', textContent: T('sheet.none') }));
   }
   // the library side of a sheet: how many are in stock, or the button that keeps the sheet in the library
   function stockTool(h) {
@@ -1358,6 +1369,8 @@
     if (run) { toast(T('toast.pauseEdit')); return; }
     if (!(w > 0 && h > 0)) return;
     editingHolder = holder;
+    const from = screen; // (the zones are drawn in the view of the nest screen; Done goes back)
+    if (from === 'parts') setScreen('nest');
     $('empty').hidden = true; $('ready').hidden = true; $('stats').hidden = true;
     SheetEditor.open({
       holder, w, h, rings: ringsList, title, fixturesOnly: !!fixturesOnly,
@@ -1375,7 +1388,8 @@
           renderLists();
           commit(HL('hist.koZones')); // everything drawn in the editor is one step
           setStatus(() => (best ? T('status.best', { s: summary(best.layout) }) : T('status.ready')));
-          setTimeout(updateSteps, 0); // the editor is closed by then: show the ready panel again
+          // (the editor is closed by then) back to the sheets; the view gets its layout back
+          setTimeout(() => { if (from === 'parts' && !run) goStep(2); else if (shownLayout && shownLookup) drawLayout(shownLayout, shownLookup, false); updateSteps(); }, 0);
         },
       },
     });
@@ -1518,13 +1532,10 @@
   for (const b of document.querySelectorAll('[data-shape]')) b.addEventListener('click', () => addShape(b.dataset.shape));
   // "use a part as sheet" and "my sheets" (special sheets of all jobs, and plain sizes that other jobs use)
   function renderSheetPickers() {
-    const ps = $('partSheet'), ms = $('mySheets'), lib = Stock.list().filter((e) => e.qty > 0), sp = $('stockPick');
+    const ms = $('mySheets'), lib = Stock.list().filter((e) => e.qty > 0), sp = $('stockPick');
     sp.replaceChildren(mk('option', { value: '', textContent: T(lib.length ? 'stock.pick' : 'stock.empty') }), ...lib.map((e) => mk('option', { value: e.id, textContent: stockLabel(e) + ' · ' + T('stock.left', { n: e.qty }) })));
     sp.disabled = !lib.length;
     const opt = (v, t) => mk('option', { value: v, textContent: t });
-    const parts = items.filter((x) => !x.isSheet);
-    ps.replaceChildren(opt('', T('sheets.fromPart')), ...parts.map((x) => opt(x.id, `${x.name} (${sizeText(x.w, x.h)})`)));
-    ps.parentNode.hidden = !parts.length;
     const seen = new Map();
     for (const j of jobs || []) for (const r of j === activeJob ? rectSheets : j.live.rect) {
       const k = JSON.stringify([r.w, r.h, r.shape ? r.shape.rings : 0]);
@@ -1543,7 +1554,6 @@
   $('manageStock').addEventListener('change', (e) => { if (!Stock.setOn(e.target.checked)) toast(T('stock.fail')); showStock(); renderSheets(); });
   showStock();
   window.addEventListener('storage', (e) => { if (e.key === Stock.KEY || e.key === Stock.KEY + '-on') { showStock(); renderSheets(); } }); // (changed in another tab)
-  $('partSheet').addEventListener('change', (e) => { const it = items.find((x) => String(x.id) === e.target.value); if (it) setUseAs([it], true); });
   $('mySheets').addEventListener('change', (e) => {
     const m = mySheets[+e.target.value];
     if (e.target.value === '' || !m) return;
@@ -1729,6 +1739,13 @@
     el.textContent = c ? T('stats.asked.' + c.why, c) : '';
     el.title = c ? T('toast.workers.' + c.why, c) : '';
   }
+  const gaMaker = (job) => (patterns) => new GA(job.instances, { neighbors: GA.tryNeighbors(job), geometryJob: GA.geometryJob(job), rotations: job.cfg.rotations, population: settings.population, mutation: settings.mutation, largestFirst: job.cfg.largestFirst, splitGenes: job.cfg.sets !== false && job.cfg.trueShape !== false, seedGene: job.seeds.length > 0, patterns });
+  const wantsLab = (cfg) => !!(cfg.shareNfp || cfg.clipper2 || cfg.progressive || cfg.geometrySeed);
+  // one individual of the search as a task for a worker
+  function evalMessage(job, ind, id, live) {
+    const order = ind.order.map((i) => (ind.sp && ind.sp[i] ? { id: i, t: job.instances[i].t, r: ind.rot[i] || 0, s: 1 } : { id: i, t: job.instances[i].t, r: ind.rot[i] || 0 }));
+    return { type: 'eval', job: id, order, sheetQueue: job.queue, seed: !!ind.seed, pat: ind.pat, pair: ind.pair, neighbors: ind.neighbors, live };
+  }
   function start(initial, checkedJob) {
     closeEditor();
     let job;
@@ -1739,8 +1756,10 @@
     cancelDistribute();
     profStart();
     const nWorkers = workerCount(job);
-    const makeGA = (patterns) => new GA(job.instances, { neighbors: GA.tryNeighbors(job), geometryJob: GA.geometryJob(job), rotations: job.cfg.rotations, population: settings.population, mutation: settings.mutation, largestFirst: job.cfg.largestFirst, splitGenes: job.cfg.sets !== false && job.cfg.trueShape !== false, seedGene: job.seeds.length > 0, patterns });
-    const ga = makeGA(0);
+    const makeGA = gaMaker(job);
+    const hot = initial ? (dropPrep(), null) : takePrep(job);
+    const seen = !!shownLayout && !!shownLayout.start && screen !== 'parts'; // (sheets and parts were already on screen)
+    const ga = hot ? hot.ga : makeGA(0);
     run = { job, ga, workers: [], spW: [], spSeq: 0, spBase: 100000 + Math.floor(Math.random() * 900000), spOff: false, threads: nWorkers, t0: performance.now(), elapsed: 0, evaluated: 0, jobSeq: 0, pending: new Map(), timer: null, act: window.Activity ? Activity.create({ cap: 200 }) : null, userView: false,
       gaBest: Infinity, quietAt: performance.now(), bestAt: performance.now(), promotedAt: 0, searchAt: performance.now(), compactQueue: null, compacting: false, compactLayout: null, compactions: 0, sig: jobSig(), partsSig: partsSig(),
       trace: [], heatTrace: [{ t: 0, gen: 0, heat: 0 }], settingsAt: Object.assign({}, settings) };
@@ -1765,6 +1784,7 @@
       }
     });
     exportedOnce = false; // the new result has not been exported yet
+    if (hot) { run.hot = hot.w; run.patList = hot.patList; if (hot.shared !== undefined) run.sharedNfp = hot.shared; run.jobSeq = hot.seq; run.pending = hot.pending; }
     spawnWorkers(nWorkers);
     noteWorkers(job);
     // start view: empty sheets and all parts; with sets, ask the first worker for them (it answers
@@ -1776,10 +1796,14 @@
       run.compactQueue = initial;
       offerBest(initial);
     } else {
-      run.startUntil = performance.now() + START_HOLD;
-      drawStart(null);
+      run.hold = seen ? 0 : START_HOLD;
+      run.startUntil = performance.now() + run.hold;
+      drawStart(hot ? hot.groups : null);
     }
-    if (job.cfg.sets !== false && job.cfg.trueShape !== false && run.workers[0]) {
+    if (hot) {
+      run.planPending = hot.planWait;
+      if (hot.holePlan) { run.holePlan = hot.holePlan; for (const x of run.workers.slice(1)) x.postMessage(run.holePlan); }
+    } else if (job.cfg.sets !== false && job.cfg.trueShape !== false && run.workers[0]) {
       const counts = new Array(job.types.length).fill(0);
       for (const i of job.instances) counts[i.t]++;
       run.workers[0].postMessage({ type: 'plan', counts });
@@ -1790,9 +1814,9 @@
     // The search waits for the answer. Always asked: the exact finders (grid solve, ring) also apply to small jobs
     // and answer within milliseconds when they do not apply; the lattice finder needs a part with 4 copies and says so at once.
     run.makeGA = makeGA;
-    if (job.cfg.patterns !== false && job.cfg.trueShape !== false && run.workers[0]) {
+    if (hot ? hot.patWait : job.cfg.patterns !== false && job.cfg.trueShape !== false && run.workers[0]) {
       run.waitPat = true;
-      askPatterns();
+      askPatterns(!!hot);
     }
     setRunUI(true);
     updateDistribute();
@@ -1800,7 +1824,110 @@
     run.timer = setInterval(tick, 500);
     setStatus(() => T('status.nesting', { parts: T('n.parts', { n: job.instances.length }), threads: T('n.threads', { n: run ? run.workers.length + run.spW.length : nWorkers }) }));
     actNote('log.started', { parts: job.instances.length, sheets: job.queue.length, threads: nWorkers });
+    if (hot) { // what the prepared worker already found
+      run.replay = true;
+      for (const m of hot.out) onWorkerMessage(run.workers[0], m);
+      run.replay = false;
+      run.workers[0].busy = hot.busy;
+    }
     pump();
+  }
+
+  /* Before Start. As soon as there are parts and a sheet (and nothing is nested yet) the nest screen shows the sheets with the parts around
+   * them, and one worker in the background does the work every search begins with: the table of how the parts fit against each other, the
+   * sets, the hole fillings, the patterns, and the first layouts of the starting population (30 s at most). Start takes this worker over
+   * with all it found (takePrep) when the job is still exactly the same; any change starts it again. */
+  let prep = null, prepTimer = 0;
+  const PREP_MS = 30000;
+  const prepIdle = () => !run && !best && !paused && !relocking && !(batch && batch.on) && !SheetEditor.isOpen();
+  const prepKey = (job) => JSON.stringify([job.types, job.sheets, job.sheetDefs.map((s) => s.qty), job.cfg, job.counts, job.seeds, locks, settings.population, settings.mutation]);
+  function prepareSoon() {
+    if (!prep && !items.length) return;
+    clearTimeout(prepTimer);
+    prepTimer = setTimeout(prepare, 150);
+  }
+  function dropPrep() {
+    if (!prep) return;
+    clearTimeout(prep.timer);
+    if (prep.w) prep.w.terminate();
+    prep = null;
+  }
+  function takePrep(job) {
+    const p = prep;
+    if (p && p.w && p.key === prepKey(job)) { clearTimeout(p.timer); prep = null; return p; }
+    dropPrep();
+    return null;
+  }
+  function prepare() {
+    if (!prepIdle()) { if (!SheetEditor.isOpen()) dropPrep(); return; }
+    let job = null;
+    try { job = buildJob(); } catch (e) { /* no parts or no sheet */ }
+    if (!job || !job.free) {
+      dropPrep();
+      if (shownLayout && shownLayout.start) { $('scene').innerHTML = ''; shownLayout = null; }
+      if (statusFn === dropStatus) setStatus(dropStatus);
+      return;
+    }
+    const key = prepKey(job);
+    if (!prep || prep.key !== key) {
+      dropPrep();
+      const p = prep = { key, w: null, groups: [], out: [], pending: new Map(), seq: 0, busy: false, planWait: false, patWait: false, done: false };
+      p.timer = setTimeout(() => { if (p === prep) prepareWork(p); }, 400); // (not for every key while a size is typed)
+    }
+    prep.job = job;
+    showPrepared();
+  }
+  function showPrepared() {
+    if (!prep || (shownLayout && !shownLayout.start)) return; // (a previous nest is being looked at)
+    const look = I18n.lang + Units.label() + JSON.stringify([prep.groups.length, prep.job.sheetDefs.map((s) => s.name), prep.job.partItems.map((x) => x.color)]);
+    if (shownLayout && shownLayout === prep.layout && prep.look === look) return;
+    prep.look = look;
+    prep.layout = startLayout(prep.job, prep.groups);
+    viewFitted = false;
+    drawLayout(prep.layout, prep.job.lookup, true);
+  }
+  function prepareWork(p) {
+    const job = p.job, cfg = job.cfg;
+    if (!prepIdle() || debugOn()) return; // (debug mode measures the workers from the start of the run)
+    const n = workerCount(job), exact = cfg.trueShape !== false;
+    let data = { types: job.types, sheets: job.sheets, cfg, seeds: job.seeds || [], counts: job.counts, tellHoles: true };
+    if (wantsLab(cfg)) { if (cfg.shareNfp) p.shared = SearchLab.allocate(); data = { ...data, lab: true, sharedNfp: p.shared, workerIndex: 0, workerCount: n }; }
+    const makeGA = gaMaker(job);
+    p.ga = makeGA(0);
+    const w = p.w = new Worker('js/nest-worker.js'), t0 = performance.now();
+    const next = () => {
+      if (p.busy || p.planWait || p.patWait || performance.now() - t0 > PREP_MS) return;
+      const free = p.ga.population.filter((x) => x.fitness === undefined && !x.running), ind = free.find((x) => x.pair) || free[0];
+      if (!ind) return;
+      ind.running = p.busy = true;
+      p.pending.set(++p.seq, ind);
+      w.postMessage(evalMessage(job, ind, p.seq, false));
+    };
+    w.onerror = (e) => { e.preventDefault(); console.warn('Preparing failed: ' + e.message); if (p === prep) { w.terminate(); p.w = null; } };
+    w.onmessage = ({ data: m }) => {
+      if (p !== prep) return;
+      if (m.type === 'plan') {
+        p.planWait = false;
+        if (m.error) console.error(m.error);
+        else { p.groups = m.groups || []; if (m.holes) p.holePlan = { type: 'setHoles', counts: m.counts, holes: m.holes }; showPrepared(); }
+      } else if (m.type === 'patterns') {
+        p.patWait = false;
+        if (m.error) console.error(m.error);
+        if (Array.isArray(m.list) && m.list.length) p.patList = m.list;
+        const k = Math.min(3, (m.result || []).length);
+        if (k) p.ga = makeGA(k);
+      } else if (m.type === 'pairBest' || m.type === 'result' || m.type === 'error') {
+        p.out.push(m);
+        if (m.type !== 'pairBest') p.busy = false;
+        if (m.type !== 'error' && !p.done) { p.done = true; setStatus(dropStatus); }
+      } else return;
+      next();
+    };
+    w.postMessage({ type: 'init', data });
+    if (cfg.sets !== false && exact) { p.planWait = true; w.postMessage({ type: 'plan', counts: job.counts }); }
+    if (cfg.patterns !== false && exact) { p.patWait = true; w.postMessage({ type: 'patterns' }); }
+    setStatus(dropStatus); setProgress(0);
+    next();
   }
 
   /* Start view: the sheets still empty (with their no-cut zones) and every part next to them;
@@ -1809,11 +1936,16 @@
   const START_HOLD = 1600; // ms
   function drawStart(groups) {
     if (!run || best) return;
-    const job = run.job, sheets = [];
-    for (const si of job.queue.slice(0, 12)) sheets.push({ si, placements: [], bbMM: { minX: 0, minY: 0, maxX: 0, maxY: 0 } });
-    const layout = { sheets, unplaced: job.instances.map((i) => i.id), groups: groups || [], start: true };
-    run.startLayout = layout;
-    drawLayout(Locks.full(layout, job), job.lookup, true);
+    drawLayout(startLayout(run.job, groups), run.job.lookup, true);
+  }
+  // all sheets of the job, still empty, and all its parts. More than 12 sheets: one of every kind, with its number
+  function startLayout(job, groups) {
+    const holders = new Map(sheetOrder().map((h) => [h.id, h])), sheets = [], inf = (s) => { const h = holders.get(s.holder); return !!(h && h.inf && !s.locked); };
+    const all = job.sheetDefs.reduce((n, s) => n + (inf(s) ? 1 : s.qty), 0) <= 12;
+    job.sheetDefs.forEach((s, si) => {
+      for (let k = 0; k < (all && !inf(s) ? s.qty : 1); k++) sheets.push({ si, placements: [], bbMM: { minX: 0, minY: 0, maxX: 0, maxY: 0 }, many: inf(s) ? '∞' : all || s.qty < 2 ? '' : s.qty });
+    });
+    return Object.assign(Locks.full({ sheets, unplaced: job.instances.map((i) => i.id), groups: groups || [], start: true }, job), { start: true });
   }
   // a new best while the start view is still held: drawn once the hold is over
   function drawWhenStarted(layout, lookup) {
@@ -1832,17 +1964,18 @@
     return data;
   }
   function addNestWorker(data) {
-    if (data.cfg.shareNfp || data.cfg.clipper2 || data.cfg.progressive || data.cfg.geometrySeed) {
+    const hot = run.hot; run.hot = null; // (the first worker of a run may have been prepared already)
+    if (wantsLab(data.cfg)) {
       if (data.cfg.shareNfp && run.sharedNfp === undefined) run.sharedNfp = SearchLab.allocate();
       data = { ...data, lab:true, sharedNfp:run.sharedNfp, workerIndex:run.workers.length, workerCount:run.threads };
     }
-    const w = new Worker('js/nest-worker.js');
+    const w = hot || new Worker('js/nest-worker.js');
     w.busy = false;
     w.index = run.workers.length;
     w.onmessage = (e) => onWorkerMessage(w, e.data);
     // (a worker stopped while it was still loading its scripts, by a pause right after the start, reports the aborted load: ignored)
     w.onerror = (e) => { if (!run || !run.workers.includes(w)) return; console.error(e); toast(T('toast.workerError', { msg: e.message || T('toast.seeConsole') })); };
-    w.postMessage({ type: 'init', data: w.index ? data : Object.assign({ tellHoles: true }, data) }); // (they all fill the same holes: one tells how far it is)
+    if (!hot) w.postMessage({ type: 'init', data: w.index ? data : Object.assign({ tellHoles: true }, data) }); // (they all fill the same holes: one tells how far it is)
     run.workers.push(w);
     if (run.holePlan) w.postMessage(run.holePlan);
   }
@@ -2053,7 +2186,7 @@
     showBest(null); drawChart();
     if (b) commit(HL('hist.reset'), null, b);
     setRunUI(); renderLists(); updateSteps();
-    setStatus(() => T('status.ready'));
+    setStatus(dropStatus);
     toast(T(b ? 'toast.reset' : 'toast.resetNone'));
   }
 
@@ -2278,15 +2411,15 @@
 
   // ask the first worker of the run for the pattern candidates (start, and Resume when a pause came before the answer:
   // the paused run's workers were terminated); the search waits for the answer, at most 20 s
-  function askPatterns() {
-    run.workers[0].postMessage({ type: 'patterns' });
+  function askPatterns(asked) {
+    if (!asked) run.workers[0].postMessage({ type: 'patterns' });
     const r0 = run, ws = run.workers;
     actPatterns();
     setTimeout(() => { if (run === r0 && r0.waitPat && r0.workers === ws) { r0.waitPat = false; actLane('prepare', null); pump(); } }, 20000); // a worker that never answers
   }
 
   function pump() {
-    if (!run || run.waitPat) return;
+    if (!run || run.waitPat || run.replay) return;
     if (run.alloc) resizePools();
     const pop = run.ga.population;
     // Give the paired seed a short head start. Other workers can initialise
@@ -2343,8 +2476,7 @@
       w.busy = true; room--;
       const jobId = ++run.jobSeq;
       run.pending.set(jobId, ind);
-      const order = ind.order.map((id) => (ind.sp && ind.sp[id] ? { id, t: run.job.instances[id].t, r: ind.rot[id] || 0, s: 1 } : { id, t: run.job.instances[id].t, r: ind.rot[id] || 0 }));
-      w.postMessage({ type: 'eval', job: jobId, order, sheetQueue: run.job.queue, seed: !!ind.seed, pat: ind.pat, pair:ind.pair, neighbors: ind.neighbors, live: settings.live && !best && w.index === 0 });
+      w.postMessage(evalMessage(run.job, ind, jobId, settings.live && !best && w.index === 0));
     }
     const done = pop.filter((p) => p.fitness !== undefined).length;
     if (run.act && !run.act.has('search')) actSearch();
@@ -2390,7 +2522,7 @@
       actLane('prepare', null);
       actPatterns();
       if (m.error) { console.error(m.error); return; }
-      if (!best) { drawStart(m.groups); run.startUntil = performance.now() + START_HOLD; }
+      if (!best) { drawStart(m.groups); run.startUntil = performance.now() + run.hold; }
       return;
     }
     if (m.type === 'patterns') {
@@ -3003,6 +3135,10 @@
   function sheetOffsets(layout, lookup) {
     const offs = [];
     let x = 0;
+    if (layout.start && layout.sheets.length) { // before the first layout: the sheets in rows, the parts around them
+      const g = sheetGrid(layout.sheets.map((s) => lookup.sheet(s.si))), rest = unplacedBlock(layout, lookup, g.w, g.h), box = rest ? rest.box : { x: 0, y: 0, w: g.w, h: g.h };
+      return { offs: g.xs, ys: g.ys, width: box.w, height: box.h, rest, box };
+    }
     for (const s of layout.sheets) { offs.push(x); x += lookup.sheet(s.si).w + GAP; }
     let width = Math.max(1, x - GAP), height = Math.max(1, ...layout.sheets.map((s) => lookup.sheet(s.si).h));
     const rest = unplacedBlock(layout, lookup);
@@ -3016,7 +3152,51 @@
   // parts still to nest, shown next to the sheets: shelf-packed by bounding box into dashed frames the size of
   // the largest sheet, so the number of frames is a rough idea of how much more material is needed
   const restCache = new WeakMap();
-  function unplacedBlock(layout, lookup) {
+  const viewShape = () => { const el = $('view'); return el.clientWidth > 1 && el.clientHeight > 1 ? el.clientWidth / el.clientHeight : 1.6; };
+  // sheets in as many rows as suit the shape of the view
+  function sheetGrid(list) {
+    const want = viewShape(), gap = 0.06 * Math.max(...list.map((s) => Math.min(s.w, s.h)));
+    let out = null;
+    for (let cols = 1; cols <= list.length; cols++) {
+      const g = { xs: [], ys: [], w: 0, h: 0 };
+      for (let i = 0; i < list.length; i += cols) {
+        const row = list.slice(i, i + cols);
+        let x = 0;
+        if (i) g.h += 2.5 * gap; // (room for the labels)
+        for (const s of row) { g.xs.push(x); g.ys.push(g.h); x += s.w + gap; }
+        g.w = Math.max(g.w, x - gap); g.h += Math.max(...row.map((s) => s.h));
+      }
+      g.off = Math.abs(Math.log(g.w / g.h / want));
+      if (!out || g.off < out.off) out = g;
+    }
+    return out;
+  }
+  // start view: the parts all around the sheets (0, 0, W, H), in rows above and below and columns left and right, so that the whole keeps the shape of the view
+  function partsAround(list, W, H, g) {
+    const want = viewShape(), pad = Math.max(W, H) * 0.035, b = { x0: -pad, y0: -1.6 * pad, x1: W + pad, y1: H + pad }, parts = [], gap = Math.max(g, Math.min(W, H) * 0.02), left = list.slice();
+    let col = 0, row = 0;
+    while (left.length) {
+      const upright = (b.x1 - b.x0) / (b.y1 - b.y0) < want, room = upright ? b.y1 - b.y0 : b.x1 - b.x0, size = (p) => (upright ? p.h : p.w), deep = (p) => (upright ? p.w : p.h);
+      const line = [];
+      let used = 0;
+      for (let i = 0; i < left.length;) {
+        if (line.length && used + gap + size(left[i]) > room) { i++; continue; }
+        used += (line.length ? gap : 0) + size(left[i]); line.push(left.splice(i, 1)[0]);
+      }
+      const depth = Math.max(...line.map(deep)), before = upright ? col++ % 2 === 1 : row++ % 2 === 1;
+      let at = (upright ? b.y0 : b.x0) + (room - used) / 2;
+      for (const p of line) {
+        const off = before ? depth - deep(p) : 0; // (against the side of the sheets)
+        const x = upright ? (before ? b.x0 - gap - depth : b.x1 + gap) + off : at, y = upright ? at : (before ? b.y0 - gap - depth : b.y1 + gap) + off;
+        parts.push({ t: p.t, rot: p.rot, x, y, w: p.w, h: p.h, members: p.members, ox: p.ox, oy: p.oy });
+        at += size(p) + gap;
+      }
+      if (upright) { if (before) b.x0 -= gap + depth; else b.x1 += gap + depth; } else if (before) b.y0 -= gap + depth; else b.y1 += gap + depth;
+    }
+    return { parts, box: { x: b.x0, y: b.y0, w: b.x1 - b.x0, h: b.y1 - b.y0 } };
+  }
+
+  function unplacedBlock(layout, lookup, W, H) {
     if (restCache.has(layout)) return restCache.get(layout);
     let res = null;
     const ids = layout.unplaced || [];
@@ -3051,6 +3231,12 @@
         list.push({ t: ins.t, rot, w: rot ? it.h : it.w, h: rot ? it.w : it.h, area: it.area || it.w * it.h, n: 1 });
       }
       list.sort((a, b) => b.h - a.h || b.w - a.w);
+      if (layout.start && layout.sheets.length) {
+        const r = partsAround(list, W, H, g);
+        res = { around: true, frames: [{ x: 0, w: W, h: H, parts: r.parts }], box: r.box, x0: 0, n: 0, sets: 0, sheets: 0 };
+        restCache.set(layout, res);
+        return res;
+      }
       const frames = [];
       let f = null, rowY = 0, rowH = 0, cx = 0;
       const newFrame = () => { f = { x: frames.length ? frames[frames.length - 1].x + frames[frames.length - 1].w + GAP : 0, w: FW, h: FH, parts: [] }; frames.push(f); rowY = g; rowH = 0; cx = g; };
@@ -3081,12 +3267,12 @@
     lbl.textContent = rest.sets
       ? T('view.startLabel', { parts: T('n.parts', { n: rest.n }), sets: T('n.sets', { n: rest.sets }) })
       : T('view.restLabel', { parts: T('n.parts', { n: rest.n }), sheets: rest.sheets.toFixed(rest.sheets < 10 ? 1 : 0), frames: rest.frames.length });
-    g.appendChild(lbl);
+    if (!rest.around) g.appendChild(lbl);
     for (const fr of rest.frames) {
       const r = document.createElementNS(SVGNS, 'rect');
       r.setAttribute('x', fr.x); r.setAttribute('y', 0); r.setAttribute('width', fr.w); r.setAttribute('height', fr.h);
       r.setAttribute('class', 'rest-frame');
-      g.appendChild(r);
+      if (!rest.around) g.appendChild(r);
       for (const p of fr.parts) {
         if (p.members) { // a set: its parts where the nesting will keep them, in a dashed box
           const sg = document.createElementNS(SVGNS, 'g');
@@ -3205,7 +3391,7 @@
       for (const tx of it.texts || []) g.appendChild(textNode(tx, mirrored));
       defs.appendChild(g);
     };
-    const { offs, width, height, rest } = sheetOffsets(layout, lookup);
+    const { offs, ys, width, height, rest } = sheetOffsets(layout, lookup);
     if (rest) for (const fr of rest.frames) for (const p of fr.parts) { if (p.members) for (const m of p.members) used.add(m.t); else used.add(p.t); }
     for (const t of used) def(t, false);
     for (const t of usedM) def(t, true);
@@ -3214,7 +3400,7 @@
     layout.sheets.forEach((s, i) => {
       const sh = lookup.sheet(s.si);
       const g = document.createElementNS(SVGNS, 'g');
-      g.setAttribute('transform', `translate(${offs[i]} 0)`);
+      g.setAttribute('transform', `translate(${offs[i]} ${ys ? ys[i] : 0})`);
       const sp = document.createElementNS(SVGNS, 'path');
       sp.setAttribute('d', ringsPath(sh.rings));
       sp.setAttribute('class', 'sheet-shape');
@@ -3227,7 +3413,8 @@
       const use = pb ? sheetUse(s, i === layout.sheets.length - 1, lookup, own && own.job ? own.job.cfg.placement : settings.placement) : null;
       const nParts = T('n.parts', { n: s.placements.length });
       const lines = pb ? [T('view.sheetLabel', { i: i + 1, parts: T('view.sheetUse', { pct: ((100 * use.parts) / use.sheet).toFixed(1) }) }), nParts + ' · ' + Units.size(pb.w, pb.h)]
-        : [T('view.sheetLabel', { i: i + 1, parts: nParts })];
+        : [T('view.sheetLabel', { i: i + 1, parts: layout.start ? Units.size(sh.w, sh.h, { digits: Units.isInch() ? 2 : 0 }) + (s.many ? ' · ' + (s.many === '∞' ? s.many : '× ' + s.many) : '') : nParts })];
+      if (layout.start && !pb && sh.name && sh.name !== 'Plain sheet' && !sh.name.includes('×')) lines.unshift(sh.name);
       const oc = offcutFor(layout, own, partial);
       if (oc && oc.sheet === i && oc.area > 0) lines.push(T('view.offcut', { size: Units.size(oc.w, oc.h, { digits: Units.isInch() ? 1 : 0 }) }));
       // (not wider than the sheet: the next sheet's label starts right after it)
@@ -3284,14 +3471,16 @@
     });
     if (hand) hand.redraw();
     if (keepView) return;
-    if (!viewFitted || !run || !run.userView) viewFitted = fit(width, height) !== false;
+    if (!viewFitted || !run || !run.userView) viewFitted = (layout.start ? fit() : fit(width, height)) !== false;
   }
 
   function fit(w, h) {
+    let ox = 0, oy = 0;
     if (w === undefined) { // the layout on screen (a previous nest may be shown instead of the best)
       const L = shownLayout && shownLookup ? { layout: shownLayout, lookup: shownLookup } : best;
       if (!L) return;
       const o = sheetOffsets(L.layout, L.lookup); w = o.width; h = o.height;
+      if (o.box) { ox = o.box.x; oy = o.box.y; }
     }
     const el = $('view');
     if (el.clientWidth < 2 || el.clientHeight < 2) return false; // not on screen: fitted when it is shown
@@ -3304,7 +3493,7 @@
     const pad = Math.max(w, h) * 0.04;
     let vw = w + 2 * pad, vh = h + 2 * pad + Math.max(w, h) * 0.06;
     if (vw / vh < ar) vw = vh * ar; else vh = vw / ar;
-    viewBox = { x: w / 2 - vw / 2, y: h / 2 - vh / 2 - Math.max(w, h) * 0.02, w: vw, h: vh * el.clientHeight / eh };
+    viewBox = { x: ox + w / 2 - vw / 2, y: oy + h / 2 - vh / 2 - Math.max(w, h) * 0.02, w: vw, h: vh * el.clientHeight / eh };
     applyView();
   }
   function applyView() { $('view').setAttribute('viewBox', `${viewBox.x} ${viewBox.y} ${viewBox.w} ${viewBox.h}`); if (viewHook) viewHook(); }
@@ -3600,22 +3789,16 @@
   // Screens: 'parts' (step 1), 'nest' (steps 2 sheets and 3 nest), 'export' (step 4). The bar shows for each step
   // whether it is done, which one is next, and a short count; clicking a step opens its screen.
   let screen = 'parts';
-  // the list of sheets with its add buttons is one block: above the parts table in step 1, in the side panel after that
-  function placeSheets() {
-    const to = $(screen === 'parts' ? 'psSlot' : 'sheetHome'), core = $('sheetCore');
-    if (core.parentNode !== to) to.append(core);
-  }
   let psOpen = !matchMedia('(max-width: 760px)').matches;
   function foldSheets() { $('psSlot').hidden = !psOpen; $('psFold').setAttribute('aria-expanded', psOpen); $('partSheets').classList.toggle('folded', !psOpen); }
   $('psFold').addEventListener('click', () => { psOpen = !psOpen; foldSheets(); });
-  foldSheets(); placeSheets();
+  foldSheets();
   function setScreen(s, focusId) {
     const was = screen;
     screen = s;
     document.body.dataset.screen = s;
-    placeSheets();
     if (s !== 'parts' && was === 'parts') { // the view had no size while hidden: fit what is shown
-      requestAnimationFrame(() => { if (shownLayout && shownLookup) drawLayout(shownLayout, shownLookup, false); else if (SheetEditor.isOpen()) { /* keeps its view */ } });
+      requestAnimationFrame(() => { if (!SheetEditor.isOpen() && shownLayout && shownLookup) drawLayout(shownLayout, shownLookup, false); });
     }
     if (s === 'export') renderCompare();
     updateSteps();
@@ -3738,7 +3921,7 @@
       const b = $('sn' + n), s = nav[n];
       b.classList.toggle('done', !!s.done && navCur !== n);
       b.classList.toggle('current', navCur === n);
-      b.classList.toggle('on', onScreen === n || (n === 2 && onScreen === 3 && navCur === 2));
+      b.classList.toggle('on', onScreen === n || (n === 2 && onScreen === 1 && navCur === 2));
       b.classList.toggle('bad', !!s.bad && navCur === n);
       b.querySelector('.sn-num').textContent = s.done && navCur !== n ? '✓' : String(n);
       const bd = $('snb' + n);
@@ -3763,7 +3946,6 @@
     $('koGapLabel').hidden = !anyKo; $('koGapNote').hidden = !anyKo; $('diagZone').hidden = !anyKo;
     $('spacingWarn').hidden = !S[3].spZero;
     drawCutter();
-    $('btnToExport').hidden = !best || !!run;
     setRunUI();
     for (const id of ['btnStart', 'btnStart2']) {
       const b = $(id);
@@ -3778,24 +3960,25 @@
       else if (id.startsWith('btnSVG')) b.title = T('export.svg.title');
       else if (id.startsWith('btnDXF')) b.title = T('export.dxf.title');
     }
-    // the nest view before the first start: say it is ready, with a start button
-    const showReady = !!parts.length && !best && !run && !(paused && paused.run) && !SheetEditor.isOpen();
+    // the nest view before the first start shows the sheets and the parts around them (prepare); this says what is still missing
+    const showReady = !!why && !!parts.length && !best && !run && !(paused && paused.run) && !SheetEditor.isOpen();
     $('ready').hidden = !showReady;
     if (showReady) {
-      $('readyP').textContent = T('ready.p', { pieces: T('n.pieces', { n: pieces }), sheets: T('n.sheets', { n: sheetN }) });
-      $('readyWhy').textContent = why || '';
-      $('btnReadyStart').disabled = !!why;
+      $('readyWhy').textContent = why;
     }
+    prepareSoon();
     if (statusFn === dropStatus) setStatus(dropStatus);
     updateNestCard(sheetN);
     if (typeof renderRuns === 'function') renderRuns();
     if (typeof renderJobs === 'function') renderJobs();
   }
-  function dropStatus() { return items.length ? T('status.ready') : T('status.drop'); }
+  function dropStatus() { return !items.length ? T('status.drop') : prep && prep.w ? T(prep.done ? 'status.prepDone' : 'status.prep') : T('status.ready'); }
 
   function updateNestCard() {
     const sum = $('nestSummary'), live = $('nestLive'), rev = $('reviewHint');
     $('nestProg').hidden = !run;
+    const ex = $('btnToExport'); // always there; while nesting it pauses first
+    ex.disabled = !best; ex.title = T(!best ? 'export.nothing' : run ? 'nest.toExport.run' : 'nest.toExport');
     if (best) {
       const total = best.job.total, left = (best.layout.unplaced || []).length;
       sum.textContent = T('nest.sum', { placed: total - left, total, sheets: T('n.sheets', { n: best.layout.sheets.length }), util: utilisation(best.layout, best.lookup, best.job.cfg.placement) });
@@ -3818,15 +4001,17 @@
 
   function goStep(n) {
     if (n === 1) setScreen('parts');
-    else if (n === 2) setScreen('nest', 'step2');
+    else if (n === 2) { setScreen('parts'); if (!psOpen) { psOpen = true; foldSheets(); } $('partSheets').scrollIntoView({ block: 'nearest' }); }
     else if (n === 3) setScreen('nest');
     else setScreen('export');
   }
   for (let n = 1; n <= 4; n++) $('sn' + n).addEventListener('click', () => goStep(n));
   $('btnToNest').addEventListener('click', () => goStep(3));
-  $('btnToExport').addEventListener('click', () => goStep(4));
+  $('btnToExport').addEventListener('click', () => { if (run) { holdBatch(); pause(); } goStep(4); });
   $('btnEmptyParts').addEventListener('click', () => goStep(1));
   $('railEdit').addEventListener('click', () => goStep(1));
+  $('railSheetsEdit').addEventListener('click', () => goStep(2));
+  $('btnReadySheets').addEventListener('click', () => goStep(2));
   $('btnClearOk').addEventListener('click', () => { clearancesOk = true; updateSteps(); });
   // ---------- runs: the same parts nested with different setups, to compare ----------
   // Each run keeps its own nesting settings, best result, paused search and graph. Only the active run lives in
@@ -4193,13 +4378,20 @@
     return { on, pcs: T('n.pieces', { n: pcs }), res, st, cls, b };
   }
   const jobCards = new Map(); // job id -> {el, ...}
+  // "Compare and export": at the right end of the bar with the jobs, on a phone (no room there) under Start
+  const narrow = matchMedia('(max-width: 760px)');
+  function placeExport() {
+    const bar = $('jobBar'), b = $('btnToExport'), to = narrow.matches || bar.hidden ? document.querySelector('.run-top') : bar;
+    if (b.parentNode !== to || (to === bar && bar.lastElementChild !== b)) to.append(b);
+  }
+  narrow.addEventListener('change', placeExport);
   function renderJobs() {
     if (!jobs) return;
     const bar = $('jobBar'), many = jobs.length > 1, on = many || items.length > 0 || !!activeJob.name;
     $('btnExportJobs').hidden = !many;
     $('btnExportJobs').disabled = !!run || !jobs.some(jobBest);
     if (bar.hidden === on) { bar.hidden = !on; if (shownLayout && screen !== 'parts') requestAnimationFrame(() => { if (shownLayout) $('btnFit').click(); }); }
-    if (!on) { bar.replaceChildren(); jobCards.clear(); return; }
+    if (!on) { document.querySelector('.run-top').append($('btnToExport')); bar.replaceChildren(); jobCards.clear(); return; }
     bar.classList.toggle('one', !many);
     let row = bar.querySelector('.job-cards'), act = bar.querySelector('.job-act');
     if (!row) { row = mk('div', { className: 'job-cards' }); act = mk('div', { className: 'job-act' }); const add = mk('button', { type: 'button', className: 'job-new' }); add.addEventListener('click', newJob); bar.replaceChildren(mk('div', { className: 'job-top' }, row, add), act); }
@@ -4208,6 +4400,7 @@
     if (row.dataset.ids !== ids) { row.replaceChildren(...jobs.map(jobCard)); row.dataset.ids = ids; for (const id of [...jobCards.keys()]) if (!jobs.some((j) => j.id === id)) jobCards.delete(id); }
     for (const j of jobs) paintCard(j);
     act.hidden = !many;
+    placeExport();
     const key = [I18n.lang, !!batch, batch && batch.on, batchPer].join();
     if (act.dataset.key !== key) { act.dataset.key = key; act.replaceChildren(...batchButtons()); }
   }
@@ -4393,7 +4586,6 @@
   }
   $('btnOpen2').addEventListener('click', () => $('fileInput').click());
   $('btnStart2').addEventListener('click', startOrResume);
-  $('btnReadyStart').addEventListener('click', startOrResume);
   $('btnStop2').addEventListener('click', pause);
   $('btnReset').addEventListener('click', resetNest);
   $('btnNewRun2').addEventListener('click', newRun);
