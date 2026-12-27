@@ -1,7 +1,7 @@
 //! sparrow (strip packing) for SVG/DXF Nest, as WebAssembly.
 //!
 //! `run(input, seconds, seed, clearance, preset, callback)`; input is JSON:
-//!   {name, strip_height, items: [{id, demand, allowed_orientations?: [degrees] (missing: any angle), mirror?: true,
+//!   {name, strip_height, items: [{id, demand, allowed_orientations?: [degrees] (missing: any angle), mirror?: true or the angle of the axis,
 //!    shape: {type: 'simple_polygon', data: [[x, y], ...]}}],
 //!    segments?: [[start, end], ...]   sheets one after the other in the strip, with a bar between them
 //!    zones?: [[[x, y], ...], ...]     fixed shapes that stay free (only together with segments)
@@ -11,6 +11,7 @@
 //!    explore?: 0..1                   share of the time for exploring (0.8)}
 //! The callback gets JSON texts: {type: 'candidate', report, elapsedMs, solution: {strip_width, layout: {placed_items: [{item_id,
 //! transformation: {reflected?, rotation, translation}}]}}} for every better layout, at the end {type: 'finished'}.
+//! `stop` (optional) is asked all the time; the run ends when it returns true.
 //! A mirrored item is (x, y) -> (x, -y), then rotated, then moved.
 
 use jagua_rs::Instant;
@@ -25,11 +26,29 @@ use sparrow::config::{DEFAULT_SPARROW_CONFIG, ShrinkDecayStrategy};
 use sparrow::consts::{DEFAULT_FAIL_DECAY_RATIO_CMPR, DEFAULT_MAX_CONSEQ_FAILS_EXPL};
 use sparrow::optimizer::optimize;
 use sparrow::util::listener::{ReportType, SolutionListener};
-use sparrow::util::terminator::BasicTerminator;
+use sparrow::util::terminator::{BasicTerminator, Terminator};
 use std::time::Duration;
 use wasm_bindgen::prelude::*;
 
 const MAX_ITEMS: u64 = 1500;
+
+/// Ends on time, or when the caller says it has seen enough.
+struct Ender<'a> {
+    timed: BasicTerminator,
+    stop: &'a dyn Fn() -> bool,
+}
+
+impl Terminator for Ender<'_> {
+    fn kill(&self) -> bool {
+        self.timed.kill() || (self.stop)()
+    }
+    fn new_timeout(&mut self, timeout: Duration) {
+        self.timed.new_timeout(timeout);
+    }
+    fn timeout_at(&self) -> Option<Instant> {
+        self.timed.timeout_at()
+    }
+}
 
 struct Listener<'a> {
     send: &'a mut dyn FnMut(Value),
@@ -62,8 +81,12 @@ fn read_items(input: &Value) -> Result<Vec<ExtItem>, String> {
             Some(a) => ExtRotation::Discrete { angles: a.iter().map(|x| num(x, "angle")).collect::<Result<_, _>>()? },
             None => ExtRotation::Continuous {},
         };
-        // our mirror turns x into -x: an axis of 90 degrees; the angles are applied after it
-        let reflection_axes = if it["mirror"] == true { vec![90.0] } else { vec![] };
+        // true: x becomes -x, an axis of 90 degrees; the angles are applied after it
+        let reflection_axes = match &it["mirror"] {
+            Value::Bool(true) => vec![90.0],
+            Value::Number(n) => vec![n.as_f64().unwrap_or(90.0) as f32],
+            _ => vec![],
+        };
         Ok(ExtItem {
             base: BaseItem {
                 id: it["id"].as_u64().ok_or("item without id")?,
@@ -101,7 +124,7 @@ fn read_start(input: &Value, instance: &SPInstance) -> Result<Option<SPSolution>
     import_solution(instance, &ext).map(Some).map_err(|e| e.to_string())
 }
 
-pub fn solve(input: &str, seconds: f64, seed: u64, clearance: f32, preset: &str, send: &mut dyn FnMut(Value)) -> Result<(), String> {
+pub fn solve(input: &str, seconds: f64, seed: u64, clearance: f32, preset: &str, send: &mut dyn FnMut(Value), stop: &dyn Fn() -> bool) -> Result<(), String> {
     let epoch = Instant::now();
     if !(seconds > 0.0 && seconds <= 3600.0) || !(clearance.is_finite() && clearance >= 0.0) {
         return Err("Invalid duration or clearance".into());
@@ -158,18 +181,19 @@ pub fn solve(input: &str, seconds: f64, seed: u64, clearance: f32, preset: &str,
     let start = read_start(&input, &instance)?;
 
     let mut listener = Listener { send, epoch };
-    optimize(instance, Xoshiro256PlusPlus::seed_from_u64(seed), &mut listener, &mut BasicTerminator::new(), &config.expl_cfg, &config.cmpr_cfg, start.as_ref())
+    optimize(instance, Xoshiro256PlusPlus::seed_from_u64(seed), &mut listener, &mut Ender { timed: BasicTerminator::new(), stop }, &config.expl_cfg, &config.cmpr_cfg, start.as_ref())
         .map_err(|e| e.to_string())?;
     (listener.send)(json!({"type": "finished"}));
     Ok(())
 }
 
 #[wasm_bindgen]
-pub fn run(input: &str, seconds: f64, seed: &str, clearance: f32, preset: &str, callback: js_sys::Function) -> Result<(), JsValue> {
+pub fn run(input: &str, seconds: f64, seed: &str, clearance: f32, preset: &str, callback: js_sys::Function, stop: Option<js_sys::Function>) -> Result<(), JsValue> {
     console_error_panic_hook::set_once();
     let seed = seed.parse::<u64>().map_err(|e| JsValue::from_str(&e.to_string()))?;
     let mut send = |v: Value| {
         callback.call1(&JsValue::NULL, &JsValue::from_str(&v.to_string())).expect("the callback must accept solver messages");
     };
-    solve(input, seconds, seed, clearance, preset, &mut send).map_err(|e| JsValue::from_str(&e))
+    let ended = || stop.as_ref().is_some_and(|f| f.call0(&JsValue::NULL).is_ok_and(|v| v.is_truthy()));
+    solve(input, seconds, seed, clearance, preset, &mut send, &ended).map_err(|e| JsValue::from_str(&e))
 }

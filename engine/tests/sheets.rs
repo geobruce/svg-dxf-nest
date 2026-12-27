@@ -7,7 +7,7 @@ const H: f32 = 100.0;
 
 fn runs(input: Value, seconds: f64, seed: u64, sep: f32) -> Vec<Value> {
     let mut out = vec![];
-    solve(&input.to_string(), seconds, seed, sep, "standard", &mut |v| if v["type"] == "candidate" { out.push(v["solution"].clone()) }).unwrap();
+    solve(&input.to_string(), seconds, seed, sep, "standard", &mut |v| if v["type"] == "candidate" { out.push(v["solution"].clone()) }, &|| false).unwrap();
     out
 }
 fn sizes(input: &Value) -> Vec<(f32, f32)> {
