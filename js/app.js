@@ -4509,7 +4509,11 @@
           Object.assign(settings, preset.settings);
           for (const f of Object.keys(preset.settings)) if (fields.includes(f)) showField(f); // presets are in mm; showField converts for display
         }
-        if (preset.sheets) { rectSheets = preset.sheets.map((s, i) => Object.assign({ id: 'r' + Date.now() + i, grain: null, koMode: 'none' }, s)); }
+        if (preset.sheets) { rectSheets = preset.sheets.map((s, i) => {
+          const r = Object.assign({ id: 'r' + Date.now() + i, grain: null, koMode: 'none' }, jclone(s));
+          if (r.shape) { const o = SheetShapes.rings(r.shape.kind, r.shape.p); Object.assign(r, { w: o.w, h: o.h }); r.shape.rings = o.rings; } // (an example names the shape and its sizes)
+          return r;
+        }); }
         note = ' ' + (preset.note ? preset.note() : T('ex.applied'));
       }
       let parts = 0;
@@ -4590,6 +4594,16 @@
       note: () => T('ex.slanted', { sp: Units.fmtU(2), size: Units.size(1000, 620, UD) }) },
     chairLegs: { file: 'showcase-chair-legs.svg', settings: withTested({ allowMirror: true }), sheets: [{ w: 1000, h: 700, qty: 1 }],
       note: () => T('ex.chairLegs', { sp: Units.fmtU(2), size: Units.size(1000, 700, UD) }) },
+    // sheets of different sizes and shapes, all nested at once: leftovers first, full plates for the rest
+    leftovers: { file: 'showcase-leftovers.svg', replace: true, settings: withTested({ allowMirror: true, separate: true, adaptive: true }),
+      sheets: [
+        { qty: 1, shape: { kind: 'L', p: { W: 1000, H: 700, leg: 420, foot: 320, corner: 'tr' } } },
+        { qty: 1, shape: { kind: 'U', p: { W: 1000, H: 700, lenL: 700, lenR: 480, left: 280, right: 300, base: 260, open: 'top' } } },
+        { qty: 1, shape: { kind: 'round', p: { d: 720 } } },
+        { w: 800, h: 500, qty: 1, koMode: 'manual', keepouts: [{ kind: 'circle', cx: 400, cy: 250, rx: 45, ry: 45 }] },
+        { w: 1200, h: 800, qty: 3 },
+      ],
+      note: () => T('ex.leftovers', { sp: Units.fmtU(2) }) },
     // drawn cut gaps 2.6 mm: spacing 2 plus what simplification adds on both pieces (~1.5x the tolerance each) must stay below
     jigsaw: { file: 'showcase-jigsaw-coasters.svg', settings: withTested({ tolerance: 0.1 }), sheets: [{ w: 870, h: 570, qty: 1 }],
       note: () => T('ex.jigsaw', { sp: Units.fmtU(2), tol: Units.fmtU(0.1, { digits: Units.isInch() ? 4 : 2 }), size: Units.size(870, 570, UD) }) },
@@ -4796,7 +4810,7 @@
   window.NestApp = { jobs: () => jobs, openJob: (id) => openJob(jobs.find((j) => j.id === id)), newJob, splitJobs, moveItems, startBatch, get batch() { return batch; }, get activeJob() { return activeJob; }, sheets: () => rectSheets, addSheet: (r) => { rectSheets.push(Object.assign({ id: 'r' + Date.now(), qty: 1, grain: null, koMode: 'none' }, r)); renderLists(); commit(HL('hist.addSheet')); }, importText, start, stop: pause, pause, resume, newRun, undo, redo, commit, buildJob, jobSig,
     get best() { return best; }, get run() { return run; }, get paused() { return paused; }, get canResume() { return canResume(); },
     toast, history: () => ({ idx: hist.idx, labels: hist.stack.map((s) => s.label) }), items: () => items, renderLists, settings, Units,
-    // load an example by its EXAMPLES key (meccano, meccano50, crosses, parts, chair, puzzle, brackets, shelfKit, frames, gussets, slanted, chairLegs, jigsaw);
+    // load an example by its EXAMPLES key (meccano, meccano50, crosses, parts, chair, puzzle, brackets, shelfKit, frames, gussets, slanted, chairLegs, leftovers, jigsaw);
     // the promise resolves once the parts are in the list
     setSheets: (list) => { rectSheets = list.map((r, i) => Object.assign({ id: 'r' + (i + 1), qty: 1, grain: null, koMode: 'none' }, r)); renderLists(); },
     loadExample: (key) => (EXAMPLES[key] ? loadExample(EXAMPLES[key].file, EXAMPLES[key]) : Promise.reject(new Error('unknown example ' + key))),

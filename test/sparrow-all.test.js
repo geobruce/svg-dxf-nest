@@ -54,7 +54,7 @@ function job(types, counts, w, h, cfg, flip, sheets) {
       if (check(r.last, 'hole: a better layout', JSON.stringify(r.i))) { good(j, r.last, 'hole: valid'); check(r.last.sheets.length === 1, 'hole: one sheet', r.last.sheets.length); }
     }
   }
-  check(SB.reasonAll({ queue: [0, 1], cfg: {}, sheets: [{ rings: [box(100, 50)], bbW: 100, bbH: 50 }, { rings: [box(90, 50)], bbW: 90, bbH: 50 }] }) === 'different sheets', 'different sheets: not used');
+  check(SB.reasonAll({ queue: [0, 1], cfg: {}, sheets: [{ rings: [box(100, 50)], grain: 0 }, { rings: [box(90, 50)], grain: 90 }] }) === 'sheets with different grain', 'different grain: not used');
   console.log(bad ? bad + ' of ' + n + ' checks FAILED' : 'sparrow-all: ' + n + ' checks ok');
   process.exit(bad ? 1 : 0);
 })();

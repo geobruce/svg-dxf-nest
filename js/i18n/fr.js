@@ -621,6 +621,8 @@ I18n.add('fr', {
   'ex.opt.gussets': 'Goussets et cales (rotations)',
   'ex.opt.slanted': 'Plaques en biais (alignement des bords)',
   'ex.opt.chairLegs': 'Pieds de chaise (pièces en miroir)',
+  'ex.opt.leftovers': 'Chutes : L, U, ronde, zone interdite',
+  'ex.leftovers': 'Cinq sortes de tôles dans un seul travail : un L, un U, une ronde, une avec une zone interdite au milieu, et des tôles entières. Espacement {sp}. Lancez l\'imbrication : toutes les tôles sont remplies en même temps et les pièces passent de l\'une à l\'autre.',
   'ex.opt.jigsaw': 'Sous-verres puzzle (ajustements serrés)',
   'ex.opt.staircase': 'Escalier (102 pièces)',
   'ex.opt.meccano': 'Plaques Meccano (DXF)',

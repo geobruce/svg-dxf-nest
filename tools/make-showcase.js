@@ -374,6 +374,21 @@ const SETS = {
       { p: armRest(440), qty: 8 },
     ],
   },
+  leftovers: {
+    file: 'showcase-leftovers.svg', title: 'Brackets, rings, gussets and bars (sheets of different sizes and shapes)',
+    items: () => [
+      { p: gusset(240, 160, { inset: 30 }), qty: 10 },
+      { p: curvedArm(230, 48, 90), qty: 8 },
+      { p: lBracket(220, 160, 50), qty: 10 },
+      { p: tBracket(200, 150, 48), qty: 6 },
+      { p: flange(170, 60, 6, 126, 12), qty: 6 },
+      { p: parallelogram(210, 90, 60), qty: 6 },
+      { p: flatBar(340, 50, 3), qty: 8 },
+      { p: cornerBrace(160, 118), qty: 8 },
+      { p: diamond(110), qty: 6 },
+      { p: starKnob(60, 5, 8), qty: 10 },
+    ],
+  },
   snug: {
     file: 'showcase-jigsaw-coasters.svg', title: 'Jigsaw-piece coasters (snug fits)',
     items: () => [{ p: jigsawCoaster(95, 2.6, 'out'), qty: 20 }, { p: jigsawCoaster(95, 2.6, 'in'), qty: 20 }],
