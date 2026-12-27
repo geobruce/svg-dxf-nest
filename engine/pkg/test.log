@@ -1,72 +1,29 @@
-  Downloaded tap v1.0.1
-  Downloaded float-cmp v0.10.0
-  Downloaded futures-task v0.3.34
-  Downloaded geographiclib-rs v0.2.7
-  Downloaded rustversion v1.0.23
-  Downloaded sif-itree v0.4.1
-  Downloaded slab v0.4.12
-  Downloaded smallvec v1.16.7
-  Downloaded svg v0.18.0
-  Downloaded thiserror v2.0.24
-  Downloaded thiserror-impl v2.0.24
-  Downloaded version_check v0.9.5
-  Downloaded dtoa v1.0.11
-  Downloaded numfmt v1.2.0
-  Downloaded ordered-float v5.5.1
-  Downloaded quote v1.0.47
-  Downloaded rand_core v0.10.1
-  Downloaded rstar v0.12.2
-  Downloaded serde_core v1.0.230
-  Downloaded serde_derive v1.0.230
-  Downloaded unicode-ident v1.0.27
-  Downloaded zmij v1.0.23
-  Downloaded either v1.19.0
-  Downloaded float_next_after v2.0.0
-  Downloaded getrandom v0.4.4
-  Downloaded js-sys v0.3.108
-  Downloaded litrs v1.1.0
-  Downloaded num-traits v0.2.19
-  Downloaded slotmap v1.1.1
-  Downloaded wasm-bindgen v0.2.131
-  Downloaded geo-types v0.7.21
-  Downloaded rand_distr v0.6.0
-  Downloaded rayon-core v1.13.0
-  Downloaded serde v1.0.230
-  Downloaded itertools v0.16.0
-  Downloaded memchr v2.8.4
-  Downloaded rand v0.10.5
-  Downloaded wasm-bindgen-macro-support v0.2.131
-  Downloaded serde_json v1.0.157
-  Downloaded i_overlay v4.5.2
-  Downloaded libm v0.2.16
-  Downloaded rayon v1.12.0
-  Downloaded futures-util v0.3.34
-  Downloaded syn v3.0.10
-  Downloaded geo v0.33.1
-  Downloaded robust v1.2.0
-  Downloaded libc v0.2.192
+    Updating crates.io index
+    Blocking waiting for file lock on package cache
+     Locking 81 packages to highest Rust 1.100.0-nightly compatible versions
+    Blocking waiting for file lock on package cache
     Blocking waiting for file lock on package cache
    Compiling unicode-ident v1.0.27
    Compiling proc-macro2 v1.0.112
-   Compiling libm v0.2.16
    Compiling quote v1.0.47
+   Compiling libm v0.2.16
    Compiling autocfg v1.5.2
-   Compiling cfg-if v1.0.5
-   Compiling num-traits v0.2.19
    Compiling wasm-bindgen-shared v0.2.131
-   Compiling cpufeatures v0.3.2
+   Compiling num-traits v0.2.19
+   Compiling cfg-if v1.0.5
    Compiling crossbeam-utils v0.8.23
-   Compiling libc v0.2.192
    Compiling rand_core v0.10.1
-   Compiling crossbeam-epoch v0.9.21
-   Compiling heapless v0.8.0
+   Compiling cpufeatures v0.3.2
+   Compiling libc v0.2.192
    Compiling syn v3.0.10
-   Compiling getrandom v0.4.4
    Compiling rustversion v1.0.23
+   Compiling heapless v0.8.0
+   Compiling crossbeam-epoch v0.9.21
+   Compiling getrandom v0.4.4
    Compiling byteorder v1.5.1
    Compiling hash32 v0.3.1
-   Compiling serde_core v1.0.230
    Compiling thiserror v2.0.24
+   Compiling serde_core v1.0.230
    Compiling stable_deref_trait v1.2.1
    Compiling crossbeam-deque v0.8.8
    Compiling chacha20 v0.10.2
@@ -77,47 +34,47 @@
    Compiling smallvec v1.16.7
    Compiling bumpalo v3.20.4
    Compiling slotmap v1.1.1
-   Compiling rstar v0.12.2
-   Compiling wasm-bindgen v0.2.131
    Compiling wasm-bindgen-macro-support v0.2.131
+   Compiling wasm-bindgen v0.2.131
+   Compiling rstar v0.12.2
    Compiling i_shape v1.18.0
    Compiling rand v0.10.5
    Compiling thiserror-impl v2.0.24
    Compiling approx v0.5.1
-   Compiling i_tree v0.18.0
-   Compiling serde v1.0.230
-   Compiling i_key_sort v0.10.3
-   Compiling anyhow v1.0.105
    Compiling zmij v1.0.23
-   Compiling geo-types v0.7.21
+   Compiling serde v1.0.230
+   Compiling anyhow v1.0.105
+   Compiling i_key_sort v0.10.3
+   Compiling i_tree v0.18.0
    Compiling i_overlay v4.5.2
-   Compiling wasm-bindgen-macro v0.2.131
+   Compiling geo-types v0.7.21
    Compiling serde_derive v1.0.230
+   Compiling wasm-bindgen-macro v0.2.131
    Compiling geographiclib-rs v0.2.7
    Compiling rand_pcg v0.10.3
-   Compiling robust v1.2.0
    Compiling litrs v1.1.0
-   Compiling serde_json v1.0.157
-   Compiling float_next_after v2.0.0
-   Compiling sif-itree v0.4.1
+   Compiling robust v1.2.0
    Compiling itoa v1.0.19
+   Compiling float_next_after v2.0.0
+   Compiling serde_json v1.0.157
+   Compiling sif-itree v0.4.1
    Compiling log v0.4.35
-   Compiling geo v0.33.1
    Compiling document-features v0.2.12
+   Compiling geo v0.33.1
    Compiling rayon v1.12.0
    Compiling itertools v0.15.0
    Compiling ordered-float v5.5.1
    Compiling float-cmp v0.10.0
    Compiling slab v0.4.12
    Compiling futures-core v0.3.34
-   Compiling dtoa v1.0.11
    Compiling pin-project-lite v0.2.19
    Compiling svg v0.18.0
    Compiling futures-task v0.3.34
    Compiling memchr v2.8.4
+   Compiling dtoa v1.0.11
+   Compiling numfmt v1.2.0
    Compiling jagua-rs v2.0.0 (/home/runner/work/svg-dxf-nest/svg-dxf-nest/engine/vendor/jagua-rs/jagua-rs)
    Compiling futures-util v0.3.34
-   Compiling numfmt v1.2.0
    Compiling rand_distr v0.6.0
    Compiling itertools v0.16.0
    Compiling tap v1.0.1
@@ -125,7 +82,7 @@
    Compiling console_error_panic_hook v0.1.7
    Compiling sparrow v0.3.0 (/home/runner/work/svg-dxf-nest/svg-dxf-nest/engine/vendor/sparrow)
    Compiling sparrow-nest v0.1.0 (/home/runner/work/svg-dxf-nest/svg-dxf-nest/engine)
-    Finished `test` profile [optimized + debuginfo] target(s) in 1m 12s
+    Finished `test` profile [optimized + debuginfo] target(s) in 52.21s
      Running unittests src/lib.rs (target/debug/build/sparrow-nest/06522ac04355bbea/out/sparrow_nest-06522ac04355bbea)
 
 running 0 tests
@@ -140,7 +97,7 @@ test zones_stay_free ... ok
 test plain_sheets ... ok
 test start_and_drop ... ok
 
-test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 11.14s
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 10.87s
 
    Doc-tests sparrow_nest
 

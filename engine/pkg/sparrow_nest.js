@@ -5,8 +5,9 @@
  * @param {number} clearance
  * @param {string} preset
  * @param {Function} callback
+ * @param {Function | null} [stop]
  */
-export function run(input, seconds, seed, clearance, preset, callback) {
+export function run(input, seconds, seed, clearance, preset, callback, stop) {
     const val4 = +seconds;
     const val5 = +clearance;
     let ptr0, len0, ptr1, len1, ptr2, len2;
@@ -23,7 +24,7 @@ export function run(input, seconds, seed, clearance, preset, callback) {
         if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
         throw e;
     }
-    const ret = wasm.run(ptr0, len0, val4, ptr1, len1, val5, ptr2, len2, callback);
+    const ret = wasm.run(ptr0, len0, val4, ptr1, len1, val5, ptr2, len2, callback, isLikeNone(stop) ? 0 : addToExternrefTable0(stop));
     if (ret[1]) {
         throw takeFromExternrefTable0(ret[0]);
     }
@@ -38,6 +39,10 @@ function __wbg_get_imports() {
             getDataViewMemory0().setInt32((arg0 >>> 0) + 4 * 1, len1, true);
             getDataViewMemory0().setInt32((arg0 >>> 0) + 4 * 0, ptr1, true);
         },
+        __wbg___wbindgen_is_falsy_f8663756777943e1: function(arg0) {
+            const ret = !arg0;
+            return ret;
+        },
         __wbg___wbindgen_is_undefined_d7900680c4b516fa: function(arg0) {
             const ret = arg0 === undefined;
             return ret;
@@ -47,6 +52,10 @@ function __wbg_get_imports() {
         },
         __wbg_call_a3262fb19e5defc3: function() { return handleError(function (arg0, arg1, arg2) {
             const ret = arg0.call(arg1, arg2);
+            return ret;
+        }, arguments); },
+        __wbg_call_b2e2ed489b729391: function() { return handleError(function (arg0, arg1) {
+            const ret = arg0.call(arg1);
             return ret;
         }, arguments); },
         __wbg_error_757e9472f8410341: function(arg0, arg1) {
