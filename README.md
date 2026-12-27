@@ -5,7 +5,7 @@ Drop SVG or DXF files, set quantities and sheets, press **Start nesting**, watch
 
 **Use it:** https://geobruce.github.io/svg-dxf-nest/
 
-Nothing is stored in the browser (no cookies, no local storage): every visit starts with the default settings. Nothing is uploaded: files are read and nested locally, using as many CPU threads as you allow.
+Every visit starts with the default settings. The browser keeps only the materials you save by name (spacing, sheet edge, turning and sheets) and that you have seen the tour; no cookies. Nothing is uploaded: files are read and nested locally, using as many CPU threads as you allow.
 
 ![Load the example, start nesting, pause and export](docs/media/quickstart.webp)
 

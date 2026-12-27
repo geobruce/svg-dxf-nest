@@ -20,7 +20,7 @@
     offcutMin: 250, // both sides of a leftover must be at least this long to count as an offcut
     keepoutGap: null, // clearance between parts and no-cut zones; null = auto: max(part spacing, edge margin)
   };
-  // nothing is stored in the browser: every visit starts with these settings and the sheet below
+  // every visit starts with these settings and the sheet below; only materials saved by name are kept in the browser (js/materials.js)
   let settings = Object.assign({}, DEFAULTS);
   if (new URLSearchParams(location.search).get('debug') === '1') settings.debugMode = true; // debug mode (measure functions, profiler panel): ?debug=1
   Units.set(settings.units);
@@ -143,7 +143,7 @@
     let added = 0, msgs = [];
     const before = new Set(items.map((x) => x.id)), hadResult = !!(best || run || paused);
     const flagged = []; // sources with errors or warnings from the geometry check
-    const srcs = [];
+    const srcs = [], timed = []; // timed: quantities read from file names
     for (const file of files) {
       try {
         const text = await readFile(file);
@@ -152,6 +152,7 @@
         if (n.dropped) msgs.push(T('toast.openLines', { n: n.dropped, file: file.name }));
         if (!n.parts) msgs.push(T('toast.noShapes', { file: file.name }));
         if (n.src) srcs.push(n.src);
+        if (n.times) timed.push(n.times);
         if (n.src && ImportPanel.status(n.src).problems) flagged.push(n.src);
       } catch (e) {
         console.error(e);
@@ -163,6 +164,7 @@
     if (srcs.length || added) commit(files.length === 1 ? HL('hist.import1', { name: files[0].name }) : HL('hist.importN', { n: files.length }));
     if (run && added) { start(); msgs.push(T('toast.restartedWith')); }
     if (flagged.length) msgs.push(flagged.length === 1 ? T('toast.geomOne') : T('toast.geomMany', { n: flagged.length }));
+    if (timed.length) msgs.push(timed.length === 1 ? T('toast.nameQty', { q: timed[0] }) : T('toast.nameQtyN', { n: timed.length }));
     toast([T('toast.imported', { n: added })].concat(msgs).join(' '));
     // one file at a time: repair the drawing first (if the check found problems), then ask how it is
     // meant (sheet outline, shapes inside holes, texts), since that is only clear once the outlines are closed
@@ -298,12 +300,21 @@
     const base = baseName(name);
     const group = parts.length > 1 ? newGroup(name) : null;
     parts.forEach((p, i) => addItem(p, parts.length > 1 ? `${base} #${i + 1}` : base, group, null, { file: name, srcId: src.id, color: colorFor(src.colorBase + i) }));
+    const times = nameQuantity(src, group);
     // read with outerAsSheet (a file's options restored from a debug package): the outer outline is the shape sheet, as rebuildSource makes it
     if (sheet) {
       const it = addItem(Object.assign({}, sheet, { holes: [], extras: [], texts: sheet.texts && sheet.texts.length ? sheet.texts : null, drawn: sheet.drawn && sheet.drawn.length ? sheet.drawn : null }), `${base} (sheet)`, null, null, { file: name, srcId: src.id });
       Object.assign(it, { isSheet: true, srcSheet: true, qty: 1, baseQty: 1 });
     }
-    return { parts: parts.length, dropped, src };
+    return { parts: parts.length, dropped, src, times };
+  }
+  // the quantity in a file's name (bracket.{5}.svg, shelf 2x.dxf): every part of the file that many times. Returns it, or null
+  function nameQuantity(src, group) {
+    const n = JobHelp.nameQty(src.name), g = group ? groups.get(group) : null;
+    if (!(n > 1)) return null;
+    if (g) g.mult = n;
+    for (const it of items) if (it.srcId === src.id && !it.isSheet) { if (!g) it.baseQty *= n; it.qty = Math.round(it.baseQty * (g ? n : 1)); }
+    return n;
   }
 
   // "Preview / options" chip on a file's bar: the colour preview and the questions, at any time
@@ -343,6 +354,7 @@
       items = items.filter((it) => !mine.includes(it));
       const group = parts.length > 1 ? newGroup(src.name) : null;
       parts.forEach((p, i) => addItem(p, parts.length > 1 ? `${base} #${i + 1}` : base, group, Math.min(at + i, items.length), { file: src.name, srcId: src.id, color: colorFor(src.colorBase + i) }));
+      nameQuantity(src, group);
     }
     if (sheet) {
       const g = Object.assign(geom(sheet), { holes: [], extras: [], curves: null, layers: null });
@@ -1297,6 +1309,50 @@
       sel.value = '';
     });
   })();
+
+  // ---------- materials: spacing, edge, turning and sheets under a name (js/materials.js, kept in this browser) ----------
+  let matNow = ''; // the one picked or saved last
+  function fillMaterials() {
+    const sel = $('matPick'), l = JobHelp.materials.list();
+    if (!l.some((m) => m.name === matNow)) matNow = '';
+    sel.textContent = '';
+    const none = document.createElement('option'); none.value = ''; none.textContent = T(l.length ? 'mat.pick' : 'mat.none'); sel.appendChild(none);
+    for (const m of l) { const o = document.createElement('option'); o.value = m.name; o.textContent = m.name; sel.appendChild(o); }
+    sel.value = matNow; sel.disabled = !l.length;
+    $('matDel').hidden = !matNow;
+  }
+  function useMaterial(name) {
+    const m = JobHelp.materials.get(name);
+    if (!m) { fillMaterials(); return; }
+    if (run) { toast(T('toast.pauseFirst')); fillMaterials(); return; }
+    Object.assign(settings, m.settings);
+    for (const f of Object.keys(m.settings)) showField(f);
+    showField('keepoutGap');
+    if (m.sheets.length) rectSheets = m.sheets.map((s, i) => Object.assign({ id: 'r' + Date.now() + i, koMode: 'none' }, s));
+    matNow = m.name;
+    fillMaterials(); renderLists();
+    commit(HL('hist.material', { name: m.name }));
+    updateSteps(); restartNeeded(); scheduleCheck();
+    toast(T('mat.used', { name: m.name, gap: Units.fmtU(settings.spacing), edge: Units.fmtU(settings.margin) }));
+  }
+  $('matPick').addEventListener('change', (e) => { if (e.target.value) useMaterial(e.target.value); else { matNow = ''; fillMaterials(); } });
+  $('matSave').addEventListener('click', () => { $('matForm').hidden = false; $('matName').value = matNow; $('matName').focus(); $('matName').select(); });
+  $('matCancel').addEventListener('click', () => { $('matForm').hidden = true; });
+  $('matForm').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const name = $('matName').value.trim();
+    if (!name) { $('matName').focus(); return; }
+    const set = {};
+    for (const f of JobHelp.materials.FIELDS) set[f] = settings[f] === undefined ? null : settings[f];
+    // plain sheets only: a drawn or photographed leftover is one piece, not a material
+    const ok = JobHelp.materials.save(name, { settings: set, sheets: rectSheets.filter((x) => !x.shape) });
+    if (ok) { matNow = JobHelp.materials.get(name).name; $('matForm').hidden = true; }
+    fillMaterials();
+    toast(ok ? T('mat.saved', { name }) : T('mat.fail'));
+  });
+  $('matDel').addEventListener('click', () => { const name = matNow; if (!name || !confirm(T('mat.sure', { name }))) return; JobHelp.materials.remove(name); matNow = ''; fillMaterials(); toast(T('mat.gone', { name })); });
+  fillMaterials();
+  I18n.onChange(fillMaterials);
 
   // ---------- special sheets: L, U, triangle, from a photo ----------
   const shapeDialog = (kind) => (kind === 'photo' ? window.PhotoSheet : window.SheetShapes);
