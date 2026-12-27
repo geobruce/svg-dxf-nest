@@ -422,3 +422,7 @@ Design: DESIGN-JOBS-AND-SHEETS.md. The engine is unchanged.
 - 10,000 flowers on 1000 x 500, 4 threads, browser: complete layout after 0.8 s, 454 x 22 + 12 after 5.4 s, 434 x 23 + 18 after 17 s, finished after 50 s.
 - Not covered: jobs with several part types that all have hundreds of copies use the ordinary route (sparrow takes at most 500 parts there).
 - js/settle.js: 1.5 s after a new best layout one nest worker slides its parts towards the packing side (`settleTick`, message `settle`, `useSettled`), once per layout. Second and third try per sheet: first move the parts that lie wholly in the far half (across) to that edge, because rows that touch hold each other. Every sheet goes through `core.adoptSheet`; used when the fitness is no worse and the largest offcut of the sheet no smaller. Staircase example of 27 Dec: the top of sheet 3 went 115 mm to the left. Rectangular sheets only.
+
+## 1.7.0: report a problem
+
+- js/report-issue.js (settings menu, Bug report): text, debug package saved as a download, link to a new GitHub issue with title and body filled in. A link cannot attach a file: the user drags it in. The link holds no file or part names, because issues are public.

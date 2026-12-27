@@ -420,3 +420,15 @@ header button.tour-help { font-weight: 700; font-size: 14px; width: 30px; paddin
 .dt-box .filler-btn { margin: 6px 0 0; }
 #view.carrying .sheet-label { visibility: hidden; } /* (the queues of the row above are there) */
 .sheet-times { font-weight: 700; fill: var(--head); }
+/* report a problem (js/report-issue.js) */
+.gm.rep { width: min(640px, 96vw); height: auto; max-height: 94vh; max-height: 94dvh; }
+.gm.rep .gm-x { margin-left: auto; background: transparent; border-color: rgba(255,255,255,.7); }
+.rep-body { margin: 0; padding: 18px 22px 22px 42px; overflow-y: auto; display: grid; gap: 20px; }
+.rep-body li::marker { font-weight: 700; }
+.rep-body label { font-weight: 700; }
+.rep-body p { margin: 6px 0 10px; line-height: 1.45; }
+.rep-body textarea { display: block; width: 100%; box-sizing: border-box; margin-top: 8px; padding: 8px 10px; font: inherit; color: var(--text); background: #fff; border: 1px solid var(--line); border-radius: 8px; resize: vertical; }
+.rep-body .rep-warn { background: var(--warn-bg); color: var(--warn); padding: 8px 10px; border-radius: 8px; }
+.rep-body .rep-done { color: var(--ok); margin: 8px 0 0; overflow-wrap: anywhere; }
+.rep-go { display: inline-block; padding: 9px 16px; border-radius: 8px; background: var(--head); color: #fff; font-weight: 600; text-decoration: none; }
+@media (max-width: 760px) { .gm.rep { width: 100vw; height: 100dvh; max-height: 100dvh; } }
