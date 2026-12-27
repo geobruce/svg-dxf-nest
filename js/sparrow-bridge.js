@@ -1330,6 +1330,105 @@
    * sparrow and the rest the nesting search; only one thread: no sparrow. The first worker starts with a quick run of 30 s, the others with
    * 60 s (30 s is often too short to beat the nesting search), every later run lasts 120 s (sparrow takes 10, 30, 60, 120, 300 or 600 s), each with a seed of its own: base + 7919 * n for the n-th run started. */
   const QUICK_RUN = 30, FIRST_RUN = 60, NEXT_RUN = 120;
+  /* ---- One sheet, solved once and used many times ----
+   * A job with several sheets full of the same part does not need every sheet solved apart: how many copies fit on ONE sheet is a small
+   * question, answered in seconds, and the answer goes on as many sheets as there are copies for. The rest is nested as usual. */
+  const REPEAT = {
+    seconds: 30,     // one try of a number of copies
+    budget: 40000,   // ms a task goes on to higher numbers
+    max: 400,        // copies on one sheet: more is left to the patterns
+    close: 1.012,    // a try that came this close to the length of the sheet (ratio) is worth more tries
+    fails: 3, closeFails: 16,
+  };
+  // the parts `ids` on one sheet of kind si: {pl, len, L} (pl null: they did not fit in the time given)
+  // why sparrow cannot pack this one sheet as a strip ('' = it can)
+  const sheetReason = (job) => reasonSub(job);
+  function fitOne(job, core, wasm, layout, units, si, o) {
+    const L = frameFor(job, si).length;
+    const run = stripRun(job, core, wasm, layout, units, si, { seconds: o.seconds, seed: o.seed, extra: !!o.extra, free: !!o.free, stopLen: L });
+    const pl = run && run.len <= L + 1e-6 ? core.fitSheet(run.pl, si, { counts: o.counts, anyAngle: !!o.free }) : null;
+    return { pl, len: run ? run.len : null, L };
+  }
+  // [{t, si, count}]: part types with copies for about a sheet or more, on the first sheet of the queue; biggest share of the job first
+  function repeatTypes(job) {
+    const si = job.queue[0];
+    if (job.queue.filter((q) => q === si).length < 2 || !plainRect(job, si) || reasonSub(Object.assign({}, job, { queue: [si] }))) return [];
+    const F = frameFor(job, si), counts = new Map();
+    for (const i of job.instances) counts.set(i.t, (counts.get(i.t) || 0) + 1);
+    return [...counts].map(([t, count]) => ({ t, si, count, need: count * minBox(job.types[t]) }))
+      .filter((r) => r.count >= 2 && r.need > 0.9 * F.length * F.height).sort((a, b) => b.need - a.need);
+  }
+  // copies of type t on the sheets that hold nothing else: the fullest one
+  function fullestOf(layout, t, si) {
+    let best = null;
+    for (const s of (layout && layout.sheets) || []) if (s.si === si && s.placements.every((p) => p.t === t) && (!best || s.placements.length > best.length)) best = s.placements;
+    return best;
+  }
+  // the whole job with the placements `one` (all of one type) on as many sheets as there are copies for; null when that is less than two sheets
+  function repeatSheet(job, core, one, si, queue, opts) {
+    const t = one[0].t, ids = job.instances.filter((i) => i.t === t).map((i) => i.id), n = one.length;
+    const k = Math.min(Math.floor(ids.length / n), queue.filter((q) => q === si).length);
+    if (k < 2) return null;
+    const sheets = [], left = queue.slice();
+    for (let s = 0; s < k; s++) {
+      sheets.push({ si, placements: one.map((p, i) => Object.assign({}, p, { id: ids[s * n + i] })) });
+      left.splice(left.indexOf(si), 1);
+    }
+    const used = new Set(ids.slice(0, k * n)), rest = job.instances.filter((i) => !used.has(i.id));
+    let unplaced = [];
+    if (rest.length && !left.length) unplaced = rest.map((i) => i.id);
+    else if (rest.length) {
+      const r = core.evaluate(rest.map((i) => ({ id: i.id, t: i.t, r: 0 })), left, null, false);
+      for (const s of r.sheets) sheets.push({ si: s.si, placements: rawOf(s.placements) });
+      unplaced = r.unplaced.slice();
+    }
+    return core.adoptLayout(sheets, unplaced, queue, opts);
+  }
+  // more copies than this cannot be on the sheet: the parts, each half the spacing larger, as if they were liquid
+  function mostOf(job, t, si) {
+    const F = frameFor(job, si), g = Math.max(0, +(job.cfg && job.cfg.spacing) || 0), out = growPath(toPath(orientedRing(job.types[t].rings[0])), g / 2);
+    return Math.floor((F.length + g) * (F.height + g) / Math.max(1, pathsArea(out)) + 1e-6);
+  }
+  const orientedRing = (r) => (ringArea(r) < 0 ? r.slice().reverse() : r);
+  /* One task: msg {layout, t, si, n (copies to try first; 0: one more than the layout has), seconds, seed, bestFitness, sheetQueue}.
+   * Posts layout {result} for every better whole layout. info: {n: most copies that fitted, tried: the number that did not, ratio: how
+   * long that one was (1 = the sheet)}. */
+  function solveRepeat(job, core, wasm, msg, post) {
+    const t0 = Date.now(), info = { kind: 'repeat', ok: false, n: 0, tried: 0, ratio: null, error: '', ms: 0 };
+    try {
+      const { t, si } = msg, all = job.instances.filter((i) => i.t === t);
+      let best = msg.bestFitness === undefined || msg.bestFitness === null ? Infinity : msg.bestFitness;
+      const offer = (one) => {
+        const res = repeatSheet(job, core, one, si, msg.sheetQueue, { maxFitness: best, anyAngle: !!msg.free });
+        if (!res) return;
+        best = res.fitness; res.by = 'sparrow'; info.ok = true;
+        post({ type: 'layout', result: res });
+      };
+      let have = fullestOf(msg.layout, t, si);
+      if (!have) { const r = core.evaluate(all.map((i) => ({ id: i.id, t, r: 0 })), [si], null, false); have = r.sheets.length ? r.sheets[0].placements : []; }
+      if (!have.length) throw new Error('it does not fit the sheet');
+      info.n = have.length;
+      have = rawOf(have); // (microns, as fitOne gives them)
+      if (have.length * 2 <= all.length) offer(have);
+      const most = Math.min(REPEAT.max, mostOf(job, t, si));
+      let step = 1, n = Math.max(msg.n | 0, have.length + 1);
+      while (n * 2 <= all.length && n <= most) {
+        const units = all.slice(0, n).map((i) => ({ id: i.id, ids: [i.id], t }));
+        const f = fitOne(job, core, wasm, null, units, si, { seconds: msg.seconds, seed: String(+msg.seed + n), extra: msg.extra, free: msg.free });
+        if (f.pl) { info.n = n; info.tried = 0; info.ratio = null; offer(f.pl); step *= 2; } else {
+          info.tried = n; info.ratio = f.len === null ? null : f.len / f.L;
+          if (step === 1) break;
+          step = 1;
+        }
+        n = info.n + step;
+        if (Date.now() - t0 > REPEAT.budget) break;
+      }
+      if ((info.n + 1) * 2 > all.length || info.n >= most) info.full = true;
+    } catch (e) { info.error = String(e && e.message || e); info.full = true; }
+    info.ms = Date.now() - t0;
+    return info;
+  }
+
   const runSeconds = (done, index) => (done > 0 ? NEXT_RUN : index ? FIRST_RUN : QUICK_RUN);
   // ---------- several sheets, emptying the emptiest sheet ----------
   /* Next to the best layout the driver keeps a working layout (D.line) in which only one thing counts: less on the emptiest sheet (the
@@ -1475,6 +1574,25 @@
     let allWhy = null;
     const allOk = () => { if (!methods.all || D.mode !== 'multi') return false; if (allWhy === null) allWhy = reasonAll(job); return !allWhy; };
     const allWorker = (w) => !methods.fill || w.index % 2 === 0;
+    // the same part on several sheets: how many fit on one, and that sheet repeated (solveRepeat)
+    D.rep = null;
+    const nextRepeat = () => {
+      if (!methods.all || D.mode !== 'multi') return null;
+      if (!D.rep) D.rep = repeatTypes(job).map((r) => Object.assign(r, { n: 0, tries: 0, near: Infinity, done: false }));
+      const b = hooks.best();
+      if (b && b.layout !== D.repSeen) { // a fuller sheet, whoever found it: it goes on all sheets (solveRepeat begins with that)
+        D.repSeen = b.layout;
+        for (const r of D.rep) { const h = fullestOf(b.layout, r.t, r.si); if (r.n && h && h.length > r.n) { r.n = h.length; r.done = false; r.tries = 0; r.near = Infinity; } }
+      }
+      return D.rep.find((r) => !r.done) || null;
+    };
+    const repeatDone = (r, info) => {
+      if (info.full && info.n >= r.n) { r.done = true; r.n = info.n; return; }
+      if (info.n > r.n) { r.n = info.n; r.tries = 0; r.near = Infinity; }
+      if (info.tried !== r.n + 1) return; // (another run is further by now)
+      r.tries++; if (info.ratio) r.near = Math.min(r.near, info.ratio);
+      if (r.tries >= (r.near <= REPEAT.close ? REPEAT.closeFails : REPEAT.fails)) r.done = true;
+    };
     const running = (ws) => ws.filter((x) => x.busy && x.task).map((x) => x.task);
     D.pump = (ws) => {
       wsAll = ws;
@@ -1508,6 +1626,13 @@
             emit('start', w);
             hooks.post(w, { type: 'solveAll', layout: b.layout, scratch: n % 4 === 3 && !(b.layout.unplaced || []).length, wait: n % 2 === 0, seconds: capSec(PLAN.allSeconds), free: freeRun(w), seed: hooks.seed(), bestFitness: b.layout.fitness, sheetQueue: job.queue });
           };
+          const rep = nextRepeat();
+          if (rep && (rep.tries < REPEAT.fails || (w.index + w.runs) % 2 === 0)) {
+            w.busy = true; w.improved = false; w.kind = 'multi'; w.task = { kind: 'repeat', key: 'repeat' + rep.t, k: -1, rep }; w.base = b.layout; w.pending = null; D.idleSince = null;
+            emit('start', w);
+            hooks.post(w, { type: 'solveRepeat', layout: b.layout, t: rep.t, si: rep.si, n: rep.n ? rep.n + 1 : 0, seconds: REPEAT.seconds, extra: extraAngles(w.runs, w.index), free: freeRun(w), seed: hooks.seed(), bestFitness: b.layout.fitness, sheetQueue: job.queue });
+            continue;
+          }
           if (allOk() && allWorker(w)) { goAll(); continue; }
           if (stripOk() && stripWorker(w, ws)) {
             D.strip.runs++;
@@ -1535,7 +1660,7 @@
       if (D.mode === 'multi' && ws.length) { // nothing to try for a while, or nothing won for a while: the threads go back to the nesting search
         if (D.lastWin === null) D.lastWin = hooks.now();
         if (D.lastWin !== null && hooks.now() - D.lastWin > PLAN.noWinMs && !drawPour(b)) { hooks.stop('no improvement for a while', true); return; }
-        if (ws.some((w) => w.busy) || (methods.worst ? !!nextWork(job, b.layout, D.plan, [], { strip: methods.strip && rectQueue() }) : (methods.fill && nextTask(job, b.layout, D.plan, [])) || stripOk() || allOk() || !!drawPour(b))) D.idleSince = null;
+        if (ws.some((w) => w.busy) || (methods.worst ? !!nextWork(job, b.layout, D.plan, [], { strip: methods.strip && rectQueue() }) : (methods.fill && nextTask(job, b.layout, D.plan, [])) || stripOk() || allOk() || !!nextRepeat() || !!drawPour(b))) D.idleSince = null;
         else if (D.idleSince === null) D.idleSince = hooks.now();
         else if (hooks.now() - D.idleSince > PLAN.idleMs) hooks.stop('nothing left to try', true);
       }
@@ -1547,11 +1672,12 @@
       if (ws.some((w) => w.busy)) return true;
       const b = hooks.best();
       if (!b) return false;
-      return D.mode === 'single' ? ws.some((w) => w.runs < 1) : methods.worst ? !!nextWork(job, b.layout, D.plan, [], { strip: methods.strip && rectQueue() }) : (methods.fill && !!nextTask(job, b.layout, D.plan, [])) || stripOk() || (allOk() && D.all.runs < 1) || !!drawPour(b);
+      return D.mode === 'single' ? ws.some((w) => w.runs < 1) : methods.worst ? !!nextWork(job, b.layout, D.plan, [], { strip: methods.strip && rectQueue() }) : (methods.fill && !!nextTask(job, b.layout, D.plan, [])) || stripOk() || (allOk() && D.all.runs < 1) || !!(nextRepeat() && nextRepeat().tries < 1) || !!drawPour(b);
     };
     const end = (w, ok) => { // a task is over
       emit('end', w, { ok: !!ok, improved: !!w.improved });
       if (methods.worst && w.task) { if (w.task.kind === 'strip') { if (ok) D.strip.wins++; else D.strip.fails++; } reportWork(D.plan, w.task, ok); }
+      else if (w.task && w.task.rep) repeatDone(w.task.rep, w.info || {});
       else if (w.task && w.task.pour) { /* (its own memory) */ } else if (w.task && w.task.kind === 'all') { /* (never used up) */ } else if (w.task && w.task.kind === 'strip') { if (ok) { D.strip.wins++; D.strip.fails = 0; } else D.strip.fails++; } else if (w.task) reportTask(D.plan, w.task, ok);
       w.busy = false; w.task = null; w.base = null; w.pending = null;
       if (w.improved) hooks.compact();
@@ -1609,7 +1735,7 @@
     rootsOf = P.fn('bridge.rootsOf', rootsOf); layoutUnits = P.fn('bridge.layoutUnits', layoutUnits); outline = P.fn('bridge.outline', outline);
     Object.assign(SparrowBridge, { toInput, fromSolution, solve, solveSheet, solveStrip, mergeSheet, rootsOf, layoutUnits, outline });
   }
-  const SparrowBridge = { _profile, poseOf, decompose, mul, angDiff, solve, solveSheet, solveAll, ALL, allInput, reasonAll, solveGaps, applyWork, makeStall, sheetEff, rankSheets, focusTasks, swapTasks, gapsTask, nextWork, reportWork, recFor, solveStrip, pickUnits, unitReach, mergeSheet, runSeconds, extraAngles, seedFor, threadSplit, reason, modeOf, sheetRect, plainRect, zonesOf, zoneArea, buildKey, toInput, fromSolution, rectOf, frameOf, clearanceOf, outline, simplifyOutward, rootsOf, layoutUnits, newPlan, planTasks, reportTask, nextTask, createDriver, PLAN, MAX_ITEMS, donorOf, pourBetter, pourTask, mulberry };
+  const SparrowBridge = { _profile, poseOf, decompose, mul, angDiff, solve, solveSheet, solveAll, solveRepeat, repeatTypes, repeatSheet, fitOne, sheetReason, REPEAT, ALL, allInput, reasonAll, solveGaps, applyWork, makeStall, sheetEff, rankSheets, focusTasks, swapTasks, gapsTask, nextWork, reportWork, recFor, solveStrip, pickUnits, unitReach, mergeSheet, runSeconds, extraAngles, seedFor, threadSplit, reason, modeOf, sheetRect, plainRect, zonesOf, zoneArea, buildKey, toInput, fromSolution, rectOf, frameOf, clearanceOf, outline, simplifyOutward, rootsOf, layoutUnits, newPlan, planTasks, reportTask, nextTask, createDriver, PLAN, MAX_ITEMS, donorOf, pourBetter, pourTask, mulberry };
   root.SparrowBridge = SparrowBridge;
   if (typeof module !== 'undefined' && module.exports) module.exports = SparrowBridge;
 })(typeof self !== 'undefined' ? self : globalThis);

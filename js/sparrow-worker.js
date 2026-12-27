@@ -8,6 +8,8 @@
  *                 SparrowBridge.solveSheet): the units of one sheet of `layout` and a few more as a strip.
  *   solveStrip {layout, seconds, tries, seed, bestFitness, sheetQueue}   the strip method (SparrowBridge.solveStrip): all parts as one long
  *                 strip, cut off per sheet; answers with layout {result} (a whole layout) when one is complete
+ *   solveRepeat {layout, t, si, n, seconds, seed, bestFitness, sheetQueue}   many copies of one part: how many fit on one sheet, and that sheet
+ *                 repeated (SparrowBridge.solveRepeat); answers with layout {result}
  *   merge {cur, merge, sheetQueue}   a finished sheet into a layout that has changed meanwhile (SparrowBridge.mergeSheet)
  * Messages out: ready (the solver is loaded), improve {result} (a layout checked and adopted by the engine, better than
  * bestFitness, while the run goes on), sheet {result, merge} (the same for solveSheet: the whole layout, and what merge needs),
@@ -57,6 +59,9 @@ self.onmessage = async (e) => {
     } else if (m.type === 'solveAll') {
       if (!wasm) wasm = await loading;
       post({ type: 'solved', info: SparrowBridge.solveAll(job, core, wasm, m, post) });
+    } else if (m.type === 'solveRepeat') {
+      if (!wasm) wasm = await loading;
+      post({ type: 'solved', info: SparrowBridge.solveRepeat(job, core, wasm, m, post) });
     } else if (m.type === 'merge') {
       post({ type: 'merged', result: SparrowBridge.mergeSheet(core, m) });
     }
