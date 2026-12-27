@@ -391,6 +391,7 @@
 
   // classify crossing pairs: separate outlines that overlap (union them) vs an inner outline poking out
   const layerOf = new WeakMap(); // point array of a ring or chain -> its layer in the drawing
+  const grpOf = new WeakMap(); // ... and the group it is in
   // a shape that crosses the edge of a part on another layer belongs to it (a pocket that runs out over the edge, see
   // Shapes.buildParts): not a mistake. Two holes in one part that cross stay one: so neither may lie in another shape,
   // apart from one outline around everything (the sheet)
@@ -476,10 +477,10 @@
     const rings = [];
     for (const c of J.closed) {
       const pts = Shapes.dedupeRing ? Shapes.dedupeRing(c.pts) : c.pts;
-      if (pts.length >= 3) { rings.push(pts); layerOf.set(pts, c.layer); if (curves && c.curve) curves.set(pts, c.curve); }
+      if (pts.length >= 3) { rings.push(pts); layerOf.set(pts, c.layer); grpOf.set(pts, c.grp); if (curves && c.curve) curves.set(pts, c.curve); }
     }
     const open = J.open.filter((c) => c.pts.length >= 2);
-    for (const c of open) layerOf.set(c.pts, c.layer);
+    for (const c of open) { layerOf.set(c.pts, c.layer); grpOf.set(c.pts, c.grp); }
     if (curves) for (const c of open) if (c.curve) curves.set(c.pts, c.curve);
     return { rings, open };
   }
@@ -917,7 +918,7 @@
         log.push({ kind: 'remove-small', changed: n0 - rings.length - open.length, size });
       }
       // rings and chains the fixes left as they were keep their exact curves (a closed gap becomes a line)
-      const withCurve = (pts, closed) => { const o = { pts, closed }; if (layerOf.get(pts) != null) o.layer = layerOf.get(pts); const cv = cmap.get(pts); if (cv && root.Curves) o.curve = root.Curves.withClosed(cv, closed); return o; };
+      const withCurve = (pts, closed) => { const o = { pts, closed }; if (layerOf.get(pts) != null) o.layer = layerOf.get(pts); if (grpOf.get(pts) != null) o.grp = grpOf.get(pts); const cv = cmap.get(pts); if (cv && root.Curves) o.curve = root.Curves.withClosed(cv, closed); return o; };
       C = rings.map((pts) => withCurve(pts, true)).concat(open.map((pts) => withCurve(pts, false)));
     }
     const res = Object.assign({}, raw, { contours: C, unitScale, repairs: ((raw && raw.repairs) || []).concat(log) });

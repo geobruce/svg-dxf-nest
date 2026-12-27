@@ -413,6 +413,46 @@
       }
       return { minX, minY, maxX, maxY };
     }
+    /* Outlines with very many corners (gears, saw blades, combs with fine teeth) make every step slow: the time goes with the
+     * product of the corners of two parts, and a clock with ten gears had no first layout after a minute. When a grown outline has
+     * more than HEAVY corners, its narrow notches (the gaps between teeth) are bridged from tip to tip, the mouth as narrow as gets the outline
+     * light enough, at most NOTCH_MAX mm and a tenth of the part. Bridges lie outside the part, so the outline only grows: spacing stays safe. When that
+     * does not halve the corners (large notches, wavy outlines), the outline stays as it is. */
+    const HEAVY = cfg.heavyPoints > 0 ? cfg.heavyPoints : 300, NOTCH_MAX = 8;
+    function bridgeNotches(Q) {
+      const n = Q.length;
+      if (n <= HEAVY || cfg.bridgeNotches === false) return Q;
+      const bb = pathsBBox([Q]), size = Math.max(bb.maxX - bb.minX, bb.maxY - bb.minY), cap = Math.min(NOTCH_MAX * SCALE, size / 10);
+      // start on the outermost corner: it is never inside a notch
+      let s0 = 0;
+      for (let i = 1; i < n; i++) if (Q[i].X > Q[s0].X || (Q[i].X === Q[s0].X && Q[i].Y > Q[s0].Y)) s0 = i;
+      const P = Q.slice(s0).concat(Q.slice(0, s0)); P.push(P[0]);
+      for (let w = 1 * SCALE; ; w = Math.min(cap, w * 1.5)) {
+        const res = [P[0]];
+        for (let i = 0; i < n;) {
+          let to = i + 1, run = 0;
+          const a = P[i];
+          for (let j = i + 1; j <= n; j++) {
+            run += Math.hypot(P[j].X - P[j - 1].X, P[j].Y - P[j - 1].Y);
+            if (run > 12 * w) break;
+            const dx = P[j].X - a.X, dy = P[j].Y - a.Y;
+            if (j < i + 2 || dx * dx + dy * dy > w * w) continue;
+            let ok = true;
+            for (let k = i + 1; k < j && ok; k++) ok = dx * (P[k].Y - a.Y) - dy * (P[k].X - a.X) >= 0; // left of the bridge: inside
+            if (ok) to = j;
+          }
+          i = to;
+          if (i < n) res.push(P[i]);
+        }
+        if (res.length <= HEAVY / 2 || w >= cap) {
+          if (res.length > n / 2) return Q;
+          // a bridge may touch another tooth: the union, its largest outline
+          const u = clip([res], null, CL.ClipType.ctUnion, CL.PolyFillType.pftNonZero).filter((r) => CL.Clipper.Orientation(r)).sort((x, y) => pathArea(y) - pathArea(x))[0];
+          return u && u.length <= n / 2 && pathArea(u) >= pathArea(Q) ? u : Q;
+        }
+      }
+    }
+
     function prepAt(t, angle, flip) {
       angle = canonAngle(t, angle);
       flip = !!flip;
@@ -435,6 +475,7 @@
         let rings = polys[0] || paths;
         // type.noFill (per part: "holes may be filled" off): its holes count as solid
         if (!cfg.partInPart || !cfg.trueShape || type.noFill) rings = [rings[0]];
+        if (cfg.trueShape && rings[0].length > HEAVY) rings = [bridgeNotches(rings[0])].concat(rings.slice(1));
         base = type._base = rings;
       }
       const ang = angle * Math.PI / 180, c = Math.cos(ang), s = Math.sin(ang);
@@ -1618,7 +1659,9 @@
       // finished, so it may have left parts out that fit). Returns null when not even the first one could be finished.
       let budget = G, cutN = 0, cut = false;
       const work = { n: full ? HOLE_WORK : Infinity, used: 0 };
-      const spend = (c) => { budget.n -= c; budget.used += c; work.n -= c; work.used += c; };
+      // heavy: a check between outlines with many corners counts for more in the work limit (its time goes with the product of the
+      // corners); up to 300 it counts once, as it always did
+      const spend = (c, heavy) => { const w = c * Math.max(1, (heavy || 0) / 300); budget.n -= c; budget.used += c; work.n -= w; work.used += w; };
       // piece: a part type, or a host type with its pattern ("filled"), with a stock
       let pieces = [];
       const hosts = [];
@@ -1710,7 +1753,7 @@
           if (SCREEN && (B.bb.maxX - B.bb.minX > sh.w + 2 * EPS || B.bb.maxY - B.bb.minY > sh.h + 2 * EPS)) return null;
           if (budget.n <= 0) { cutN++; return null; }
           if (work.n <= 0) throw HOLE_ABORT;
-          spend(1 + ks.length);
+          spend(1 + ks.length, sh.cvx ? 0 : sh.r.length * B.rings[0].length);
           const ik = sh.sid + '|' + B.uid;
           let F = ifCache.get(ik);
           if (!F) { F = innerFit(sh.r, B.rings[0], sh.cvx, ringConvex(B.rings[0])); F = F.length ? clip(F, null, CL.ClipType.ctUnion) : F; ifCache.set(ik, F); }
@@ -2222,7 +2265,7 @@
           // the first extra plan costs more than this one (the later ones less: they share its answers); when this one alone took a
           // third of the limit or more, the extras would hardly get anywhere (a job with many kinds of small parts: the plain plan
           // took 110000 there, the first extra did not finish in 150000; the test jobs need 10000 to 16000 and all the extras 110000)
-          stats.holeWork1 = few.used + fewTop.used;
+          stats.holeWork1 = stats.holeWork; // = few.used + fewTop.used, heavy checks weighed
           if (3 * stats.holeWork1 < HOLE_WORK) trees = holeStage(cnt, hb, tb, holeTell(2, 2, true), true, { plan: 2, of: 2 });
           else { trees = null; stats.holeVariantsDropped = -1; }
           if (!trees || (alt.length && st.a > stats.holeArea)) { trees = alt; stats.holeArea = st.a; stats.holePasses = st.p; stats.holeVariant = st.v; stats.holesDone = st.done; }

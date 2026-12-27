@@ -15,6 +15,7 @@
  *    MTEXT formatting codes are stripped (fonts, colours, heights); line spacing and attachment are approximate. */
 (function (root) {
   'use strict';
+  const Joined = root.Joined || (typeof require !== 'undefined' ? require('./joined.js') : null);
   const Geo = root.Geo || (typeof require !== 'undefined' ? require('./geometry.js') : null);
   const Curves = root.Curves || (typeof require !== 'undefined' ? require('./curves.js') : null);
   const MIRROR_X = [-1, 0, 0, 1, 0, 0];
@@ -251,8 +252,9 @@
           m = Geo.M.mul(m, Geo.M.translate(c * cs, r * rs));
           m = Geo.M.mul(m, Geo.M.scale(extr < 0 ? -sx : sx, sy));
           m = Geo.M.mul(m, Geo.M.translate(-blk.bx, -blk.by));
+          const no = ++ctx.blockNo;
           for (const s of sub) {
-            const o = { pts: s.pts.map((p) => Geo.M.apply(m, p)), closed: s.closed, src: s.src, layer: s.layer === '0' ? insLayer : s.layer };
+            const o = { pts: s.pts.map((p) => Geo.M.apply(m, p)), closed: s.closed, src: s.src, layer: s.layer === '0' ? insLayer : s.layer, path: [no].concat(s.path || []) };
             if (s.curve && Curves) o.curve = Curves.transform(s.curve, m);
             out.push(o);
           }
@@ -422,12 +424,13 @@
     if (insunits === 0 && !opts.unitMM) unitMM = 1;
     const contours = [];
     const report = newReport();
-    const ctx = { report, texts: [], textSeq: 0 };
+    const ctx = { report, texts: [], textSeq: 0, blockNo: 0 };
     for (const e of entities) {
       // skip paper-space entities
       if (get(e, 67, '0') === '1') { if (!SILENT.has(e.type)) report.notes.paperSpace++; continue; }
       entityToContours(e, tol / unitMM, contours, blocks, 0, ctx);
     }
+    Joined.tagGroups(contours);
     // scale to mm and flip y (DXF is y-up)
     for (const c of contours) {
       c.pts = c.pts.map((p) => [p[0] * unitMM, -p[1] * unitMM]);

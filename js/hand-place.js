@@ -83,7 +83,7 @@
       let area = Infinity, id = -1;
       for (const p of b.layout.sheets[s.k].placements) {
         const a = p.angle * Math.PI / 180, dx = s.x - p.x, dy = s.y - p.y, u = dx * Math.cos(a) + dy * Math.sin(a), v = -dx * Math.sin(a) + dy * Math.cos(a), q = [p.flip ? -u : u, v], it = b.lookup.part(p.t);
-        if (inRing(q[0], q[1], it.outer) && !it.holes.some((h) => inRing(q[0], q[1], h)) && it.area < area) { area = it.area; id = p.id; }
+        if (Joined.covers(it, q[0], q[1]) && it.area < area) { area = it.area; id = p.id; }
       }
       return id;
     }
@@ -117,7 +117,7 @@
         if (id === undefined) return;
         pose = { angle: 0, flip: false };
       }
-      if (!grab) { const o = b.lookup.part(t).outer, X = o.map((q) => q[0]), Y = o.map((q) => q[1]); grab = [(Math.min(...X) + Math.max(...X)) / 2, (Math.min(...Y) + Math.max(...Y)) / 2]; }
+      if (!grab) { const o = Joined.points(b.lookup.part(t)), X = o.map((q) => q[0]), Y = o.map((q) => q[1]); grab = [(Math.min(...X) + Math.max(...X)) / 2, (Math.min(...Y) + Math.max(...Y)) / 2]; }
       const unit = unitsOn(b).get(id) || { id, t, members: [] };
       carry = { id, t, unit, pose, grab, from, angles: null };
       at = { x, y }; preview = null;
@@ -242,7 +242,7 @@
           tx.textContent = T('hand.zone', { sheet: k + 1 });
           let x = s.x + fs * 0.6;
           for (const q of mine) {
-            const t = b.job.instances[q.id].t, o = b.lookup.part(t).outer, X = o.map((v) => v[0]), Y = o.map((v) => v[1]), x0 = Math.min(...X), y0 = Math.min(...Y), w = Math.max(...X) - x0, h = Math.max(...Y) - y0;
+            const t = b.job.instances[q.id].t, o = Joined.points(b.lookup.part(t)), X = o.map((v) => v[0]), Y = o.map((v) => v[1]), x0 = Math.min(...X), y0 = Math.min(...Y), w = Math.max(...X) - x0, h = Math.max(...Y) - y0;
             const f = Math.min(1, (G.zone - fs * 1.9) / h, s.w * 0.3 / w), top = y + fs * 1.6;
             use(zones, t, [f, 0, 0, f, x - x0 * f, top - y0 * f]).setAttribute('data-queued', q.id);
             zones.lastChild.setAttribute('data-box', [x, top, x + w * f, top + h * f].join(' '));
