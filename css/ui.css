@@ -173,6 +173,9 @@ body[data-screen=nest] #panelNest, body[data-screen=export] #panelExport { displ
 .sec-h { font-size: 11px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; color: #3d4547; margin: 0 0 8px; }
 .sec-h .muted { text-transform: none; letter-spacing: 0; font-weight: 500; }
 .run-box { padding: 14px; border-bottom: 1px solid var(--line); display: flex; flex-direction: column; gap: 4px; }
+.run-main { display: flex; gap: 8px; }
+.run-main > button { width: auto; flex: 1 1 0; min-width: 0; }
+.run-main > #btnReset { flex: 0 1 auto; padding-left: 18px; padding-right: 18px; }
 .run-box .nest-bar { margin: 6px 0 2px; }
 .run-box .hint { margin: 2px 0 0; }
 .next-export { margin-top: 6px; }
