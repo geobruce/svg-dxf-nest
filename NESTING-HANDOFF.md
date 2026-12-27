@@ -431,3 +431,9 @@ Design: DESIGN-JOBS-AND-SHEETS.md. The engine is unchanged.
 
 - Gone: Copy debug info, the second Debug package button (it is in Report a problem), New run (Reset, then Start), the link to the advanced settings, Tumble sort with planck.js. Examples: one list on the left; the buttons in the middle show only while there are no parts.
 - Class `dbg`: only shown in debug mode (`body.debug-mode`, set by `applyDebug`): population, mutation, candidates grid, the experimental multi-sheet and push step options. The settings themselves still work (goals, debug packages), with the same defaults.
+
+## 1.9.0: send a report from the app
+
+- `server/report-mailbox/` (Cloudflare Worker, R2; README there) receives, never reads back. `js/report-mailbox.js`: `URL_ONLINE` is still empty, so online the window offers GitHub only until the owner has installed the mailbox and the address (with /report) is filled in. On 127.0.0.1/localhost the app looks for `node tools/mailbox-local.js` (port 5512, reports in debug/reports).
+- A report is one .zip with report.json (text, email, version, counts, errors) and, with "Include my drawings", the whole debug package, compressed with `Zip.packed`. Dropping it on the app shows the text (`ReportIssue.show`, plain text only: reports come from strangers) and opens the situation.
+- Errors nobody caught show `#crashBar` (`crashed` in js/app.js), at most three times a visit.

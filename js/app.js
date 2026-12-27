@@ -11,6 +11,7 @@
   const labelText = (l) => (l && l.k ? T(l.k, l.v) : String(l));
 
   // ---------- state ----------
+  const crashes = []; let crashAsked = 0; // errors nobody caught, for "Report a problem"
   const DEFAULTS = {
     spacing: 10, margin: 20, rotations: 4, freeRotation: false, placement: 'auto', trueShape: true, partInPart: true, allRotations: false,
     workers: Allocator.defaultWorkers(cores, navigator.deviceMemory, matchMedia('(pointer: coarse)').matches), population: 10, mutation: 10, tolerance: 0.3, svgUnits: '0.2645833333',
@@ -2017,7 +2018,7 @@
     w.index = run.workers.length;
     w.onmessage = (e) => onWorkerMessage(w, e.data);
     // (a worker stopped while it was still loading its scripts, by a pause right after the start, reports the aborted load: ignored)
-    w.onerror = (e) => { if (!run || !run.workers.includes(w)) return; console.error(e); toast(T('toast.workerError', { msg: e.message || T('toast.seeConsole') })); };
+    w.onerror = (e) => { if (!run || !run.workers.includes(w)) return; console.error(e); crashed(e.message, 'nesting worker ' + (e.filename || '').split('/').pop() + ':' + (e.lineno || 0)); toast(T('toast.workerError', { msg: e.message || T('toast.seeConsole') })); };
     if (!hot) w.postMessage({ type: 'init', data: w.index ? data : Object.assign({ tellHoles: true }, data) }); // (they all fill the same holes: one tells how far it is)
     run.workers.push(w);
     if (run.holePlan) w.postMessage(run.holePlan);
@@ -4993,8 +4994,9 @@
       img.src = url;
     });
   }
-  async function buildDebugPackage() {
-    const files = [], skipped = [];
+  // extra: files added in front; pack: compressed, for sending
+  async function buildDebugPackage(extra, pack) {
+    const files = [...(extra || [])], skipped = [];
     const json = (v) => JSON.stringify(v, null, 1);
     const stamp = (() => { const d = new Date(), z = (n) => String(n).padStart(2, '0'); return `${d.getFullYear()}${z(d.getMonth() + 1)}${z(d.getDate())}-${z(d.getHours())}${z(d.getMinutes())}${z(d.getSeconds())}`; })();
     const stampName = `nest-debug-${stamp}.zip`;
@@ -5075,7 +5077,7 @@
     }
     const readme = [
       'SVG/DXF Nest debug package', 'App: ' + location.href.split('?')[0], 'Created: ' + new Date().toISOString(), '',
-      'debug.json    settings, sheets, parts and the current result (same as "Copy debug info")',
+      'debug.json    settings, sheets, parts and the current result ',
       'job.json      the engine input (types, sheets, queue, instances, cfg, seeds, counts) plus the parts and sheet definitions.',
       '               It is the job of the shown result, so it matches layout.json. "source" says which job it is:',
       '               result (the shown result), running / paused (the search, when there is no result yet), current (the UI now).',
@@ -5101,7 +5103,7 @@
       skipped.length ? 'Skipped:\n' + skipped.map((x) => '  ' + x).join('\n') : 'Nothing was skipped.', '',
     ].join('\n');
     files.push({ name: 'README.txt', data: readme });
-    return { blob: Zip.make(files), name: stampName };
+    return { blob: pack ? await Zip.packed(files) : Zip.make(files), name: stampName };
   }
 
   // Reopen the situation of a debug package (File/Blob or URL): parts, settings, sheets and the stored result.
@@ -5117,7 +5119,9 @@
       const entries = await Zip.read(bytes);
       const byName = new Map(entries.map((e) => [e.name, e.data]));
       const jsonOf = (n) => (byName.has(n) ? JSON.parse(new TextDecoder().decode(byName.get(n))) : null);
-      const dbg = jsonOf('debug.json');
+      const dbg = jsonOf('debug.json'), rep = jsonOf('report.json');
+      if (rep && typeof rep === 'object') ReportIssue.show(rep, T); // (a report from the mailbox)
+      if (rep && !dbg) return; // (sent without the drawings)
       if (!dbg) throw new Error(T('toast.pkgNoDebug'));
       $('btnClear').click();
       // mode and settings (not the machine / display preferences)
@@ -5196,12 +5200,46 @@
       return name;
     } catch (e) { console.error(e); toast(T('toast.debugPkgFail', { msg: e && e.message || String(e) })); return ''; }
   }
-  $('btnReportIssue').addEventListener('click', () => {
+  // ---------- report a problem (js/report-issue.js, js/report-mailbox.js) ----------
+  const reportInfo = () => { // (public on GitHub: counts only, no names)
+    const parts = items.filter(inNest), l = best && best.layout;
+    return { version: AppVersion.number + ' (' + AppVersion.date + ')', browser: navigator.userAgent, facts: ['Part types: ' + parts.length + ', pieces: ' + parts.reduce((k, x) => k + x.qty, 0)].concat(l ? ['Result: ' + Series.count(l) + ' sheets, ' + l.unplaced.length + ' not placed'] : []) };
+  };
+  async function buildReport({ text, email, drawings }) {
+    const w = window, r = Object.assign({ report: 1, time: new Date().toISOString(), text, email, drawings }, reportInfo(), { screen: w.innerWidth + ' x ' + w.innerHeight, language: I18n.lang, errors: crashes.map((c) => c.text) });
+    if (!drawings) return Zip.packed([{ name: 'report.json', data: JSON.stringify(Object.assign(r, { settings }), null, 1) }]);
+    return (await buildDebugPackage([{ name: 'report.json', data: JSON.stringify(r, null, 1) }], true)).blob;
+  }
+  let reportOpening = false;
+  async function reportProblem() {
+    if (reportOpening) return;
+    reportOpening = true;
     if (window.SettingsMenu) SettingsMenu.close(true);
-    ReportIssue.open({ T, save: saveDebugPackage, info: () => { // (public: counts only, no names)
-      const parts = items.filter(inNest), l = best && best.layout;
-      return { version: AppVersion.number + ' (' + AppVersion.date + ')', browser: navigator.userAgent, facts: ['Part types: ' + parts.length + ', pieces: ' + parts.reduce((k, x) => k + x.qty, 0)].concat(l ? ['Result: ' + Series.count(l) + ' sheets, ' + l.unplaced.length + ' not placed'] : []) };
-    } });
+    $('crashBar').hidden = true;
+    try {
+      const mailbox = await ReportMailbox.find();
+      ReportIssue.open({ T, save: saveDebugPackage, info: reportInfo, mailbox, build: buildReport, send: (blob) => ReportMailbox.send(mailbox, blob) });
+    } finally { reportOpening = false; }
+  }
+  $('btnReportIssue').addEventListener('click', reportProblem);
+  $('crashReport').addEventListener('click', reportProblem);
+  $('crashClose').addEventListener('click', () => { $('crashBar').hidden = true; });
+  // an error nobody caught: kept for the report, and the user is asked to send one (once per different error, at most three times a visit)
+  function crashed(err, at) {
+    const text = String(err && err.stack || err && err.message || err || 'unknown error').slice(0, 1500) + (at ? '\n' + at : ''), same = crashes.find((c) => c.text === text);
+    if (same) return;
+    crashes.push({ text }); if (crashes.length > 20) crashes.shift();
+    if (++crashAsked <= 3) $('crashBar').hidden = false;
+  }
+  window.addEventListener('error', (e) => {
+    if (e.target !== window && e.target) return; // (an image or script that did not load)
+    if (!e.filename || !e.filename.startsWith(location.origin) || /ResizeObserver loop/.test(e.message)) return; // (browser extensions, a harmless notice)
+    crashed(e.error || e.message, e.filename.split('/').pop() + ':' + e.lineno);
+  });
+  window.addEventListener('unhandledrejection', (e) => {
+    const r = e.reason;
+    if (r && r.name === 'AbortError' || r && r.stack && /-extension:\/\//.test(r.stack)) return;
+    crashed(r);
   });
   for (const id of ['SVG', 'DXF', 'Report']) $('btn' + id + '2').addEventListener('click', () => $('btn' + id).click());
 

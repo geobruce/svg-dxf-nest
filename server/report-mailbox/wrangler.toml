@@ -1,0 +1,23 @@
+# See README.md. Change ALLOWED_ORIGINS to the address of your own copy of the app (no slash or folder at the end).
+name = "nest-report-mailbox"
+main = "worker.mjs"
+compatibility_date = "2026-12-01"
+workers_dev = true
+
+[vars]
+ALLOWED_ORIGINS = "https://geobruce.github.io"
+MAX_MB = "25"          # largest report
+MAX_REPORTS = "400"    # the mailbox is full after this many (at most 1000)
+MAX_TOTAL_MB = "8000"  # or after this much (R2 gives 10 GB for free)
+
+[[r2_buckets]]
+binding = "REPORTS"
+bucket_name = "nest-reports"
+
+# at most 5 reports a minute from one address
+[[ratelimits]]
+name = "LIMITER"
+namespace_id = "1001"
+  [ratelimits.simple]
+  limit = 5
+  period = 60

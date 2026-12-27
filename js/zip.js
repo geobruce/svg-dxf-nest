@@ -22,22 +22,24 @@
     return { time: (d.getHours() << 11) | (d.getMinutes() << 5) | (d.getSeconds() >> 1), date: ((y - 1980) << 9) | ((d.getMonth() + 1) << 5) | d.getDate() };
   }
 
+  // files may hold {name, raw: {method, data, size, crc}}: already compressed (see packed)
   function bytes(files) {
     const stamp = dosStamp(new Date());
     const parts = [], central = [];
     let offset = 0;
     for (const f of files) {
-      const name = utf8(f.name), data = typeof f.data === 'string' ? utf8(f.data) : f.data, crc = crc32(data);
+      const name = utf8(f.name), data = f.raw ? f.raw.data : typeof f.data === 'string' ? utf8(f.data) : f.data;
+      const crc = f.raw ? f.raw.crc : crc32(data), size = f.raw ? f.raw.size : data.length, method = f.raw ? f.raw.method : 0; // 0 = stored, 8 = deflate
       const lh = new DataView(new ArrayBuffer(30));
       lh.setUint32(0, 0x04034b50, true); lh.setUint16(4, 20, true); lh.setUint16(6, 0x0800, true); // bit 11: UTF-8 names
-      lh.setUint16(8, 0, true); lh.setUint16(10, stamp.time, true); lh.setUint16(12, stamp.date, true); // method 0 = stored
-      lh.setUint32(14, crc, true); lh.setUint32(18, data.length, true); lh.setUint32(22, data.length, true);
+      lh.setUint16(8, method, true); lh.setUint16(10, stamp.time, true); lh.setUint16(12, stamp.date, true);
+      lh.setUint32(14, crc, true); lh.setUint32(18, data.length, true); lh.setUint32(22, size, true);
       lh.setUint16(26, name.length, true); lh.setUint16(28, 0, true);
       parts.push(new Uint8Array(lh.buffer), name, data);
       const ch = new DataView(new ArrayBuffer(46));
       ch.setUint32(0, 0x02014b50, true); ch.setUint16(4, 20, true); ch.setUint16(6, 20, true); ch.setUint16(8, 0x0800, true);
-      ch.setUint16(10, 0, true); ch.setUint16(12, stamp.time, true); ch.setUint16(14, stamp.date, true);
-      ch.setUint32(16, crc, true); ch.setUint32(20, data.length, true); ch.setUint32(24, data.length, true);
+      ch.setUint16(10, method, true); ch.setUint16(12, stamp.time, true); ch.setUint16(14, stamp.date, true);
+      ch.setUint32(16, crc, true); ch.setUint32(20, data.length, true); ch.setUint32(24, size, true);
       ch.setUint16(28, name.length, true); // extra, comment, disk, attributes: 0
       ch.setUint32(42, offset, true);
       central.push(new Uint8Array(ch.buffer), name);
@@ -55,6 +57,19 @@
     return out;
   }
   const make = (files) => new Blob([bytes(files)], { type: 'application/zip' });
+
+  // Zip.packed(files) -> Promise<Blob>: compressed where the browser can and where it helps
+  async function packed(files) {
+    if (typeof CompressionStream === 'undefined') return make(files);
+    const out = [];
+    for (const f of files) {
+      const data = typeof f.data === 'string' ? utf8(f.data) : f.data;
+      let small = null;
+      try { small = new Uint8Array(await new Response(new Blob([data]).stream().pipeThrough(new CompressionStream('deflate-raw'))).arrayBuffer()); } catch (e) { /* (no deflate-raw: stored) */ }
+      out.push(small && small.length < data.length ? { name: f.name, raw: { method: 8, data: small, size: data.length, crc: crc32(data) } } : { name: f.name, data });
+    }
+    return make(out);
+  }
 
   // Zip.read(bytes) -> Promise<[{name, data: Uint8Array}]>: reads the central directory; STORE (0) and DEFLATE (8,
   // so a package that was re-zipped by the OS still opens). Folder entries are left out.
@@ -96,7 +111,7 @@
     return out;
   }
 
-  const Zip = { make, bytes, read, crc32 };
+  const Zip = { make, bytes, packed, read, crc32 };
   if (typeof module !== 'undefined' && module.exports) module.exports = Zip;
   else root.Zip = Zip;
 })(typeof self !== 'undefined' ? self : this);
