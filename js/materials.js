@@ -31,7 +31,7 @@
     for (const f of NUM) if (num(s[f]) && (f !== 'rotations' || s[f] >= 1)) settings[f] = s[f]; else if (f === 'keepoutGap' && s[f] === null) settings[f] = null;
     for (const f of BOOL) if (typeof s[f] === 'boolean') settings[f] = s[f];
     const sheets = (Array.isArray(m.sheets) ? m.sheets : []).filter((r) => r && num(r.w) && num(r.h) && r.w > 0 && r.h > 0)
-      .map((r) => ({ w: r.w, h: r.h, qty: num(r.qty) ? Math.round(r.qty) : 1, grain: r.grain === 0 || r.grain === 90 ? r.grain : null }));
+      .map((r) => Object.assign({ w: r.w, h: r.h, qty: num(r.qty) ? Math.round(r.qty) : 1, grain: r.grain === 0 || r.grain === 90 ? r.grain : null }, r.inf === true ? { inf: true } : {}));
     return { name: m.name.trim().slice(0, 60), settings, sheets };
   }
   const store = () => { try { return root.localStorage || null; } catch (e) { return null; } };
