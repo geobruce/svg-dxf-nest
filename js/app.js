@@ -2209,13 +2209,6 @@
     pump();
   }
   // "New run": throw the paused search away and start from scratch
-  function newRun() {
-    if (run) return;
-    if (best && !window.confirm(T('confirm.newRun'))) return;
-    paused = null; if (best) best.goOn = null;
-    start();
-  }
-
   // Reset: as before the first Start. The layout, the paused search and the locks go; parts, sheets and settings stay. Undo brings the layout back
   const canReset = () => !relocking && !!(run || paused || best);
   function resetNest() {
@@ -2416,7 +2409,6 @@
     if (!running) $('stWorkers').textContent = '0';
     for (const id of ['btnStart', 'btnStart2']) { const b = $(id); b.hidden = running; b.textContent = can ? T('btn.resume') : paused ? T('btn.startShort') : T('btn.start'); }
     for (const id of ['btnStop', 'btnStop2']) { const b = $(id); b.hidden = !running; b.textContent = T('btn.pause'); b.title = T('btn.pause.title'); }
-    for (const id of ['btnNewRun', 'btnNewRun2']) $(id).hidden = running || !can;
     $('btnReset').disabled = !canReset();
     updateUndoButtons();
   }
@@ -4066,11 +4058,6 @@
       else if (!e.shiftKey && document.activeElement === f[f.length - 1]) { e.preventDefault(); f[0].focus(); }
     });
     $('btnTour').addEventListener('click', () => close(false));
-    $('btnMenuAdv').addEventListener('click', () => {
-      close(false); setMode('advanced');
-      if (screen === 'parts') setScreen('nest');
-      requestAnimationFrame(() => { const el = $('step4'); if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' }); });
-    });
     window.SettingsMenu = { open, close, get isOpen() { return !menu.hidden; } };
   })();
 
@@ -4813,11 +4800,9 @@
   $('btnStart2').addEventListener('click', startOrResume);
   $('btnStop2').addEventListener('click', pause);
   $('btnReset').addEventListener('click', resetNest);
-  $('btnNewRun2').addEventListener('click', newRun);
   $('btnDistribute2').addEventListener('click', distribute);
   $('btnLeftovers2').addEventListener('click', nestLeftovers);
   $('btnAddSheetRun').addEventListener('click', addSheetOnTheFly);
-  // joke mode (js/tumble.js): the physics engine loads only when it opens
   /* Candidates grid (Advanced): every layout of the current generation side by side, updated live.
    * The one with the lowest score is highlighted; each cell shows its score (lower is better) and
    * material use. Shows the running search, or the paused / last one. */
@@ -4930,14 +4915,6 @@
     };
     return JSON.stringify(info, (k, v) => (v === undefined ? undefined : v), 1);
   }
-  $('btnDebug').addEventListener('click', async () => {
-    const text = debugInfo();
-    try { await navigator.clipboard.writeText(text); toast(T('toast.debugCopied')); }
-    catch (e) { // no clipboard access (e.g. page opened from disk): show it to copy by hand
-      const w = window.open('', '_blank');
-      if (w) { w.document.title = 'Debug info'; const p = w.document.createElement('pre'); p.textContent = text; w.document.body.appendChild(p); } else toast(T('toast.debugFail'));
-    }
-  });
   // ---------- debug mode: the profiler (js/profiler.js) ----------
   // Measures how often and how long the functions of the engine, the search, sparrow and this page run. Off: nothing is wrapped. The workers send their
   // numbers every 2 s; they are merged per function here and shown in the Profiler panel (only in debug mode).
@@ -4971,7 +4948,7 @@
     }
     for (const th of $('profTable').tHead.rows[0].cells) th.className = th.dataset.k === profSort.key ? (profSort.dir < 0 ? 'desc' : 'asc') : '';
   }
-  function applyDebug() { $('profPanel').hidden = !debugOn(); if (debugOn()) renderProf(); }
+  function applyDebug() { document.body.classList.toggle('debug-mode', !!settings.debugMode); $('profPanel').hidden = !debugOn(); if (debugOn()) renderProf(); }
   for (const th of $('profTable').tHead.rows[0].cells) th.addEventListener('click', () => { profSort = { key: th.dataset.k, dir: profSort.key === th.dataset.k ? -profSort.dir : (th.dataset.k === 'name' ? 1 : -1) }; renderProf(); });
   $('btnProfCopy').addEventListener('click', async () => { try { await navigator.clipboard.writeText(profText()); toast(T('prof.copied')); } catch (e) { toast(T('toast.debugFail')); } });
   setInterval(() => { if (debugOn() && !$('profPanel').hidden) renderProf(); }, 1500);
@@ -5219,37 +5196,12 @@
       return name;
     } catch (e) { console.error(e); toast(T('toast.debugPkgFail', { msg: e && e.message || String(e) })); return ''; }
   }
-  $('btnDebugPkg').addEventListener('click', async () => {
-    const btn = $('btnDebugPkg');
-    btn.disabled = true;
-    try { await saveDebugPackage(); } finally { btn.disabled = false; }
-  });
   $('btnReportIssue').addEventListener('click', () => {
     if (window.SettingsMenu) SettingsMenu.close(true);
     ReportIssue.open({ T, save: saveDebugPackage, info: () => { // (public: counts only, no names)
       const parts = items.filter(inNest), l = best && best.layout;
       return { version: AppVersion.number + ' (' + AppVersion.date + ')', browser: navigator.userAgent, facts: ['Part types: ' + parts.length + ', pieces: ' + parts.reduce((k, x) => k + x.qty, 0)].concat(l ? ['Result: ' + Series.count(l) + ' sheets, ' + l.unplaced.length + ' not placed'] : []) };
     } });
-  });
-  $('btnTumble').addEventListener('click', () => {
-    if (run) { toast(T('toast.pauseRunFirst')); return; }
-    let job;
-    try { job = buildJob(); } catch (e) { toast(e.message); return; }
-    Tumble.open({
-      job,
-      onCancel() {},
-      onDone(layout, msg) {
-        if (!layout.sheets.length) { toast((msg || layout.tumbleStatus) + T('toast.tumbleNothing')); return; }
-        paused = null; // the result comes from another job: a paused search cannot continue from it
-        best = { layout, lookup: job.lookup, job };
-        exportedOnce = false;
-        drawLayout(layout, job.lookup, false);
-        $('empty').hidden = true;
-        $('btnList').disabled = $('btnSVG').disabled = $('btnDXF').disabled = $('btnReport').disabled = !layout.sheets.length;
-        updatePlaced(); computeCuts(best); updateCutInfo(); updateDistribute();
-        setStatus(msg || layout.tumbleStatus);
-        toast(msg || layout.tumbleStatus);      },
-    });
   });
   for (const id of ['SVG', 'DXF', 'Report']) $('btn' + id + '2').addEventListener('click', () => $('btn' + id).click());
 
@@ -5275,7 +5227,6 @@
   }
   $('btnStart').addEventListener('click', startOrResume);
   $('btnStop').addEventListener('click', () => { holdBatch(); pause(); });
-  $('btnNewRun').addEventListener('click', newRun);
   $('btnUndo').addEventListener('click', undo);
   $('btnRedo').addEventListener('click', redo);
   $('btnDistribute').addEventListener('click', distribute);
@@ -5443,11 +5394,8 @@
     e.target.value = '';
     if (EXAMPLES[k]) loadEx(k)();
   });
-  $('btnExamplePuzzle').addEventListener('click', loadEx('puzzle'));
   $('btnExamplePuzzle2').addEventListener('click', loadEx('puzzle'));
-  $('btnExample').addEventListener('click', loadEx('parts'));
   $('btnExample2').addEventListener('click', loadEx('parts'));
-  $('btnExampleChair').addEventListener('click', loadEx('chair'));
   $('btnExampleChair2').addEventListener('click', loadEx('chair'));
   $('btnExampleMeccano').addEventListener('click', loadEx('meccano'));
   { // on arrival the list is empty: point at the Meccano example
@@ -5638,7 +5586,7 @@
     if (isUndo) undo(); else redo();
   });
 
-  window.NestApp = { jobs: () => jobs, openJob: (id) => openJob(jobs.find((j) => j.id === id)), newJob, splitJobs, moveItems, startBatch, get batch() { return batch; }, get activeJob() { return activeJob; }, sheets: () => rectSheets, addSheet: (r) => { rectSheets.push(Object.assign({ id: 'r' + Date.now(), qty: 1, grain: null, koMode: 'none' }, r)); renderLists(); commit(HL('hist.addSheet')); }, importText, start, stop: pause, pause, resume, newRun, undo, redo, commit, buildJob, jobSig,
+  window.NestApp = { jobs: () => jobs, openJob: (id) => openJob(jobs.find((j) => j.id === id)), newJob, splitJobs, moveItems, startBatch, get batch() { return batch; }, get activeJob() { return activeJob; }, sheets: () => rectSheets, addSheet: (r) => { rectSheets.push(Object.assign({ id: 'r' + Date.now(), qty: 1, grain: null, koMode: 'none' }, r)); renderLists(); commit(HL('hist.addSheet')); }, importText, start, stop: pause, pause, resume, undo, redo, commit, buildJob, jobSig,
     get best() { return best; }, get run() { return run; }, get paused() { return paused; }, get canResume() { return canResume(); },
     toast, history: () => ({ idx: hist.idx, labels: hist.stack.map((s) => s.label) }), items: () => items, renderLists, settings, Units,
     // load an example by its EXAMPLES key (meccano, meccano50, crosses, parts, chair, puzzle, brackets, shelfKit, frames, gussets, slanted, chairLegs, leftovers, connectors, hornby, rounded, clock, jigsaw);

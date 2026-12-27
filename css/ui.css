@@ -10,6 +10,7 @@
 html, body { height: 100%; }
 body { display: flex; flex-direction: column; font-family: Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
 body.easy .adv { display: none !important; }
+body:not(.debug-mode) .dbg { display: none !important; } /* (settings for measuring and trying out: only in debug mode) */
 a { color: var(--head); }
 :focus-visible { outline: 2px solid var(--pri-2); outline-offset: 1px; }
 

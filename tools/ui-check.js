@@ -33,7 +33,7 @@ const PAGE_CHECK = `(() => {
   const name = (el) => el.tagName.toLowerCase() + (el.id ? '#' + el.id : '') + (el.className && typeof el.className === 'string' ? '.' + el.className.trim().split(/\\s+/).slice(0, 2).join('.') : '') + ' "' + (el.textContent || el.value || el.placeholder || '').trim().replace(/\\s+/g, ' ').slice(0, 28) + '"';
   const de = document.documentElement;
   if (de.scrollWidth > innerWidth + 1) out.push({ kind: 'a', what: 'page scrolls sideways: ' + de.scrollWidth + ' > ' + innerWidth });
-  const IGN = '#toast, .settings-menu, .tour-back, .gm-back, .screen-foot, .se-panel, .restart-ov, main, .drop-overlay, #tumbleOverlay, .pc-tip';
+  const IGN = '#toast, .settings-menu, .tour-back, .gm-back, .screen-foot, .se-panel, .restart-ov, main, .drop-overlay, .pc-tip';
   const ignored = (el) => !!el.closest(IGN);
   const clipRect = (el, r) => { let L = r.left, T = r.top, R = r.right, B = r.bottom; for (let p = el; p; p = p.parentElement) { const cs = getComputedStyle(p); if (/(auto|scroll|hidden|clip)/.test(cs.overflowX + cs.overflowY)) { const q = p.getBoundingClientRect(); L = Math.max(L, q.left); T = Math.max(T, q.top); R = Math.min(R, q.right); B = Math.min(B, q.bottom); } } return R - L > 1 && B - T > 1 ? { left: L, top: T, right: R, bottom: B } : null; };
   const occluded = (el, r) => { const x = (r.left + r.right) / 2, y = (r.top + r.bottom) / 2; if (x < 0 || y < 0 || x > innerWidth || y > innerHeight) return false; const t = document.elementFromPoint(x, y); return !!t && !el.contains(t) && !t.contains(el) && ignored(t) && !ignored(el); };
