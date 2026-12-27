@@ -428,6 +428,7 @@ main { flex: 1; position: relative; overflow: hidden; container: stage / inline-
 .hand-bar { position: absolute; left: 50%; bottom: 66px; transform: translateX(-50%); z-index: 5; display: flex; align-items: center; gap: 8px; padding: 7px 10px; border-radius: 10px; background: var(--panel); border: 1px solid var(--line); box-shadow: 0 3px 14px rgba(0,0,0,.18); font-size: 13px; white-space: nowrap; max-width: calc(100% - 16px); }
 .hand-tip[hidden], .hand-bar[hidden] { display: none; }
 .hand-bar button.on { background: var(--accent); color: #fff; }
+@media (max-width: 700px) { .hand-bar { flex-wrap: wrap; justify-content: center; white-space: normal; width: max-content; max-width: calc(100% - 16px); } .hand-bar button { white-space: nowrap; } }
 
 /* which cutter fits (js/cutter-check.js) */
 .cutter { margin-top: 10px; border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; font-size: 13px; }
