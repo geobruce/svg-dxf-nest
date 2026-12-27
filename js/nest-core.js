@@ -477,7 +477,7 @@
         const grow = (kGap - cfg.spacing / 2) * SCALE;
         let ko = simplifyMaterial(kos, true);
         if (grow > 0) ko = roundGrow(ko, grow, 10);
-        else if (grow < 0) ko = offsetPaths(ko, grow);
+        // (less than half the spacing: the zone as it is. Made smaller, its corners would come through the round edge of a grown part)
         if (ko.length) off = clip(off, ko, CL.ClipType.ctDifference);
       }
       const polys = polyTreeOf(off);
@@ -486,7 +486,7 @@
       const isRect = polys.length === 1 && polys[0].length === 1 && polys[0][0].length === 4 &&
         Math.abs(pathArea(polys[0][0]) - (bb.maxX - bb.minX) * (bb.maxY - bb.minY)) < 1;
       const rawBounds = isRect ? outlineBounds(sh.rings.flat(), 1, 0, false) : null;
-      s = { polys, rings, bb, isRect, rawBounds, area: sh.area * SCALE * SCALE, w: (sh.bbW || 1) * SCALE, h: (sh.bbH || 1) * SCALE };
+      s = { zoned: kos.length > 0, polys, rings, bb, isRect, rawBounds, area: sh.area * SCALE * SCALE, w: (sh.bbW || 1) * SCALE, h: (sh.bbH || 1) * SCALE };
       sheetPrepCache.set(si, s);
       return s;
     }
@@ -762,6 +762,18 @@
      * each island's blocked region. Returns null when the convolution degenerates. */
     function ifpConv(S, B) {
       if (!Mink) return null;
+      // free space inside a no-cut zone (the hole of a locked part): every free piece by itself, or the zone around it would block it
+      if (S.polys.length > 1 && S.polys.some((p) => p.length > 1)) {
+        const all = [];
+        for (const rings of S.polys) {
+          const bb = pathsBBox(rings);
+          if (bb.maxX - bb.minX < B.bb.maxX - B.bb.minX || bb.maxY - bb.minY < B.bb.maxY - B.bb.minY) continue;
+          const one = ifpConv({ polys: [rings], rings, bb, zoned: S.zoned }, B);
+          if (!one) return null;
+          for (const q of one) all.push(q);
+        }
+        return all;
+      }
       const Bo = B.rings[0], nB = neg(Bo);
       const sb = S.bb, pad = 1000;
       const box = [{ X: sb.minX - pad, Y: sb.minY - pad }, { X: sb.maxX + pad, Y: sb.minY - pad }, { X: sb.maxX + pad, Y: sb.maxY + pad }, { X: sb.minX - pad, Y: sb.maxY + pad }];
@@ -789,7 +801,15 @@
       const x0 = sb.minX - B.bb.minX, x1 = sb.maxX - B.bb.maxX, y0 = sb.minY - B.bb.minY, y1 = sb.maxY - B.bb.maxY;
       if (x1 < x0 || y1 < y0) return [];
       const rect = [{ X: x0, Y: y0 }, { X: x1, Y: y0 }, { X: x1, Y: y1 }, { X: x0, Y: y1 }];
-      return clip([rect], blocked, CL.ClipType.ctDifference).filter(thick);
+      const fit = clip([rect], blocked, CL.ClipType.ctDifference).filter(thick);
+      // a convolution that folds back on itself can leave a hole in what is blocked: a "free" region right over a no-cut zone.
+      // One spot of every region is tried; when the part is not inside the sheet there, the slower exact way is taken (see ifp)
+      if (S.zoned) for (const r of fit) {
+        if (!CL.Clipper.Orientation(r)) continue;
+        const over = clip([translatePath(Bo, r[0].X, r[0].Y)], S.rings, CL.ClipType.ctDifference);
+        if (over.length && offsetPaths(over, -50).length && !(B.rings.length > 1 && islands.length)) return null;
+      }
+      return fit;
     }
 
     function bbOverlap(a, b) { return a.minX < b.maxX && a.maxX > b.minX && a.minY < b.maxY && a.maxY > b.minY; }
@@ -2867,8 +2887,9 @@
     const trueBase = [];
     let trueWhy = ''; // why the last trueClear said no (tests, adopt)
     function trueClear(PL, si, info) {
-      const SL = 10, OVL = 100, arc = 2; // microns, square microns, microns
-      const grow = (P, d) => { if (d <= 0) return P; const co = new CL.ClipperOffset(2, arc); co.AddPaths(P, CL.JoinType.jtRound, CL.EndType.etClosedPolygon); const o = new CL.Paths(); co.Execute(o, d); return o; };
+      const keep = !!info && info.checkMode === 'keep'; // (a layout of this engine in which nothing moved, see js/locks.js: touching parts may overlap by some microns)
+      const SL = keep ? 30 : 10, OVL = 100, arc = 2; // microns, square microns, microns
+      const grow = (P, d) => { if (keep ? !d : d <= 0) return P; const co = new CL.ClipperOffset(2, arc); co.AddPaths(P, CL.JoinType.jtRound, CL.EndType.etClosedPolygon); const o = new CL.Paths(); co.Execute(o, d); return o; };
       const area = (P) => Math.abs(P.reduce((a, q) => a + pathArea(q), 0));
       const sh = sheets[si], S = orient(sh.rings.map(toPath));
       const kos = (sh.keepouts || []).filter((r) => r && r.length >= 3).map((r) => { const q = toPath(r); return CL.Clipper.Orientation(q) ? q : q.reverse(); });

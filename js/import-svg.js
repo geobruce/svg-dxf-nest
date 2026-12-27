@@ -1,6 +1,7 @@
 /* SVG reader: path, rect, circle, ellipse, line, polyline, polygon, nested svg, use.
  * Curves are flattened to a chord tolerance. Returns {contours, format: 'svg', unitSource, userUnitMM, report}.
- *  - contours: [{pts, closed, src}] in millimetres (src = element name)
+ *  - contours: [{pts, closed, src, layer}] in millimetres (src = element name; layer = the Inkscape layer and/or the line colour,
+ *    '#ff0000', only when the drawing has more than one of them: what is cut, engraved or folded is usually told by colour)
  *  - unitSource: 'absolute' when width/height carry real units (mm, in, ...), else 'unitless'
  *    (then opts.unitlessMM, default 1 px = 25.4/96 mm, was assumed)
  *  - userUnitMM: mm per SVG user unit at the root
@@ -219,6 +220,30 @@
     return [sx, 0, 0, sy, tx, ty];
   }
 
+  const NAMED = { black: '#000000', white: '#ffffff', red: '#ff0000', lime: '#00ff00', green: '#008000', blue: '#0000ff', yellow: '#ffff00', cyan: '#00ffff', aqua: '#00ffff', magenta: '#ff00ff', fuchsia: '#ff00ff', gray: '#808080', grey: '#808080', orange: '#ffa500', purple: '#800080', navy: '#000080', maroon: '#800000', olive: '#808000', teal: '#008080', silver: '#c0c0c0' };
+  // a colour as #rrggbb; '' for none, null when it cannot be read
+  function colorOf(v, current) {
+    v = String(v).trim().toLowerCase();
+    if (v === 'none' || v === 'transparent') return '';
+    if (v === 'currentcolor') return current || '#000000';
+    if (NAMED[v]) return NAMED[v];
+    let m = /^#([0-9a-f]{3,8})$/.exec(v);
+    if (m) return '#' + (m[1].length < 6 ? m[1].slice(0, 3).split('').map((c) => c + c).join('') : m[1].slice(0, 6));
+    m = /^rgba?\(\s*([\d.]+)(%?)[\s,]+([\d.]+)%?[\s,]+([\d.]+)%?/.exec(v);
+    return m ? '#' + [m[1], m[3], m[4]].map((x) => Math.max(0, Math.min(255, Math.round(x * (m[2] ? 2.55 : 1)))).toString(16).padStart(2, '0')).join('') : null;
+  }
+  // the rules of the style sheets inside the file that set a line or fill colour, by class name (.st0{stroke:#F00}, as Illustrator writes them)
+  function classColors(text) {
+    const by = new Map();
+    for (const st of text.match(/<style[^>]*>[\s\S]*?<\/style>/gi) || []) {
+      const re = /([^{}]+)\{([^}]*)\}/g;
+      let r;
+      while ((r = re.exec(st.replace(/^<style[^>]*>/i, '').replace(/<!\[CDATA\[|\]\]>|\/\*[\s\S]*?\*\//g, '')))) for (const sel of r[1].split(',')) { const m = /^\s*(?:[a-z]+)?\.([\w-]+)\s*$/i.exec(sel); if (m) by.set(m[1], (by.get(m[1]) || '') + ';' + r[2]); }
+    }
+    return by;
+  }
+  const MAX_COLORS = 8; // (more: a picture, not a cutting file)
+
   function parseSVG(text, opts) {
     opts = opts || {};
     const tol = opts.tolerance || 0.05;
@@ -244,7 +269,18 @@
     const report = { entities: {}, skipped: {}, approximated: {}, notes: { hidden: 0, missingRefs: 0, clipped: 0 } };
     const bump = (o, k) => { o[k] = (o[k] || 0) + 1; };
 
-    function walk(el, m, depth) {
+    const classes = classColors(text);
+    // line and fill colour of an element: its style, its class, its attributes, else those of the group around it
+    function look(el, up) {
+      const css = (el.getAttribute('class') || '').split(/\s+/).map((c) => classes.get(c) || '').join(';') + ';' + (el.getAttribute('style') || '');
+      const get = (k) => { const m = css.match(new RegExp('(?:^|[;\\s])' + k + '\\s*:\\s*([^;!]+)', 'gi')); return m ? m[m.length - 1].replace(/^[^:]*:/, '') : el.getAttribute(k); };
+      const c = get('color'), now = { stroke: up.stroke, fill: up.fill, color: up.color, layer: up.layer };
+      if (c) now.color = colorOf(c, up.color) || up.color;
+      for (const k of ['stroke', 'fill']) { const v = get(k); if (v && v !== 'inherit') { const q = colorOf(v, now.color); if (q !== null) now[k] = q; } }
+      if (el.getAttribute('inkscape:groupmode') === 'layer') now.layer = el.getAttribute('inkscape:label') || el.getAttribute('id') || '';
+      return now;
+    }
+    function walk(el, m, depth, up) {
       if (depth > 30) return;
       for (const ch of el.children) {
         const tag = ch.localName;
@@ -253,13 +289,14 @@
         if (ch.getAttribute('clip-path') || ch.getAttribute('mask')) report.notes.clipped++;
         if (!GEOM.has(tag) && !['g', 'a', 'switch', 'svg', 'use'].includes(tag)) { bump(report.skipped, tag); continue; } // text, image, foreignObject, ...
         bump(report.entities, tag);
+        const now = look(ch, up);
         let cm = M.mul(m, parseTransform(ch.getAttribute('transform')));
-        if (tag === 'g' || tag === 'a' || tag === 'switch') walk(ch, cm, depth + 1);
+        if (tag === 'g' || tag === 'a' || tag === 'switch') walk(ch, cm, depth + 1, now);
         else if (tag === 'svg') {
           cm = M.mul(cm, M.translate(attr(ch, 'x', 0), attr(ch, 'y', 0)));
           const w = parseLength(ch.getAttribute('width')), h = parseLength(ch.getAttribute('height'));
           cm = M.mul(cm, viewBoxMatrix(ch, w && w.u !== '%' ? w.v : null, h && h.u !== '%' ? h.v : null));
-          walk(ch, cm, depth + 1);
+          walk(ch, cm, depth + 1, now);
         } else if (tag === 'use') {
           const href = (ch.getAttribute('href') || ch.getAttributeNS('http://www.w3.org/1999/xlink', 'href') || '').replace(/^#/, '');
           const ref = byId[href];
@@ -267,16 +304,16 @@
           cm = M.mul(cm, M.translate(attr(ch, 'x', 0), attr(ch, 'y', 0)));
           if (ref.localName === 'symbol' || ref.localName === 'g' || ref.localName === 'svg') {
             const vbm = ref.localName === 'g' ? parseTransform(ref.getAttribute('transform')) : viewBoxMatrix(ref, null, null);
-            walk(ref, M.mul(cm, vbm), depth + 1);
+            walk(ref, M.mul(cm, vbm), depth + 1, look(ref, now));
           } else {
             const fake = { children: [ref] };
-            walk(fake, cm, depth + 1);
+            walk(fake, cm, depth + 1, now);
           }
         } else {
           const s = M.scaleFactor(cm);
           for (const c of shapeContours(ch, tol / s)) {
             const pts = c.pts.map((p) => M.apply(cm, p));
-            const o = { pts, closed: c.closed, src: tag };
+            const o = { pts, closed: c.closed, src: tag, in: now.layer, ink: now.stroke || now.fill };
             // the exact curves (arcs, Béziers), for an export that writes the original geometry
             if (Curves && c.curve && Curves.hasCurves(c.curve)) o.curve = Curves.transform(c.curve, cm);
             out.push(o);
@@ -284,7 +321,13 @@
         }
       }
     }
-    walk(svg, rootM, 0);
+    walk(svg, rootM, 0, look(svg, { stroke: '', fill: '', color: '#000000', layer: '' }));
+    const inks = new Set(out.map((c) => c.ink)), layers = new Set(out.map((c) => c.in));
+    for (const c of out) {
+      const name = [layers.size > 1 ? c.in : '', inks.size > 1 && inks.size <= MAX_COLORS ? c.ink : ''].filter(Boolean).join(' ');
+      if (name) c.layer = name;
+      delete c.in; delete c.ink;
+    }
     const unitSource = (W && W.u && W.u !== 'px' && W.u !== '%' && UNIT_MM[W.u] != null) || (H && H.u && H.u !== 'px' && H.u !== '%' && UNIT_MM[H.u] != null) ? 'absolute' : 'unitless';
     return { contours: out, format: 'svg', unitSource, userUnitMM: M.scaleFactor(rootM), report };
   }

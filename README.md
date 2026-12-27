@@ -82,6 +82,9 @@ Step 1 has three quick examples (**Load example**, **Chair (DXF)**, **Puzzle**) 
 | **Slanted plates** (`showcase-slanted.svg`) | 24 plates, bars, parallelograms and brackets drawn at 12–38°; one 1000 × 620 sheet | *Align part edges to the rotation steps* and *Turn parts to match edges of placed parts* | Off: the parts stay slanted and some are left over. On: they straighten and all fit. |
 | **Chair legs** (`showcase-chair-legs.svg`) | 16 sabre legs and arm rests (left-hand parts only); one 1000 × 700 sheet | *Allow mirrored parts* | Each part locks into its mirror image (turned end over end), which neither a copy nor a 180° turn can do. |
 | **Leftover sheets** (`showcase-leftovers.svg`) | 78 brackets, rings, gussets, bars and knobs; an L, a U with uneven legs, a round sheet, one with a no-cut zone in the middle, and full 1200 × 800 plates | *Sheets of any shape* | All sheets are packed at once: parts move from one sheet to another, whatever their shapes |
+| **The first Meccano crane** (`hornby-crane.svg`) | 70 flat parts for two cranes from Frank Hornby's patent of 1901 (US 810,148, expired; not affiliated with the brand): strips, discs, angle pieces drawn flat; 400 × 300 sheets | *Part spacing* | Long strips in rows, the small parts fill what is left |
+| **Meccano parts with rounded ends** (`meccano-rounded.svg`) | 112 parts, 16 kinds: rounded and curved strips, triangles, gussets, discs, a ring. Strips, bracket and sector plate after Hornby's patent of 1913 (US 1,079,245, expired); the rest drawn by us with the sizes of later parts lists, hole patterns not exact; not affiliated with the brand; 400 × 300 sheets | *Part spacing* | Parts inside the ring, curved strips against each other |
+| **Rod toy connectors** (`toy-connectors.svg`) | 92 connectors of a rod-and-connector toy (K'NEX style, drawn after the figures of the expired US patent 5,350,331; not affiliated with the brand) on 300 × 200 sheets | *Part spacing* | The arms of one part fit in the sockets of another |
 | **Jigsaw coasters** (`showcase-jigsaw-coasters.svg`) | 40 puzzle-piece coasters: knobs on every edge or sockets in every edge; one 870 × 570 sheet | *Prefer snug fits* | On: the pieces lock together in a checkerboard. Off: knobs meet knobs and pieces are left over. |
 
 ## How to use it: four steps
@@ -111,6 +114,7 @@ The bar at the top shows four steps: **Parts → Sheets → Nest → Export**. E
   - A pocket drawn on its own DXF layer that runs out over the edge of a part stays with that part.
   - Enter confirms, Esc cancels. The **Preview / options** button on the file in step 1 reopens it at any time.
 
+- **Colours in an SVG** count as layers: a file with red and green lines asks what each colour is (cut, work on the part, information, leave out). Inkscape layers work the same way. The SVG and DXF exports keep the colours.
 - **Layers**: for every layer of a DXF you say what its lines are: part outline and holes, work on the part (pocket, drilling, engraving), information only, or leave out. The app fills in a guess from the layer name. A pocket that sticks out over the edge of a part takes part in the spacing, and a pocket or drill hole is never used as a hole to nest in. Information does not count.
 - **Sheets and spacing per job**: importing several files at once, each job gets its own sheets, spacing, sheet edge and rotations in the same window.
 
@@ -156,6 +160,9 @@ The bar at the top shows four steps: **Parts → Sheets → Nest → Export**. E
 - **📦 Debug package** (Advanced): downloads one .zip with the parts, settings, sheets, the current result, a screenshot and the progress graph. To get back to exactly that situation, drop the .zip on the app (or open it with Open files), or put it in the app's `debug/` folder and open `index.html?package=debug/<name>.zip` (for example `http://127.0.0.1:5500/index.html?package=debug/nest-debug-20261213-124953.zip`). The parts, quantities, settings, sheets and the stored result are restored (Undo brings the old list back); press Start to nest again from there.
 - **Live view** with generation, layouts tried, parts placed, sheets used and material use.
 - **🎡 Tumble sort** (just for fun): the sheet spins like a fortune wheel and parts drop in one by one under 2D physics. ← → turn the wheel, Space toggles auto-spin, P pauses (the parts settle and freeze), Esc cancels. Parts that fall out are dropped again. The result is checked for overlaps and becomes a normal layout. Not an efficient nest.
+
+### Lock parts in place
+- Pause, click a part and choose **Lock here**, or **Lock whole sheet**. Locked parts keep their exact place; **Resume** nests the other parts around them. Click a locked part to unlock it. The export can leave the locked parts out, for a sheet that is partly cut already.
 
 ### Cut lines and remnants
 - **Remnant cut**: a straight or stepped line separating the used part of the sheet from the remnant; it steers around the no-cut zones it would cross. **Save remnant as sheet** adds the offcut as a shape sheet.

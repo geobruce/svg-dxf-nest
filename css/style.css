@@ -428,6 +428,7 @@ main { flex: 1; position: relative; overflow: hidden; container: stage / inline-
 .hand-bar { position: absolute; left: 50%; bottom: 66px; transform: translateX(-50%); z-index: 5; display: flex; align-items: center; gap: 8px; padding: 7px 10px; border-radius: 10px; background: var(--panel); border: 1px solid var(--line); box-shadow: 0 3px 14px rgba(0,0,0,.18); font-size: 13px; white-space: nowrap; max-width: calc(100% - 16px); }
 .hand-tip[hidden], .hand-bar[hidden] { display: none; }
 .hand-bar button.on { background: var(--accent); color: #fff; }
+@media (max-width: 700px) { .hand-bar { flex-wrap: wrap; justify-content: center; white-space: normal; width: max-content; max-width: calc(100% - 16px); } .hand-bar button { white-space: nowrap; } }
 
 /* which cutter fits (js/cutter-check.js) */
 .cutter { margin-top: 10px; border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; font-size: 13px; }
@@ -441,3 +442,9 @@ main { flex: 1; position: relative; overflow: hidden; container: stage / inline-
 
 .sheet-dims input[type=number] { appearance: textfield; -moz-appearance: textfield; }
 .sheet-dims input[type=number]::-webkit-inner-spin-button { display: none; }
+.part-locked { filter: saturate(.35) brightness(.93); }
+.lock-mark { fill: #1f2933; fill-rule: evenodd; pointer-events: none; }
+.can-pick .part-locked { cursor: pointer; }
+.io-ink { display: inline-block; width: 12px; height: 12px; margin-right: 6px; border-radius: 3px; border: 1px solid rgba(0,0,0,.35); vertical-align: -1px; }
+.io-jobname { display: flex; flex-direction: column; gap: 3px; width: 100%; font-size: 12.5px; font-weight: 650; }
+.io-jobname input { width: 100%; box-sizing: border-box; padding: 8px 10px; font: inherit; font-size: 15px; font-weight: 600; background: #fff; color: var(--text); border: 1px solid var(--line); border-radius: 8px; }

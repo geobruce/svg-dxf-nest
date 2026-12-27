@@ -15,7 +15,7 @@
     spacing: 10, margin: 20, rotations: 4, freeRotation: false, placement: 'auto', trueShape: true, partInPart: true, allRotations: false,
     workers: Allocator.defaultWorkers(cores, navigator.deviceMemory, matchMedia('(pointer: coarse)').matches), population: 10, mutation: 10, tolerance: 0.3, svgUnits: '0.2645833333',
     merge: true, live: true, fillAngles: true, snug: false, sets: true, sepHoles: false, sepSmartSwap: false, sepFine: false, sepSets: false, sepGoal: false, geometrySeed: false, globalRepair: false, progressive: false, clipper2: false, shareNfp: false, persistentRepair: false, sheetFill: true, debugMode: false, fillHoles: true, preRotate: true, seedDrawn: false, patterns: true, sparrow: true, largestFirst: false, edgeAlign: true, edgeMatch: false, allowMirror: false,
-    cutMode: 'off', cutGap: 2, skelGrid: 0, skelMax: 0, skelGap: 1, skelThin: false, thinTarget: 150, exportKeepouts: false, exportCuts: true, exportTexts: true, exportLabels: true,
+    cutMode: 'off', cutGap: 2, skelGrid: 0, skelMax: 0, skelGap: 1, skelThin: false, thinTarget: 150, exportKeepouts: false, exportCuts: true, exportTexts: true, exportLabels: true, exportLocked: true,
     units: 'mm', exportInches: false,
     offcutMin: 250, // both sides of a leftover must be at least this long to count as an offcut
     keepoutGap: null, // clearance between parts and no-cut zones; null = auto: max(part spacing, edge margin)
@@ -34,6 +34,7 @@
   const koModeOf = (h) => (KO_MODES.includes(h.koMode) ? h.koMode : (h.keepouts && h.keepouts.length ? 'manual' : 'none'));
   const FIRST_SHEET = { id: 'r1', w: 1000, h: 500, qty: 1, grain: null, koMode: 'none' };
   let rectSheets = [Object.assign({}, FIRST_SHEET)];
+  let locks = []; // parts locked in place (js/locks.js)
   // guided steps (session only)
   let clearancesOk = false, exportedOnce = false;
   let nextId = 1;
@@ -50,7 +51,7 @@
 
   // ---------- settings UI ----------
   const CUT_FIELDS = ['cutMode', 'cutGap', 'skelGrid', 'skelMax', 'skelGap', 'skelThin', 'thinTarget'];
-  const OUTPUT_FIELDS = ['exportKeepouts', 'exportCuts', 'exportInches', 'exportTexts', 'exportLabels'];
+  const OUTPUT_FIELDS = ['exportKeepouts', 'exportCuts', 'exportInches', 'exportTexts', 'exportLabels', 'exportLocked'];
   // length settings are stored in mm; the value is the input step in mm
   const LEN_FIELDS = { spacing: 0.1, margin: 0.1, keepoutGap: 0.1, offcutMin: 10, tolerance: 0.05, cutGap: 0.5, skelGrid: 5, skelMax: 5, skelGap: 0.5, thinTarget: 5 };
   const OPTIONAL_LEN = ['keepoutGap']; // blank = automatic
@@ -141,6 +142,7 @@
     const zip = files.find(isZipFile); // a debug package: reopen the situation instead of importing a drawing
     if (zip) { await openDebugPackage(zip); files = files.filter((f) => f !== zip); if (!files.length) return; }
     let added = 0, msgs = [];
+    const first = !items.length && !activeJob.name; // (the first shapes of a job without a name)
     const before = new Set(items.map((x) => x.id)), hadResult = !!(best || run || paused);
     const flagged = []; // sources with errors or warnings from the geometry check
     const srcs = [], timed = []; // timed: quantities read from file names
@@ -150,7 +152,8 @@
         const n = importText(file.name, text);
         added += n.parts;
         if (n.dropped) msgs.push(T('toast.openLines', { n: n.dropped, file: file.name }));
-        if (!n.parts) msgs.push(T('toast.noShapes', { file: file.name }));
+        const solids = n.src && n.src.raw.report && n.src.raw.report.skipped || {};
+        if (!n.parts) msgs.push(T(['3DSOLID', 'BODY', 'REGION', 'SURFACE', 'MESH'].some((k) => solids[k]) ? 'toast.solids' : 'toast.noShapes', { file: file.name }));
         if (n.src) srcs.push(n.src);
         if (n.times) timed.push(n.times);
         if (n.src && ImportPanel.status(n.src).problems) flagged.push(n.src);
@@ -159,6 +162,7 @@
         msgs.push(T('toast.readFail', { file: file.name, msg: e.message }));
       }
     }
+    if (first && srcs.length === 1) activeJob.name = baseName(srcs[0].name).slice(0, 60); // one file: the job is called after it
     if (hadResult) for (const it of items) if (!before.has(it.id)) it.fresh = true;
     renderLists();
     if (srcs.length || added) commit(files.length === 1 ? HL('hist.import1', { name: files[0].name }) : HL('hist.importN', { n: files.length }));
@@ -232,8 +236,9 @@
   }
   // preview of the file with the questions that apply (sheet outline, shapes inside holes, texts)
   function askOptions(src, done) {
-    ImportOptions.open(optionsInfo(src), (ans) => {
+    ImportOptions.open(Object.assign(optionsInfo(src), { job: jobName(activeJob) }), (ans, name) => {
       if (!sources.has(src.id)) { if (done) done(); return; }
+      if (ans && name && name !== jobName(activeJob)) renameJob(activeJob, name);
       if (ans) src.optsAsked = true;
       if (ans && !sameOpts(ans, src.opts)) {
         src.opts = newOpts(ans, src.opts);
@@ -256,7 +261,7 @@
     const sheetOf = (s) => { const n = s.nestInfo; if (!n || !n.single || !n.outer || !n.outer.rect) return null; const r = interpret(s.raw, Object.assign({}, s.opts, { outerAsSheet: true })).sheet; return r ? [r.w, r.h].map(Math.round).sort((a, b) => a - b).join('x') : null; };
     const size = sheetOf(srcs[0]), allSheets = !!size && srcs.every((s) => sheetOf(s) === size);
     ImportOptions.openMany({
-      splits, split: splits[0].id,
+      splits, split: splits[0].id, job: jobName(activeJob),
       sheets: rectSheets.filter((x) => !x.shape).map((x) => Object.assign({ w: x.w, h: x.h, qty: x.qty }, x.inf ? { inf: true } : {})), untouched: rectSheets.length === 1 && rectSheets[0].id === 'r1' && jeq(rectSheets[0], FIRST_SHEET),
       settings: { spacing: +settings.spacing || 0, margin: +settings.margin || 0, rotations: settings.rotations | 0 },
       files: srcs.map((src) => Object.assign(optionsInfo(src, allSheets), {
@@ -874,7 +879,6 @@
     for (const [id, list] of bySrc) card(sources.get(id).name, list, sources.get(id));
     for (const [name, list] of loose) card(name, list, null);
     $('btnSplitJobs').hidden = bySrc.size + loose.size < 2;
-    $('btnNewJob').hidden = jobs.length > 1; $('btnNewJob').disabled = !items.length;
   }
 
   // compact list next to the nest view: what is placed
@@ -1465,6 +1469,7 @@
       const order = sheetOrder(), many = (h) => (h.inf ? 'inf' : h.qty);
       const shapes = items.filter((x) => x.isSheet && x.qty > 0).map((it) => [order.indexOf(it), it.id, many(it), it.area, it.w, it.h, it.grain == null ? null : it.grain, keepoutRings(it)]);
       const rects = rectSheets.filter((r) => r.qty > 0 && r.w > 0 && r.h > 0).map((r) => [order.indexOf(r), r.w, r.h, many(r), r.grain == null ? null : r.grain, keepoutRings(r)].concat(r.shape ? [r.shape.rings] : []));
+      if (locks.length) parts.push(['locks', locks]);
       return JSON.stringify([parts, shapes, rects, jobCfg()]);
     } catch (e) { return 'unknown ' + Math.random(); }
   }
@@ -1475,8 +1480,15 @@
     // in the order of the list: an outline drawn in an imported file comes first (the drawing was made for it), see sheetOrder
     const nParts = partItems.reduce((n, x) => n + x.qty, 0), partArea = partItems.reduce((n, x) => n + x.qty * x.area, 0);
     const many = (h, area) => (h.inf ? Math.min(nParts, Math.max(40, Math.ceil(4 * partArea / Math.max(1, area))), 400) || 1 : h.qty); // unlimited: more than any layout takes
+    // a sheet with locked parts is a kind of its own, used before the other sheets of its entry
+    const plan = lockPlan(partItems);
+    const addDef = (h, d) => {
+      const l = plan.on.get(h.id) || [];
+      for (const [n, parts] of l) sheetDefs.push(Object.assign({}, d, { qty: 1, holder: h.id, n, locked: parts }));
+      if (d.qty > l.length) sheetDefs.push(Object.assign(d, { qty: d.qty - l.length, holder: h.id }));
+    };
     for (const h of sheetOrder()) {
-      if (h.isSheet) { const it = h; if (it.qty > 0) sheetDefs.push({ name: it.name, rings: [it.outer].concat(it.holes), w: it.w, h: it.h, qty: many(it, it.area), area: it.area, grain: grainOf(it.grain), keepouts: keepoutRings(it), ignored: ignoredRings(it), texts: it.texts || null }); } else { const r = h; if (r.qty > 0 && r.w > 0 && r.h > 0) sheetDefs.push({ name: r.shape ? sheetTitle(r) : 'Plain sheet', rings: sheetRings(r), w: r.w, h: r.h, qty: many(r, sheetArea(r)), area: sheetArea(r), grain: grainOf(r.grain), keepouts: keepoutRings(r), ignored: ignoredRings(r) }); }
+      if (h.isSheet) { const it = h; if (it.qty > 0) addDef(h, { name: it.name, rings: [it.outer].concat(it.holes), w: it.w, h: it.h, qty: many(it, it.area), area: it.area, grain: grainOf(it.grain), keepouts: keepoutRings(it), ignored: ignoredRings(it), texts: it.texts || null }); } else { const r = h; if (r.qty > 0 && r.w > 0 && r.h > 0) addDef(h, { name: r.shape ? sheetTitle(r) : 'Plain sheet', rings: sheetRings(r), w: r.w, h: r.h, qty: many(r, sheetArea(r)), area: sheetArea(r), grain: grainOf(r.grain), keepouts: keepoutRings(r), ignored: ignoredRings(r) }); }
     }
     if (!partItems.length) throw new Error(T('err.noParts'));
     if (!sheetDefs.length) throw new Error(T('err.noSheets'));
@@ -1487,7 +1499,15 @@
     // holes in which no part fits only cost time: the engine gets those parts without them
     const outlines = Shapes.usefulHoles(partItems.map(Shapes.cutOutline), cfg.spacing, Math.max(...sheetDefs.map((s) => s.area)));
     const types = partItems.map((it, i) => { const t = { rings: outlines[i], area: it.area }; const o = jobOrient(it, opts && opts.noFit); if (o) t.orient = o; if (it.noFill) t.noFill = true; return t; });
-    const sheets = sheetDefs.map((s) => { const o = { rings: s.rings, area: s.area, bbW: s.w, bbH: s.h }; if (s.grain != null) o.grain = s.grain; if (s.keepouts.length) o.keepouts = s.keepouts; return o; });
+    if (plan.n) {
+      const zoneGap = cfg.keepoutGap, turned = new Map(partItems.map((it, t) => [it.id, t]));
+      for (const s of sheetDefs) {
+        const l = (s.locked || []).map((p) => Object.assign({ t: turned.get(p.item) }, p)), z = Locks.sheetZones(s.keepouts, l.map((p) => Locks.place(outlines[p.t], p)), cfg.spacing, zoneGap);
+        cfg.keepoutGap = z.gap; s.zones = z.keepouts;
+        if (l.length) { s.locked = l; s.lockedBox = Locks.box(l.map((p) => Locks.place([partItems[p.t].outer], p)[0])); }
+      }
+    }
+    const sheets = sheetDefs.map((s) => { const o = { rings: s.rings, area: s.area, bbW: s.w, bbH: s.h }; if (s.grain != null) o.grain = s.grain; const ko = s.zones || s.keepouts; if (ko.length) o.keepouts = ko; return o; });
     const queue = [];
     sheetDefs.forEach((s, i) => { for (let k = 0; k < s.qty; k++) queue.push(i); });
     const instances = [];
@@ -1497,12 +1517,14 @@
       // duplicates left out)
       const nOri = GA.orientationCount(types[t].orient || null, cfg.rotations, types[t].rings, cfg.edgeAlign, GA.symmetryOpts(cfg));
       const nBase = GA.baseCount(types[t].rings, types[t].orient || null, cfg.rotations, cfg.edgeAlign, GA.symmetryOpts(cfg));
-      for (let k = 0; k < it.qty; k++) instances.push({ id: id++, t, area: it.area, nOri, nBase });
+      for (let k = plan.count.get(it.id) || 0; k < it.qty; k++) instances.push({ id: id++, t, area: it.area, nOri, nBase });
     });
+    const free = id;
+    if (plan.n) for (const s of sheetDefs) if (s.locked) s.locked = s.locked.map((p) => ({ id: id++, t: p.t, angle: p.angle, flip: p.flip, r: 0, x: p.xi / 1000, y: p.yi / 1000, xi: p.xi, yi: p.yi, locked: true }));
     // the layout as drawn (setting seedDrawn): per file, every copy whose drawn place is known (copies
     // beyond the drawn ones, after raising the quantity, are nested as usual); see data.seeds in nest-core.js
     const seeds = [];
-    if (cfg.seedDrawn) {
+    if (cfg.seedDrawn && !plan.n) {
       const bySrc = new Map();
       let i0 = 0;
       partItems.forEach((it, t) => {
@@ -1525,8 +1547,57 @@
     // copies per part type: the engine needs them to look for patterns (a pattern repeats a part at least 4 times)
     const counts = new Array(types.length).fill(0);
     for (const i of instances) counts[i.t]++;
-    return { types, sheets, queue, instances, lookup, cfg, partItems, sheetDefs, seeds, counts };
+    return { types, sheets, queue, instances, lookup, cfg, partItems, sheetDefs, seeds, counts, free, total: id };
   }
+  /* The locks that count: {on: Map(sheet entry -> [[n, locks]]), count: Map(part -> locked copies), n}. Left out: of a part or sheet that is
+   * gone, more copies than there are, outside a sheet that became smaller. */
+  function lockPlan(partItems) {
+    const on = new Map(), count = new Map(), parts = new Map(partItems.map((it) => [it.id, it])), holders = new Map(sheetOrder().map((h) => [h.id, h]));
+    let n = 0;
+    for (const l of locks) {
+      const it = parts.get(l.item), h = holders.get(l.holder), c = count.get(l.item) || 0;
+      if (!it || !h || c >= it.qty) continue;
+      const b = Locks.box(Locks.place([it.outer], l));
+      if (b.x0 < -0.1 || b.y0 < -0.1 || b.x1 > h.w + 0.1 || b.y1 > h.h + 0.1) continue;
+      if (!on.has(l.holder)) on.set(l.holder, []);
+      const g = on.get(l.holder);
+      let e = g.find((x) => x[0] === l.n);
+      if (!e) { if (!h.inf && g.length >= h.qty) continue; g.push((e = [l.n, []])); }
+      e[1].push(l); count.set(l.item, c + 1); n++;
+    }
+    return { on, count, n };
+  }
+  /* Lock and unlock parts of the layout on screen: pick(placement, sheet number) says which ones are locked from now on. The layout stays;
+   * the engine checks it for the new job, and the search goes on from it. */
+  let relocking = null;
+  function relock(pick, label) {
+    if (run || !best || relocking) return;
+    const was = best, before = locks, sig0 = jobSig(), good = (paused && paused.sig === sig0) || was.goOn === sig0;
+    locks = Locks.from(was.layout, was.job, pick);
+    let job = null, to = null;
+    try { job = buildJob(); to = Locks.carry(was.layout, was.job, job, pick); } catch (e) { console.error(e); }
+    const mine = locks, sig = jobSig();
+    const end = (layout) => {
+      if (relocking) relocking.terminate();
+      relocking = null;
+      if (locks !== mine || best !== was || run || sig !== jobSig()) { if (locks === mine) locks = before; return; }
+      if (!layout) { locks = before; toast(T('lock.fail')); return; }
+      layout.by = was.layout.by;
+      if (good) was.goOn = sig0;
+      paused = null; hideRestart();
+      showBest({ layout, lookup: job.lookup, job, goOn: sig }, true);
+      commit(label, null, null, { before: was, after: best });
+      setRunUI(); updateSteps();
+    };
+    if (!to) { end(null); return; }
+    if (!job.free) { end({ sheets: [], unplaced: [], unplacedItems: [], fitness: 0, broken: 0 }); return; }
+    const w = relocking = new Worker('js/nest-worker.js');
+    w.onerror = (e) => { console.error(e); end(null); };
+    w.onmessage = ({ data }) => { if (data.type === 'validated') end(data.result); else if (data.type === 'error') end(null); };
+    w.postMessage({ type: 'validateStart', data: { types: job.types, sheets: job.sheets, cfg: job.cfg, counts: job.counts }, queue: job.queue, layout: to, keep: true });
+  }
+  // the layout on screen was changed by a lock (no paused search belongs to it any more): Resume starts a search from it
+  const canGoOn = () => !run && !paused && !!best && !!best.goOn && best.goOn === jobSig();
 
   // Every search worker owns geometry caches. Detailed outlines can exhaust
   // a renderer well before a high-core-count machine runs out of CPU.
@@ -1559,6 +1630,8 @@
     closeEditor();
     let job;
     try { job = checkedJob || buildJob(); } catch (e) { toast(e.message); return; }
+    if (!job.free) { toast(T('lock.all')); return; }
+    if (!initial && !checkedJob && canGoOn()) { initial = Locks.bare(best.layout, best.job); job = best.job; if (!initial.sheets.length) initial = null; }
     abortRun();
     cancelDistribute();
     profStart();
@@ -1637,7 +1710,7 @@
     for (const si of job.queue.slice(0, 12)) sheets.push({ si, placements: [], bbMM: { minX: 0, minY: 0, maxX: 0, maxY: 0 } });
     const layout = { sheets, unplaced: job.instances.map((i) => i.id), groups: groups || [], start: true };
     run.startLayout = layout;
-    drawLayout(layout, job.lookup, true);
+    drawLayout(Locks.full(layout, job), job.lookup, true);
   }
   // a new best while the start view is still held: drawn once the hold is over
   function drawWhenStarted(layout, lookup) {
@@ -1761,9 +1834,9 @@
   // the same, so the GA population (part order + orientations) is still valid and only has to be evaluated again.
   const sigWork = (sig) => { try { const a = JSON.parse(sig); return JSON.stringify([a[0], a[3]]); } catch (e) { return null; } };
   const sameWork = (a, b) => a === b || (sigWork(a) != null && sigWork(a) === sigWork(b));
-  const canResume = () => !run && !!paused && sameWork(paused.sig, jobSig());
+  const canResume = () => !run && (paused ? sameWork(paused.sig, jobSig()) : canGoOn());
   // the parts list alone (shape, quantity, per-part orientation), without anything that follows the settings
-  const partsSig = () => { try { return JSON.stringify(items.filter((x) => !x.isSheet && x.qty > 0).map((it) => [it.id, it.qty, it.area, it.w, it.h, it.outer.length, it.holes.length, workSig(it), normOrient(it), !!it.noFill])); } catch (e) { return null; } };
+  const partsSig = () => { try { return JSON.stringify(items.filter((x) => !x.isSheet && x.qty > 0).map((it) => [it.id, it.qty, it.area, it.w, it.h, it.outer.length, it.holes.length, workSig(it), normOrient(it), !!it.noFill]).concat(locks.length ? [locks] : [])); } catch (e) { return null; } };
   // move a running or paused search onto the current sheets; false when that is not possible
   function rebaseSheets(r) {
     let job;
@@ -1830,7 +1903,8 @@
     if (!run) toast(paused ?T('toast.sheetAddedPaused', { size }) : T('toast.sheetAdded', { size }));
   }
   function resume() {
-    if (run || !paused) return;
+    if (run) return;
+    if (!paused) { if (canGoOn()) start(); return; }
     hideRestart();
     if (!canResume()) { start(); return; }
     closeEditor();
@@ -1857,7 +1931,7 @@
   function newRun() {
     if (run) return;
     if (best && !window.confirm(T('confirm.newRun'))) return;
-    paused = null;
+    paused = null; if (best) best.goOn = null;
     start();
   }
 
@@ -1936,7 +2010,7 @@
     if (!best || best.job !== r.job || r.partsSig !== partsSig()) return;
     let job;
     try { job = buildJob(); } catch (e) { toast(e.message); return; }
-    const sig = jobSig(), original = best.layout;
+    const sig = jobSig(), original = best.layout, start0 = Locks.bare(best.layout, best.job);
     const w = restartCheck = new Worker('js/nest-worker.js');
     $('btnRestartHere').disabled = true;
     const finish = layout => {
@@ -1952,7 +2026,7 @@
       if (data.type === 'error') finish(null);
     };
     const { types, sheets, cfg, counts, queue } = job;
-    w.postMessage({ type: 'validateStart', data: { types, sheets, cfg, counts }, queue, layout: original });
+    w.postMessage({ type: 'validateStart', data: { types, sheets, cfg, counts }, queue, layout: start0 });
   });
   $('btnRestartGo').addEventListener('click', () => { hideRestart(); paused = null; start(); });
   $('btnRestartKeep').addEventListener('click', hideRestart);
@@ -2066,7 +2140,7 @@
       if (best !== target) return; // a new run or clear happened meanwhile
       const d = m.result.distributed;
       if (!d.holes) { toast(T('toast.distNone')); setStatus(() => T('status.best', { s: summary(best.layout) })); return; }
-      best.layout = m.result;
+      best.layout = Locks.full(m.result, best.job); best.search = null;
       computeCuts(best);
       drawLayout(best.layout, best.lookup, false, true);
       updateCutInfo();
@@ -2076,7 +2150,7 @@
     w.onerror = (e) => { console.error(e); w.terminate(); distWorker = null; updateDistribute(); toast(T('toast.distFail', { msg: e.message || T('toast.seeConsole') })); };
     const j = target.job;
     w.postMessage({ type: 'init', data: { types: j.types, sheets: j.sheets, cfg: j.cfg } });
-    w.postMessage({ type: 'distribute', layout: target.layout });
+    w.postMessage({ type: 'distribute', layout: Locks.bare(target.layout, j) });
   }
 
   // ask the first worker of the run for the pattern candidates (start, and Resume when a pause came before the answer:
@@ -2114,7 +2188,7 @@
     }
     // search stalled on several sheets: compact the best again (ruin and recreate is random, a new try can succeed)
     if (!run.compactQueue && !run.compacting && best && !best.stale && best.job === run.job && best.layout.sheets.length > 1 && performance.now() - run.quietAt > 8000) {
-      run.compactQueue = best.layout; run.quietAt = performance.now();
+      run.compactQueue = bareBest(); run.quietAt = performance.now();
     }
     // adaptive threads: how many more the search may use (the others are for overlap and separate and for sparrow)
     let room = run.alloc ? (run.targets.search | 0) - run.workers.filter((x) => x.busy && !x.sep && !x.fill).length : Infinity;
@@ -2213,7 +2287,7 @@
       return;
     }
     if (m.type === 'partial') {
-      if (!best && performance.now() >= (run.startUntil || 0)) drawLayout(m.layout, run.job.lookup, true);
+      if (!best && performance.now() >= (run.startUntil || 0)) drawLayout(Locks.full(m.layout, run.job), run.job.lookup, true);
       return;
     }
     if (m.type === 'pairBest') {
@@ -2324,7 +2398,7 @@
     return {
       threads,
       seed: (r.job.cfg.seed | 0) + 64 * round,
-      best: () => (run === r && sparrowCanStart() ? { layout: best.layout } : null),
+      best: () => (run === r && sparrowCanStart() ? { layout: bareBest() } : null),
       offer: (layout) => offerBest(layout),
       post: (w, m) => w.postMessage(m),
       pump: () => pump(),
@@ -2343,7 +2417,7 @@
     if (!r.strategyHistory) r.strategyHistory = new Map();
     return {
       strategyHistory: r.strategyHistory,
-      best: () => (run === r && sparrowCanStart() ? { layout: best.layout } : null),
+      best: () => (run === r && sparrowCanStart() ? { layout: bareBest() } : null),
       offer: (layout) => offerBest(layout),
       post: (w, m) => w.postMessage(m),
       pump: () => pump(),
@@ -2377,16 +2451,17 @@
     try { if (!SparrowBridge.modeOf(job).mode) return 0; } catch (e) { return 0; }
     return SparrowBridge.threadSplit(total).sparrow;
   }
+  const bareBest = () => best.search || (best.search = Locks.bare(best.layout, best.job)); // (without the locked parts; always the same object for the same layout)
   const sparrowCanStart = () => !!best && !best.stale && best.job === run.job;
   function sparrowHooks() {
     const r = run;
     return {
-      best: () => (run === r && sparrowCanStart() ? { layout: best.layout } : null),
+      best: () => (run === r && sparrowCanStart() ? { layout: bareBest() } : null),
       offer: (layout) => offerBest(layout),
       post: (w, m) => w.postMessage(m),
       pump: () => pump(),
       stop: (why, quiet) => stopSparrow(why, quiet),
-      compact: () => { if (sparrowCanStart() && best.layout.by === 'sparrow') run.compactQueue = best.layout; },
+      compact: () => { if (sparrowCanStart() && best.layout.by === 'sparrow') run.compactQueue = bareBest(); },
       seed: () => SparrowBridge.seedFor(run.spBase, run.spSeq++),
       trivial: () => run.ga.trivial,
       now: () => performance.now(),
@@ -2472,7 +2547,8 @@
       if (best && !best.stale && best.job === run.job) run.alloc.credit(layout.by === 'sparrow' || layout.by === 'separate' || layout.by === 'fill' ? layout.by : 'search', best.layout.fitness - layout.fitness, best.layout.fitness, now);
       else run.alloc.start(now, layout);
     }
-    best = { layout, lookup: run.job.lookup, job: run.job };
+    const search = layout; layout = Locks.full(layout, run.job);
+    best = { layout, lookup: run.job.lookup, job: run.job, search };
     run.quietAt = run.bestAt = performance.now();
     if (layout.by !== 'sparrow') run.otherAt = run.bestAt;
     if (layout.sheets.length !== run.leadSheets) { run.leadSheets = layout.sheets.length; run.lead = false; } // (another number of sheets: all techniques start again)
@@ -2491,7 +2567,7 @@
 
   function summary(layout, b) {
     b = b || best;
-    const total = b ? b.job.instances.length : 0;
+    const total = b ? b.job.total : 0;
     const placed = total - layout.unplaced.length;
     return T('summary', { placed, total, sheets: T('n.sheets', { n: layout.sheets.length }), util: utilisation(layout, b && b.lookup, b && b.job.cfg.placement) });
   }
@@ -2527,7 +2603,7 @@
   const runElapsed = (r) => (r === run ? (performance.now() - r.t0) / 1000 : (r.elapsed || 0) / 1000);
   function traceBest(layout) { // one point per new best layout
     if (!run || !run.trace) return;
-    const total = run.job.instances.length;
+    const total = run.job.total;
     const u = utilValue(layout, run.job.lookup, run.job.cfg.placement);
     if (u === null) return;
     run.trace.push({ t: runElapsed(run), gen: run.ga.generation + 1, util: u, sheets: layout.sheets.length, unplaced: layout.unplaced.length, total });
@@ -2682,7 +2758,7 @@
     $('stTime').textContent = fmtTime((performance.now() - run.t0) / 1000);
     updateNestCard();
     if (best) {
-      const total = run.job.instances.length;
+      const total = run.job.total;
       $('stPlaced').textContent = `${total - best.layout.unplaced.length}/${total}`;
       $('stSheets').textContent = best.layout.sheets.length;
       $('stUtil').textContent = utilisation(best.layout);
@@ -2953,6 +3029,30 @@
     offcutCache.set(layout, r);
     return r;
   }
+  // the padlock on a locked part: at the point of the part that is farthest from its edge (on a coarse grid)
+  const lockSpots = new WeakMap();
+  function lockMark(p, it, sh) {
+    let c = lockSpots.get(it.outer);
+    if (!c) {
+      const b = Locks.box([it.outer]), rings = [it.outer].concat(it.holes), N = 14;
+      c = { x: (b.x0 + b.x1) / 2, y: (b.y0 + b.y1) / 2, d: 0 };
+      for (let i = 0; i < N; i++) for (let j = 0; j < N; j++) {
+        const x = b.x0 + (b.x1 - b.x0) * (i + 0.5) / N, y = b.y0 + (b.y1 - b.y0) * (j + 0.5) / N;
+        let d = Infinity, inside = false;
+        for (const r of rings) for (let k = 0, m = r.length - 1; k < r.length; m = k++) {
+          const [x1, y1] = r[m], [x2, y2] = r[k], L = (x2 - x1) ** 2 + (y2 - y1) ** 2, t = L ? Math.max(0, Math.min(1, ((x - x1) * (x2 - x1) + (y - y1) * (y2 - y1)) / L)) : 0;
+          d = Math.min(d, Math.hypot(x - x1 - t * (x2 - x1), y - y1 - t * (y2 - y1)));
+          if ((y1 > y) !== (y2 > y) && x < (x2 - x1) * (y - y1) / (y2 - y1) + x1) inside = !inside;
+        }
+        if (inside && d > c.d) c = { x, y, d };
+      }
+      lockSpots.set(it.outer, c);
+    }
+    const q = Locks.place([[[c.x, c.y]]], p)[0][0], k = Math.min(c.d * 1.3 || sh.w * 0.02, sh.w * 0.035) / 16, m = document.createElementNS(SVGNS, 'path');
+    m.setAttribute('d', 'M-6 -1h12v9h-12zM-4 -1v-3a4 4 0 0 1 8 0v3h-2v-3a2 2 0 0 0 -4 0v3z');
+    m.setAttribute('transform', `translate(${q[0]} ${q[1]}) scale(${k})`); m.setAttribute('class', 'lock-mark');
+    return m;
+  }
   function drawLayout(layout, lookup, partial, keepView) {
     // the view is not on screen (parts screen): remember what to show, draw it when the nest screen opens
     if (screen === 'parts') { shownLayout = layout; shownLookup = lookup; viewFitted = false; return; }
@@ -3053,8 +3153,10 @@
         const u = document.createElementNS(SVGNS, 'use');
         u.setAttribute('href', (p.flip && usedM.has(p.t) ? '#ptm' : '#pt') + p.t);
         u.setAttribute('transform', `translate(${p.x} ${p.y}) rotate(${p.angle})${p.flip ? ' scale(-1 1)' : ''}`);
+        if (p.locked) u.setAttribute('class', 'part-locked');
         g.appendChild(u);
       }
+      for (const p of s.placements) if (p.locked) g.appendChild(lockMark(p, lookup.part(p.t), sh));
       scene.appendChild(g);
     });
     if (hand) hand.redraw();
@@ -3158,13 +3260,15 @@
     toWorld: (e) => { const r = $('view').getBoundingClientRect(); return { x: viewBox.x + ((e.clientX - r.left) / r.width) * viewBox.w, y: viewBox.y + ((e.clientY - r.top) / r.height) * viewBox.h }; },
     showTo: (bottom) => { if (viewBox.y + viewBox.h < bottom && shownLayout) { const o = sheetOffsets(shownLayout, shownLookup); if (viewBox.w > o.width) fit(o.width, bottom); } },
     apply: applyHand,
+    lock: (ids, on, name) => { const s = new Set(ids); relock((p) => (s.has(p.id) ? on : !!p.locked), on ? HL('hist.lock', { name }) : HL('hist.unlock', { name })); },
+    lockSheet: (k, on) => relock((p, i) => (i === k ? on : !!p.locked), on ? HL('hist.lockSheet', { sheet: k + 1 }) : HL('hist.unlockSheet', { sheet: k + 1 })),
   }) : null;
   // the layout made by hand is the best one from now on; a search that is resumed starts from it
   function applyHand(layout, i) {
     const before = best, worse = layout.fitness > before.layout.fitness + 1e-9;
     layout.by = undefined;
     if (paused && paused.run) paused.run.compactQueue = null; // (made from the layout before)
-    showBest({ layout, lookup: before.lookup, job: before.job }, true);
+    showBest({ layout, lookup: before.lookup, job: before.job, goOn: before.goOn }, true);
     commit(i.queued ? HL('hist.handQueue', { n: i.queued }) : HL('hist.hand', { name: i.name }), null, null, { before, after: best });
     const msg = [i.queued ? T('hand.doneQueue', { n: i.queued }) : T('hand.done', { name: i.name, sheet: i.sheet })];
     if (i.moved) msg.push(T('hand.moved', { n: i.moved }));
@@ -3189,7 +3293,7 @@
   }
   // export options: keepout outlines (layer KEEPOUT) and cut lines (layers CUT-REMNANT / CUT-SKELETON) are opt-in/opt-out in the Cut lines block
   function exportOpts(target) {
-    return { gap: GAP, keepouts: !!settings.exportKeepouts, overlays: settings.exportCuts && window.Cuts ? Cuts.overlays(ensureCuts(target)) : [], units: settings.exportInches ? 'in' : 'mm', texts: settings.exportTexts !== false, labels: settings.exportLabels !== false };
+    return { gap: GAP, keepouts: !!settings.exportKeepouts, overlays: settings.exportCuts && window.Cuts ? Cuts.overlays(ensureCuts(target)) : [], units: settings.exportInches ? 'in' : 'mm', texts: settings.exportTexts !== false, labels: settings.exportLabels !== false, locked: settings.exportLocked !== false };
   }
   $('btnSVG').addEventListener('click', () => { if (best) download('nested.svg', Exporter.toSVG(best.layout, best.lookup, exportOpts(best)), 'image/svg+xml'); });
   $('btnDXF').addEventListener('click', () => { if (best) download('nested.dxf', Exporter.toDXF(best.layout, best.lookup, exportOpts(best)), 'application/dxf'); });
@@ -3322,7 +3426,7 @@
     const left = best && best.layout.unplaced ? best.layout.unplaced.length : 0;
     const leftMsg = left ? T('s5.left', { n: left }) : '';
     // a paused search: Resume while nothing that affects the job changed, otherwise Start (a new search)
-    const pz = !run && paused ? (canResume() ? 'resume' : 'changed') : null;
+    const pz = !run && (paused || canGoOn()) ? (canResume() ? 'resume' : 'changed') : null;
     const pzMsg = T('s5.paused', { left: left ? T('s5.paused.left', { n: left }) : '' });
     S[5] = { done: !!best && (!left || exportedOnce) && pz !== 'changed', why,
       hint: run ? T('s5.running') : why ? why
@@ -3506,6 +3610,7 @@
       b.disabled = !!why;
       b.title = why || (canResume() ? T('btn.start.title.resume') : paused ? T('btn.start.title.changed') : T('btn.start.title'));
     }
+    $('exportLockedL').hidden = !best || !(best.job.total > best.job.free);
     for (const id of ['btnSVG', 'btnDXF', 'btnReport', 'btnSVG2', 'btnDXF2', 'btnReport2']) {
       const b = $(id);
       b.disabled = !best;
@@ -3532,7 +3637,7 @@
     const sum = $('nestSummary'), live = $('nestLive'), rev = $('reviewHint');
     $('nestProg').hidden = !run;
     if (best) {
-      const total = best.job.instances.length, left = (best.layout.unplaced || []).length;
+      const total = best.job.total, left = (best.layout.unplaced || []).length;
       sum.textContent = T('nest.sum', { placed: total - left, total, sheets: T('n.sheets', { n: best.layout.sheets.length }), util: utilisation(best.layout, best.lookup, best.job.cfg.placement) });
     } else sum.textContent = run ? T('nest.searching') : '';
     const rem = remnant();
@@ -3644,7 +3749,7 @@
   // ---------- jobs: named projects, each with its own parts, sheets, settings and results ----------
   // Exactly one job is open and lives in the usual globals (items, groups, sources, rectSheets, settings, runs, best, paused).
   // The others wait in job.live (the same objects, untouched) and job.snap (their frozen copy, for undo).
-  // With one job nothing of this shows, except "+ New job" under the files.
+  // The bar with the jobs and "+ New job" shows as soon as there are parts; nesting several jobs only with more than one.
   let jobSeq = 1;
   var jobs = [{ id: 1, n: 1, name: '', live: null, snap: null, runs, activeRun }]; // var: lists are drawn before this line runs
   var activeJob = jobs[0];
@@ -3666,7 +3771,7 @@
   function loadJob(j) {
     activeJob = j;
     const l = j.live;
-    items = l.items; rectSheets = l.rect;
+    items = l.items; rectSheets = l.rect; locks = l.locks || [];
     groups.clear(); for (const g of l.groups) groups.set(g.id, g);
     sources.clear(); for (const [id, x] of l.sources) sources.set(id, x);
     prevNests.length = 0; prevNests.push(...l.prev);
@@ -3766,6 +3871,7 @@
   function setUpJob(srcId, set) {
     const has = (l) => l.some((it) => it.srcId === srcId), j = srcId == null ? null : has(items) ? activeJob : jobs.find((x) => x.live && has(x.live.items));
     if (!j) return;
+    if (set.title && set.title !== jobName(j)) j.name = set.title.slice(0, 60);
     const here = j === activeJob, st = here ? settings : j.live.settings;
     for (const k of ['spacing', 'margin', 'rotations']) if (set[k] != null) { st[k] = set[k]; if (here) showField(k); }
     if (set.sheets) {
@@ -3921,16 +4027,19 @@
   const jobCards = new Map(); // job id -> {el, ...}
   function renderJobs() {
     if (!jobs) return;
-    const bar = $('jobBar'), many = jobs.length > 1;
+    const bar = $('jobBar'), many = jobs.length > 1, on = many || items.length > 0 || !!activeJob.name;
     $('btnExportJobs').hidden = !many;
     $('btnExportJobs').disabled = !!run || !jobs.some(jobBest);
-    if (bar.hidden === many) { bar.hidden = !many; if (shownLayout && screen !== 'parts') requestAnimationFrame(() => { if (shownLayout) $('btnFit').click(); }); }
-    if (!many) { bar.replaceChildren(); jobCards.clear(); return; }
+    if (bar.hidden === on) { bar.hidden = !on; if (shownLayout && screen !== 'parts') requestAnimationFrame(() => { if (shownLayout) $('btnFit').click(); }); }
+    if (!on) { bar.replaceChildren(); jobCards.clear(); return; }
+    bar.classList.toggle('one', !many);
     let row = bar.querySelector('.job-cards'), act = bar.querySelector('.job-act');
-    if (!row) { row = mk('div', { className: 'job-cards' }); act = mk('div', { className: 'job-act' }); bar.replaceChildren(row, act); }
+    if (!row) { row = mk('div', { className: 'job-cards' }); act = mk('div', { className: 'job-act' }); const add = mk('button', { type: 'button', className: 'job-new' }); add.addEventListener('click', newJob); bar.replaceChildren(mk('div', { className: 'job-top' }, row, add), act); }
+    const add = bar.querySelector('.job-new'); if (add.dataset.lang !== I18n.lang) { add.dataset.lang = I18n.lang; add.textContent = T('jobs.new'); add.title = T('jobs.new.title'); }
     const ids = jobs.map((j) => j.id).join();
     if (row.dataset.ids !== ids) { row.replaceChildren(...jobs.map(jobCard)); row.dataset.ids = ids; for (const id of [...jobCards.keys()]) if (!jobs.some((j) => j.id === id)) jobCards.delete(id); }
     for (const j of jobs) paintCard(j);
+    act.hidden = !many;
     const key = [I18n.lang, !!batch, batch && batch.on, batchPer].join();
     if (act.dataset.key !== key) { act.dataset.key = key; act.replaceChildren(...batchButtons()); }
   }
@@ -3973,17 +4082,15 @@
   }
   function batchButtons() {
     const b = (k, cls, fn) => { const x = mk('button', { type: 'button', className: cls, textContent: T(k), title: T(k + '.title') }); x.addEventListener('click', fn); return x; };
-    const add = b('jobs.new', 'ghost small', newJob);
     if (batch && batch.on) return [b('jobs.next', 'ghost small', nextInBatch), b('jobs.hold', 'dark small', () => { holdBatch(); pause(); updateSteps(); })];
     const per = mk('select', { title: T('jobs.per.title') });
     per.setAttribute('aria-label', T('jobs.per.title'));
     for (const s of [30, 60, 180, 600]) per.append(mk('option', { value: String(s), textContent: T('jobs.per', { time: s < 60 ? s + ' s' : s / 60 + ' min' }) }));
     per.value = String(batchPer);
     per.addEventListener('change', () => { batchPer = +per.value; if (batch) batch.per = batchPer * 1000; });
-    if (batch) return [add, per, b('jobs.cancel', 'ghost small', () => { batch = null; updateSteps(); }), b('jobs.continue', 'primary small', continueBatch)];
-    return [add, per, b('jobs.all', 'primary small', startBatch)];
+    if (batch) return [per, b('jobs.cancel', 'ghost small', () => { batch = null; updateSteps(); }), b('jobs.continue', 'primary small', continueBatch)];
+    return [per, b('jobs.all', 'primary small', startBatch)];
   }
-  $('btnNewJob').addEventListener('click', newJob);
   $('btnSplitJobs').addEventListener('click', splitJobs);
   // all jobs in one zip. Each job is opened for a moment: the cut lines depend on its settings
   $('btnExportJobs').addEventListener('click', () => {
@@ -4009,7 +4116,7 @@
     const pz = r === activeRun ? paused : r.paused;
     const searching = r === activeRun && !!run;
     if (!b) return { b: null, text: searching ? T('runs.searching') : pz ? T('runs.paused') : T('runs.notStarted'), state: searching ? 'running' : '' };
-    const total = b.job.instances.length, left = (b.layout.unplaced || []).length;
+    const total = b.job.total, left = (b.layout.unplaced || []).length;
     const st = searching ? T('runs.st.searching') : pz ? T('runs.st.paused') : T('runs.st.done');
     return { b, text: T('runs.res', { sheets: T('n.sheets', { n: b.layout.sheets.length }), util: utilisation(b.layout, b.lookup, b.job.cfg.placement) }) + (left ? ' · ' + T('runs.left', { n: left }) : '') + ' · ' + st, state: searching ? 'running' : '', left, total };
   }
@@ -4164,7 +4271,7 @@
     if (!back || back.hidden) return;
     const r = gridRun(), body = $('gridBody');
     if (!r || !r.ga) { body.textContent = T('grid.none'); $('gridHead').textContent = T('grid.title.none'); return; }
-    const pop = r.ga.population, lookup = r.job.lookup, pl = r.job.cfg.placement, total = r.job.instances.length;
+    const pop = r.ga.population, lookup = r.job.lookup, pl = r.job.cfg.placement, total = r.job.total;
     const done = pop.filter((p) => p.fitness !== undefined && p.layout);
     const win = done.reduce((m, p) => (!m || p.fitness < m.fitness ? p : m), null);
     const state = r === run ? T('grid.state.running', { threads: r.workers.length + r.spW.length }) : T('grid.state.paused');
@@ -4183,14 +4290,14 @@
       f.classList.toggle('win', p === win);
       f.classList.toggle('busy', p.fitness === undefined);
       // a cell keeps its last picture (faded) while its next candidate is being nested
-      if (p.fitness !== undefined && p.layout && f._key !== p.layout) { f._key = p.layout; drawThumb(cv, p.layout, lookup); }
+      if (p.fitness !== undefined && p.layout && f._key !== p.layout) { f._key = p.layout; drawThumb(cv, Locks.full(p.layout, r.job), lookup); }
       const tags = [];
       if (p === win) tags.push(T('grid.best'));
       if (i === 0 && r.ga.generation > 0) tags.push(T('grid.elite'));
       if (p.fitness === undefined || !p.layout) {
         cap.textContent = '#' + (i + 1) + ' · ' + (p.running ? T('grid.running') : T('grid.waiting'));
       } else {
-        const L = p.layout, placed = total - L.unplaced.length;
+        const L = Locks.full(p.layout, r.job), placed = total - L.unplaced.length;
         cap.textContent = '';
         const b = document.createElement('b'); b.textContent = '#' + (i + 1) + (tags.length ? ' · ' + tags.join(' · ') : '');
         const l1 = document.createElement('div'); l1.textContent = T('grid.score', { s: Math.round(p.fitness).toLocaleString(I18n.lang) }) + ' · ' + T('grid.use', { u: utilisation(L, lookup, pl) });
@@ -4216,13 +4323,14 @@
     const job = (() => { try { return buildJob({ noFit: true }); } catch (e) { return null; } })();
     const b = best, L = b && b.layout;
     const info = {
-      app: 'SVG/DXF Nest', time: new Date().toISOString(), url: location.href.split('?')[0],
+      app: 'SVG/DXF Nest', version: window.AppVersion && AppVersion.number, time: new Date().toISOString(), url: location.href.split('?')[0],
       browser: navigator.userAgent, cores, language: I18n.lang, mode: uiMode,
       settings: Object.assign({}, settings),
-      sheets: rectSheets.map((r) => Object.assign({ w: r.w, h: r.h, qty: r.qty, grain: r.grain, noCutZones: r.koMode }, r.inf ? { inf: true } : {}, r.ord == null ? {} : { ord: r.ord }, r.shape ? { name: r.name, shape: r.shape } : {})),
+      locks: locks.length ? locks.map((l) => Object.assign({}, l, { item: items.findIndex((it) => it.id === l.item), holder: sheetOrder().findIndex((h) => h.id === l.holder) })) : undefined,
+      sheets: rectSheets.map((r) => Object.assign({ w: r.w, h: r.h, qty: r.qty, grain: r.grain, noCutZones: koModeOf(r) }, r.keepouts && r.keepouts.length ? { keepouts: r.keepouts } : {}, r.inf ? { inf: true } : {}, r.ord == null ? {} : { ord: r.ord }, r.shape ? { name: r.name, shape: r.shape } : {})),
       files: [...sources.values()].map((s) => ({ name: s.name, options: s.opts })),
-      parts: items.map((it) => ({ name: it.name, file: it.file, size: [r1(it.w), r1(it.h)], area: r1(it.area), holes: (it.holes || []).length, qty: it.qty, useAs: it.isSheet ? 'sheet' : 'part', orient: it.orient || undefined, fit: it.fitWhy || undefined })),
-      pieces: job ? job.instances.length : 0,
+      parts: items.map((it) => ({ name: it.name, file: it.file, size: [r1(it.w), r1(it.h)], area: r1(it.area), holes: (it.holes || []).length, qty: it.qty, useAs: it.isSheet ? 'sheet' : 'part', noCutZones: it.isSheet ? koModeOf(it) : undefined, keepouts: it.isSheet && it.keepouts && it.keepouts.length ? it.keepouts : undefined, orient: it.orient || undefined, fit: it.fitWhy || undefined })),
+      pieces: job ? job.total : 0,
       sparrow: job ? (window.SparrowBridge ? (() => { const m = SparrowBridge.modeOf(job); return m.mode ? 'usable on this job (' + (m.mode === 'single' ? 'one strip' : 'sheet by sheet') + ')' : m.why; })() : 'not loaded') : undefined,
       search: run ? { state: 'running', sparrowThreads: run.spW.length, sparrowMode: run.sp ? run.sp.mode : undefined, sparrowStopped: run.spOff || undefined, seconds: r1((performance.now() - run.t0) / 1000), generation: run.ga.generation + 1, layoutsTried: run.evaluated }
         : paused ? { state: 'paused', seconds: r1(paused.run.elapsed / 1000), generation: paused.run.ga.generation + 1, layoutsTried: paused.run.evaluated } : { state: 'idle' },
@@ -4454,7 +4562,7 @@
       for (const k of Object.keys(settings)) if (!skip.has(k) && dbg.settings && k in dbg.settings) settings[k] = dbg.settings[k];
       for (const f of fields) if (f !== 'units') showField(f);
       if (Array.isArray(dbg.sheets)) { // exactly the package's plain sheets (none: the sheet is a drawn outline, restored with its file)
-        rectSheets = dbg.sheets.map((s, i) => ({ id: 'r' + Date.now() + i, w: s.w, h: s.h, qty: s.qty, grain: s.grain == null ? null : s.grain, koMode: s.noCutZones || 'none', ...(s.inf ? { inf: true } : {}), ...(s.ord == null ? {} : { ord: s.ord }), ...(s.shape ? { name: s.name, shape: s.shape } : {}) }));
+        rectSheets = dbg.sheets.map((s, i) => ({ id: 'r' + Date.now() + i, w: s.w, h: s.h, qty: s.qty, grain: s.grain == null ? null : s.grain, koMode: s.noCutZones || 'none', ...(s.keepouts ? { keepouts: s.keepouts } : {}), ...(s.inf ? { inf: true } : {}), ...(s.ord == null ? {} : { ord: s.ord }), ...(s.shape ? { name: s.name, shape: s.shape } : {}) }));
       }
       // sources, read with the options they had
       const safe = (n) => String(n).replace(/[\\/:*?"<>|\x00-\x1f]/g, '_') || 'file';
@@ -4470,17 +4578,20 @@
       // per-part quantity, use and orientation, matched by name
       const pool = new Map();
       for (const it of items) { if (!pool.has(it.name)) pool.set(it.name, []); pool.get(it.name).push(it); }
-      const missing = [], matched = new Set();
+      const missing = [], matched = new Set(), byNumber = [];
       for (const p of dbg.parts || []) {
         const it = (pool.get(p.name) || []).shift();
         if (!it) { missing.push(p.name); continue; }
-        matched.add(it);
+        matched.add(it); byNumber[(dbg.parts || []).indexOf(p)] = it;
         if (p.qty >= 0) { it.qty = p.qty; it.baseQty = p.qty; }
         it.isSheet = p.useAs === 'sheet';
+        if (p.noCutZones) it.koMode = p.noCutZones;
+        if (p.keepouts) it.keepouts = p.keepouts;
         if (p.orient) it.orient = Object.assign({}, p.orient);
       }
       // the package lists every part of the list: what it does not list was removed (its file is still among the sources)
       if (Array.isArray(dbg.parts) && dbg.parts.length) items = items.filter((it) => matched.has(it));
+      { const l = sheetOrder(); locks = (dbg.locks || []).filter((x) => byNumber[x.item] && l[x.holder]).map((x) => Object.assign({}, x, { item: byNumber[x.item].id, holder: l[x.holder].id })); }
       renderLists();
       commit(HL('hist.openPkg'));
       // the stored result, when it fits the rebuilt job
@@ -4490,8 +4601,8 @@
       else {
         try {
           const job = buildJob();
-          const L = lj.layout, stored = sj && (sj.source === 'result' || !sj.source) ? sj : null;
-          let ok = job.instances.length > 0 && Array.isArray(L.sheets) && Array.isArray(L.unplaced);
+          const L = Locks.bare(lj.layout, job), stored = sj && (sj.source === 'result' || !sj.source) ? sj : null;
+          let ok = job.total > 0 && Array.isArray(L.sheets) && Array.isArray(L.unplaced);
           if (ok && stored) {
             ok = stored.instances.length === job.instances.length && stored.types.length === job.types.length && stored.sheets.length === job.sheets.length
               && stored.queue.length === job.queue.length
@@ -4502,7 +4613,7 @@
             if (!(s.si >= 0 && s.si < job.sheetDefs.length)) ok = false;
             for (const pl of s.placements || []) if (!job.instances[pl.id] || job.instances[pl.id].t !== pl.t) ok = false;
           }
-          if (ok) { paused = null; showBest({ layout: L, lookup: job.lookup, job }); exportedOnce = false; shown = true; } else why = T('toast.pkgNoMatch');
+          if (ok) { paused = null; showBest({ layout: Locks.full(L, job), lookup: job.lookup, job }); exportedOnce = false; shown = true; } else why = T('toast.pkgNoMatch');
         } catch (e) { why = T('toast.pkgNoMatch'); }
       }
       toast(T('toast.pkgOpened', { n: items.reduce((s, x) => s + (x.isSheet ? 0 : x.qty), 0), files: (dbg.files || []).length })
@@ -4688,6 +4799,21 @@
       note: () => T('ex.slanted', { sp: Units.fmtU(2), size: Units.size(1000, 620, UD) }) },
     chairLegs: { file: 'showcase-chair-legs.svg', settings: withTested({ allowMirror: true }), sheets: [{ w: 1000, h: 700, qty: 1 }],
       note: () => T('ex.chairLegs', { sp: Units.fmtU(2), size: Units.size(1000, 700, UD) }) },
+    // tools/make-patent-crane.js: the flat parts of two cranes. In the order of size: 24, 12 and 10 holes, disc, 4 and 2 holes
+    hornby: { file: 'hornby-crane.svg', replace: true, settings: withTested({ spacing: 1, margin: 3, separate: true, adaptive: true }),
+      extra: { 'hornby-crane #1': 7, 'hornby-crane #2': 7, 'hornby-crane #3': 5, 'hornby-crane #4': 9, 'hornby-crane #5': 13, 'hornby-crane #6': 23 },
+      sheets: [{ w: 400, h: 300, qty: 2 }],
+      note: () => T('ex.hornby', { sp: Units.fmtU(1), size: Units.size(400, 300, UD) }) },
+    // tools/make-rounded-parts.js: one ring, five to eleven of the others
+    rounded: { file: 'meccano-rounded.svg', replace: true, settings: withTested({ spacing: 1, margin: 3, separate: true, adaptive: true }),
+      extra: Object.assign({}, ...Array.from({ length: 15 }, (_, i) => ({ [`meccano-rounded #${i + 2}`]: i < 9 ? 4 : 10 }))),
+      sheets: [{ w: 400, h: 300, qty: 3 }],
+      note: () => T('ex.rounded', { sp: Units.fmtU(1), size: Units.size(400, 300, UD) }) },
+    // tools/make-connectors.js: every connector drawn once; the arms of one part fit in the sockets of another
+    connectors: { file: 'toy-connectors.svg', replace: true, settings: withTested({ spacing: 1, margin: 3, separate: true, adaptive: true }),
+      extra: { 'toy-connectors #1': 11, 'toy-connectors #2': 15, 'toy-connectors #3': 11, 'toy-connectors #4': 15, 'toy-connectors #5': 11, 'toy-connectors #6': 11, 'toy-connectors #7': 11 },
+      sheets: [{ w: 300, h: 200, qty: 3 }],
+      note: () => T('ex.connectors', { sp: Units.fmtU(1), size: Units.size(300, 200, UD) }) },
     // sheets of different sizes and shapes, all nested at once: leftovers first, full plates for the rest
     leftovers: { file: 'showcase-leftovers.svg', replace: true, settings: withTested({ allowMirror: true, separate: true, adaptive: true }),
       sheets: [
@@ -4778,10 +4904,10 @@
       items: l.items.map(cloneItem),
       groups: l.groups.map((g) => Object.assign({}, g)),
       sources: l.sources.map(([id, s]) => [id, copySrc(s)]),
-      rect: jclone(l.rect), settings: snapSettings(l.settings), prev: l.prev.slice(),
+      rect: jclone(l.rect), locks: jclone(l.locks || []), settings: snapSettings(l.settings), prev: l.prev.slice(),
     };
   }
-  const liveState = () => ({ items, groups: [...groups.values()], sources: [...sources], rect: rectSheets, settings: Object.assign({}, settings), prev: prevNests.slice() });
+  const liveState = () => ({ items, groups: [...groups.values()], sources: [...sources], rect: rectSheets, locks, settings: Object.assign({}, settings), prev: prevNests.slice() });
   const stateOf = (s, id) => (s.job === id ? s : (s.jobs.find((j) => j.id === id) || {}).state);
   const sameJobs = (a, b) => a.jobs.length === b.jobs.length && a.jobs.every((j, i) => j.id === b.jobs[i].id && j.name === b.jobs[i].name)
     && a.jobs.every((j) => { const x = stateOf(a, j.id), y = stateOf(b, j.id); return x === y || sameSnap(x, y); });
@@ -4804,7 +4930,7 @@
     if (!a.groups.every((g, i) => g.id === b.groups[i].id && g.name === b.groups[i].name && g.mult === b.groups[i].mult)) return false;
     if (!a.sources.every(([id, s], i) => id === b.sources[i][0] && sameSrc(s, b.sources[i][1]))) return false;
     if (!a.prev.every((p, i) => p === b.prev[i])) return false;
-    return jeq(a.rect, b.rect) && jeq(a.settings, b.settings);
+    return jeq(a.rect, b.rect) && jeq(a.locks, b.locks) && jeq(a.settings, b.settings);
   }
   // byHand: {before, after}: the results before and after parts were moved by hand
   function commit(label, key, undoBest, byHand) {
@@ -4835,7 +4961,7 @@
     for (const g of s.groups) { const c = Object.assign({}, g), o = old.get(g.id); if (o) { c.open = o.open; c.oriOpen = o.oriOpen; } groups.set(c.id, c); }
     sources.clear();
     for (const [id, src] of s.sources) sources.set(id, copySrc(src));
-    rectSheets = jclone(s.rect);
+    rectSheets = jclone(s.rect); locks = jclone(s.locks || []);
     Object.assign(settings, jclone(s.settings));
     prevNests.length = 0; prevNests.push(...s.prev);
     for (const f of fields) if (f !== 'units') showField(f);
@@ -4847,13 +4973,14 @@
   }
   // put a kept result back on screen (undo of Clear / Nest leftovers) or take it away (redo)
   function showBest(b, keepView) {
+    if (b) b.layout = Locks.full(b.layout, b.job);
     best = b;
     $('btnSVG').disabled = $('btnDXF').disabled = $('btnReport').disabled = !b;
     if (b) {
       computeCuts(b);
       drawLayout(b.layout, b.lookup, false, keepView);
       $('stats').hidden = false; $('empty').hidden = true;
-      const total = b.job.instances.length;
+      const total = b.job.total;
       $('stPlaced').textContent = `${total - b.layout.unplaced.length}/${total}`;
       $('stSheets').textContent = b.layout.sheets.length;
       $('stUtil').textContent = utilisation(b.layout);
@@ -4911,7 +5038,7 @@
   window.NestApp = { jobs: () => jobs, openJob: (id) => openJob(jobs.find((j) => j.id === id)), newJob, splitJobs, moveItems, startBatch, get batch() { return batch; }, get activeJob() { return activeJob; }, sheets: () => rectSheets, addSheet: (r) => { rectSheets.push(Object.assign({ id: 'r' + Date.now(), qty: 1, grain: null, koMode: 'none' }, r)); renderLists(); commit(HL('hist.addSheet')); }, importText, start, stop: pause, pause, resume, newRun, undo, redo, commit, buildJob, jobSig,
     get best() { return best; }, get run() { return run; }, get paused() { return paused; }, get canResume() { return canResume(); },
     toast, history: () => ({ idx: hist.idx, labels: hist.stack.map((s) => s.label) }), items: () => items, renderLists, settings, Units,
-    // load an example by its EXAMPLES key (meccano, meccano50, crosses, parts, chair, puzzle, brackets, shelfKit, frames, gussets, slanted, chairLegs, leftovers, jigsaw);
+    // load an example by its EXAMPLES key (meccano, meccano50, crosses, parts, chair, puzzle, brackets, shelfKit, frames, gussets, slanted, chairLegs, leftovers, connectors, hornby, rounded, jigsaw);
     // the promise resolves once the parts are in the list
     setSheets: (list) => { rectSheets = list.map((r, i) => Object.assign({ id: 'r' + (i + 1), qty: 1, grain: null, koMode: 'none' }, r)); renderLists(); },
     loadExample: (key) => (EXAMPLES[key] ? loadExample(EXAMPLES[key].file, EXAMPLES[key]) : Promise.reject(new Error('unknown example ' + key))),

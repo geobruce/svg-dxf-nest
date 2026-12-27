@@ -137,11 +137,11 @@
 
   function finish(ans) {
     if (!cur) return;
-    const cb = cur.cb;
+    const cb = cur.cb, name = cur.name;
     cur = null;
     dom.back.hidden = true;
     dom.tip.hidden = true;
-    cb(ans);
+    cb(ans, name);
   }
 
   const el = (tag, attrs, parent) => { const e = document.createElementNS(NS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); if (parent) parent.appendChild(e); return e; };
@@ -224,6 +224,8 @@
     for (const [layer, g] of by) {
       const row = document.createElement('label'), name = document.createElement('span'), n = document.createElement('small'), s = document.createElement('select');
       name.textContent = layer || T('io.layers.none'); name.title = name.textContent; n.textContent = g.n;
+      const ink = /(?:^| )(#[0-9a-f]{6})$/i.exec(layer); // (an SVG file: the colour of the lines)
+      if (ink) { const sw = document.createElement('i'); sw.className = 'io-ink'; sw.style.background = ink[1]; name.prepend(sw); }
       if (g.roles.size > 1) s.add(new Option('…', '', true, true));
       for (const k of ROLES) s.add(new Option(T('io.role.' + k), k, false, g.roles.size === 1 && g.roles.has(k)));
       s.addEventListener('change', () => {
@@ -256,12 +258,21 @@
     l.append(t, i);
     return l;
   }
+  // the name of a job, to change on the spot
+  function nameField(value, put) {
+    const l = document.createElement('label'), t = document.createElement('span'), i = document.createElement('input');
+    l.className = 'io-jobname'; t.textContent = T('io.job.name'); i.type = 'text'; i.maxLength = 60; i.value = value;
+    i.addEventListener('input', () => put(i.value.trim()));
+    l.append(t, i);
+    return l;
+  }
   function jobCard(j, many) {
     const d = document.createElement('details'), sum = document.createElement('summary'), U = root.Units, u = U.label(), set = j.set;
     d.className = 'io-job'; d.open = cur.openJobs.has(j.key);
     d.addEventListener('toggle', () => { if (cur) { if (d.open) cur.openJobs.add(j.key); else cur.openJobs.delete(j.key); } });
     const pieces = j.files.reduce((n, f) => n + f.pieces, 0), b = document.createElement('b'), about = document.createElement('small');
-    b.textContent = j.name || T('io.job.setup');
+    const nameNow = () => set.title || j.name || cur.many.job || T('io.job.setup');
+    b.textContent = nameNow();
     const drawn = drawnSheets(j), line = () => {
       const n = sheetsFor(j), bits = n.map((s) => `${s.inf ? '∞' : s.qty} × ${U.size(s.w, s.h, { digits: U.isInch() ? 2 : 0 })}`);
       if (drawn) bits.unshift(T('io.job.drawn', { n: drawn }));
@@ -271,6 +282,7 @@
     line();
     sum.append(b, about); d.appendChild(sum);
     const box = document.createElement('div'); box.className = 'io-jobset';
+    box.appendChild(nameField(set.title != null ? set.title : j.name || cur.many.job || '', (v) => { set.title = v; b.textContent = nameNow(); }));
     const h = document.createElement('b'); h.textContent = T('nav.sheets'); box.appendChild(h);
     if (drawn) { const p = document.createElement('p'); p.className = 'io-hint'; p.textContent = T('io.job.drawn.hint', { n: drawn }); box.appendChild(p); }
     const mine = () => { if (!set.sheets) set.sheets = sheetsFor(j); return set.sheets; };
@@ -299,7 +311,7 @@
   }
 
   // ---- several files ----
-  const result = () => (cur.many ? { answers: cur.files.map((f) => Object.assign({}, f.ans)), split: cur.split, jobs: jobsNow().map((j) => ({ name: j.name, sheets: sheetsFor(j), spacing: j.set.spacing, margin: j.set.margin, rotations: j.set.rotations })) } : Object.assign({}, cur.ans));
+  const result = () => (cur.many ? { answers: cur.files.map((f) => Object.assign({}, f.ans)), split: cur.split, jobs: jobsNow().map((j) => ({ name: j.name, title: j.set.title, sheets: sheetsFor(j), spacing: j.set.spacing, margin: j.set.margin, rotations: j.set.rotations })) } : Object.assign({}, cur.ans));
   function step(d) { if (cur && cur.many) show((cur.i + d + cur.files.length) % cur.files.length); }
   function show(i, redo) {
     const f = cur.files[i];
@@ -431,7 +443,7 @@
     if (res.sheet) bits.push(T('io.sum.sheet', { size: U.size(res.sheet.w, res.sheet.h, { digits: U.isInch() ? 2 : 0 }) }));
     if (cur.info.texts) bits.push(cur.ans.texts === 'info' ? T('io.sum.textsInfo', { n: cur.info.texts }) : T('io.sum.textsOut'));
     dom.sum.textContent = bits.join(' · ');
-    const ask = !!cur.many || qs.length > 0 || !!lb;
+    const ask = !!cur.many || qs.length > 0 || !!lb || !!cur.info.job;
     dom.use.hidden = !ask;
     dom.foot.hidden = !ask;
     dom.cancel.textContent = ask ? T('io.cancel') : T('io.close');
@@ -473,6 +485,7 @@
   function open(info, cb) {
     start({ info, cb, ans: Object.assign({}, info.initial || info.current), view: null, full: null, res: null });
     dom.file.textContent = info.name;
+    if (info.job) dom.jobs.appendChild(nameField(info.job, (v) => { cur.name = v; }));
     sizeOf();
     render();
     home();
