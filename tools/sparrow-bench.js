@@ -98,6 +98,7 @@ if (!isMainThread && workerData && workerData.kind) {
         else if (m.type === 'solveSheet') parentPort.postMessage({ type: 'solved', info: SB.solveSheet(job, core, mod, m, (x) => parentPort.postMessage(x)) });
         else if (m.type === 'solveStrip') parentPort.postMessage({ type: 'solved', info: SB.solveStrip(job, core, mod, m, (x) => parentPort.postMessage(x)) });
         else if (m.type === 'solveAll') parentPort.postMessage({ type: 'solved', info: SB.solveAll(job, core, mod, m, (x) => parentPort.postMessage(x)) });
+        else if (m.type === 'solveRepeat') parentPort.postMessage({ type: 'solved', info: SB.solveRepeat(job, core, mod, m, (x) => parentPort.postMessage(x)) });
         else if (m.type === 'merge') parentPort.postMessage({ type: 'merged', result: SB.mergeSheet(core, m) });
       } catch (e) { parentPort.postMessage({ type: 'failed', message: String(e && e.message || e) }); } finally { profTick(); }
     });

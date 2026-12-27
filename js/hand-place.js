@@ -71,7 +71,7 @@
       }
       return null;
     }
-    const bares = new WeakMap(), bareOf = (b) => { if (!(b.job.total > b.job.free)) return b.layout; if (!bares.has(b.layout)) bares.set(b.layout, Locks.bare(b.layout, b.job)); return bares.get(b.layout); };
+    const bares = new WeakMap(), bareOf = (b) => { if (!(b.job.total > b.job.free || b.layout.filled)) return b.layout; if (!bares.has(b.layout)) bares.set(b.layout, Locks.bare(b.layout, b.job)); return bares.get(b.layout); };
     const isLocked = (b, id) => id >= b.job.free;
     const unitsOn = (b) => { const m = new Map(); for (const r of SB.rootsOf(b.job, bareOf(b)).values()) { m.set(r.id, r); for (const q of r.members) m.set(q.id, r); } return m; };
     const placed = (b, id) => { for (let k = 0; k < b.layout.sheets.length; k++) { const p = b.layout.sheets[k].placements.find((q) => q.id === id); if (p) return { k, p }; } return null; };

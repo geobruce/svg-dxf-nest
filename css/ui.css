@@ -413,3 +413,8 @@ header button.tour-help { font-weight: 700; font-size: 14px; width: 30px; paddin
   .stk-c.mat { grid-column: span 6; } .stk-c.len { grid-column: span 2; } .stk-c.n, .stk-c.g { grid-column: span 2; }
   .stk-b { grid-column: span 2; } .stk-b small { display: none; } .psheets #sheets { max-height: none; } .stk-add > button { grid-column: span 4; }
 }
+/* filler parts */
+.qty-cell { white-space: nowrap; }
+.filler-btn { margin-left: 6px; padding: 3px 7px; font-size: 12px; border-radius: 6px; background: none; border: 1px solid var(--line); color: var(--muted); }
+.filler-btn.on { background: var(--head); border-color: var(--head); color: #fff; }
+.dt-box .filler-btn { margin: 6px 0 0; }

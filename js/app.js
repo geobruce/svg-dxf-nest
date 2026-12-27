@@ -703,6 +703,24 @@
     renderLists();
     commit(HL('hist.qty', { name: it.name }), 'qty' + it.id);
   }
+  // filler part: the quantity becomes the least number, extra copies fill the sheets up
+  function setFiller(list, on) {
+    for (const it of list) {
+      if (on === !!it.filler) continue;
+      if (on) { it.filler = true; it.qtyWas = it.qty; it.qty = 0; } else { delete it.filler; if (!(it.qty > 0)) it.qty = it.qtyWas > 0 ? it.qtyWas : 1; delete it.qtyWas; }
+      const g = it.group ? groups.get(it.group) : null; it.baseQty = g && g.mult > 0 ? it.qty / g.mult : it.qty;
+    }
+    renderLists();
+    commit(HL(on ? 'hist.filler' : 'hist.fillerOff', { name: list[0].name }));
+  }
+  function fillerBtn(list, wide) {
+    const parts = list.filter((x) => !x.isSheet), on = parts.length > 0 && parts.every((x) => x.filler);
+    if (!parts.length) return null;
+    const b = mk('button', { type: 'button', className: 'filler-btn' + (on ? ' on' : ''), textContent: wide ? T('filler.btn') : '+∞', title: T(on ? 'filler.on.title' : 'filler.title') });
+    b.setAttribute('aria-label', T('filler.btn')); b.setAttribute('aria-pressed', on);
+    b.addEventListener('click', () => setFiller(parts, !on));
+    return noRowClick(b);
+  }
   function stepper(it) {
     const w = mk('span', { className: 'stepper' });
     const minus = mk('button', { type: 'button', textContent: '−', title: T('tbl.fewer') });
@@ -845,7 +863,7 @@
   }
 
   function partRow(it, inGroup) {
-    const tr = mk('tr', { className: 'pt-part' + (selected.has(it.id) ? ' sel' : '') + (it.isSheet ? ' is-sheet' : '') + (it.qty > 0 ? '' : ' off') });
+    const tr = mk('tr', { className: 'pt-part' + (selected.has(it.id) ? ' sel' : '') + (it.isSheet ? ' is-sheet' : '') + (it.qty > 0 || isFiller(it) ? '' : ' off') });
     tr.tabIndex = 0;
     tr.setAttribute('aria-selected', selected.has(it.id));
     const cb = mk('input', { type: 'checkbox', checked: selected.has(it.id) });
@@ -873,7 +891,7 @@
     del.addEventListener('click', (e) => { e.stopPropagation(); removeItems([it], HL('hist.remove', { name: it.name })); });
     acts.appendChild(del);
     const sheetDash = () => mk('span', { className: 'muted', textContent: '—' });
-    tr.append(mk('td', {}, cb), mk('td', {}, th), nm, size, mk('td', {}, useAsSeg([it])), mk('td', {}, stepper(it)),
+    tr.append(mk('td', {}, cb), mk('td', {}, th), nm, size, mk('td', {}, useAsSeg([it])), mk('td', { className: 'qty-cell' }, stepper(it), fillerBtn([it])),
       mk('td', {}, it.isSheet ? sheetDash() : rotSelect([it])),
       mk('td', { className: 'adv' }, it.isSheet ? sheetDash() : noRowClick(mirrorBtn([it], it.name))),
       mk('td', { className: 'adv' }, it.isSheet ? noRowClick(grainSelect(it.grain, (v) => { it.grain = v; renderLists(); commit(HL('hist.shapeSheetGrain', { name: it.name })); })) : grainSel([it])),
@@ -1055,7 +1073,9 @@
     const ua = mk('div', { className: 'dt-box' }, mk('b', { textContent: T('tbl.useAs') }), useAsSeg(list, true), mk('span', { className: 'hint', textContent: T('dt.useAs.p') }));
     box.appendChild(ua);
     if (one) {
-      const q = mk('div', { className: 'dt-box' }, mk('b', { textContent: one.isSheet ? T('sheet.qty') : T('tbl.qty') }), stepper(one));
+      const q = mk('div', { className: 'dt-box' }, mk('b', { textContent: one.isSheet ? T('sheet.qty') : T(one.filler ? 'filler.least' : 'tbl.qty') }), stepper(one));
+      const fb = fillerBtn([one], true);
+      if (fb) q.append(fb, mk('span', { className: 'hint', textContent: T(one.filler ? 'filler.on.title' : 'filler.title') }));
       box.appendChild(q);
     }
     const parts = list.filter((x) => !x.isSheet);
@@ -1081,10 +1101,11 @@
   // status word of a part: placed k / qty, does not fit, only fits turned, problems in its drawing, fits
   function partState(it) {
     if (it.isSheet) return { cls: 'mute', text: T('ck.sheet'), title: T('ck.sheet.title') };
-    if (!(it.qty > 0)) return { cls: 'mute', text: T('ck.off'), title: '' };
+    if (!(it.qty > 0) && !it.filler) return { cls: 'mute', text: T('ck.off'), title: '' };
     if (it.fitWhy) return { cls: 'bad', text: T('ck.nofit'), title: it.fitWhy, bad: true };
     if (it.placed !== undefined) {
       const left = Math.max(0, it.qty - it.placed);
+      if (it.filler && !left) return { cls: 'ok', text: T('filler.placed', { n: it.placed }), title: T('filler.title'), done: true };
       return { cls: left ? 'bad' : 'ok', text: T('ck.placed', { a: Math.min(it.placed, it.qty), b: it.qty }), title: '', done: !left, partial: !!left };
     }
     if (it.fitAngles && it.fitAngles.length) return { cls: 'warn', text: `↻ ${it.fitAngles[0]}°`, title: it.fitTurn || T('chip.turn.title', { a: it.fitAngles[0] }) };
@@ -1578,7 +1599,7 @@
   const workSig = (it) => (it.extras || []).map((e) => (e.info ? 'i' : 'w')).join('') + (it.join ? 'j' + it.join.length : '');
   function jobSig() {
     try {
-      const parts = items.filter((x) => !x.isSheet && x.qty > 0).map((it) => [it.id, it.qty, it.area, it.w, it.h, it.outer.length, it.holes.length, workSig(it), jobOrient(it, true), !!it.noFill]);
+      const parts = items.filter(inNest).map((it) => [it.id, isFiller(it) ? 'f' + it.qty : it.qty, it.area, it.w, it.h, it.outer.length, it.holes.length, workSig(it), jobOrient(it, true), !!it.noFill]);
       const order = sheetOrder(), many = (h) => (h.inf ? 'inf' : h.qty);
       const shapes = items.filter((x) => x.isSheet && x.qty > 0).map((it) => [order.indexOf(it), it.id, many(it), it.area, it.w, it.h, it.grain == null ? null : it.grain, keepoutRings(it)]);
       const rects = rectSheets.filter((r) => r.qty > 0 && r.w > 0 && r.h > 0).map((r) => [order.indexOf(r), r.w, r.h, many(r), r.grain == null ? null : r.grain, keepoutRings(r)].concat(r.shape ? [r.shape.rings] : []));
@@ -1586,12 +1607,17 @@
       return JSON.stringify([parts, shapes, rects, jobCfg()]);
     } catch (e) { return 'unknown ' + Math.random(); }
   }
+  // filler parts (js/filler.js): as many extra copies as fit once the number of sheets stands; the quantity is what must be there at least
+  const isFiller = (x) => !x.isSheet && !!x.filler, inNest = (x) => !x.isSheet && (x.qty > 0 || !!x.filler);
   function buildJob(opts) {
-    const partItems = items.filter((x) => !x.isSheet && x.qty > 0);
+    let partItems = items.filter((x) => !x.isSheet && x.qty > 0);
+    const extra = items.filter((x) => isFiller(x) && !(x.qty > 0)), only = !partItems.length && extra.length; // (fillers alone: one copy starts a sheet)
+    if (only) partItems = [extra.shift()];
+    const nTypes = partItems.length, wanted = (it) => (it.qty > 0 ? it.qty : 1);
     const sheetDefs = [];
     const grainOf = (g) => (g === 0 || g === 90 ? g : null);
     // in the order of the list: an outline drawn in an imported file comes first (the drawing was made for it), see sheetOrder
-    const nParts = partItems.reduce((n, x) => n + x.qty, 0), partArea = partItems.reduce((n, x) => n + x.qty * x.area, 0);
+    const nParts = partItems.reduce((n, x) => n + wanted(x), 0), partArea = partItems.reduce((n, x) => n + wanted(x) * x.area, 0);
     const many = (h, area) => (h.inf ? Math.min(nParts, Math.max(40, Math.ceil(4 * partArea / Math.max(1, area))), 400) || 1 : h.qty); // unlimited: more than any layout takes
     // a sheet with locked parts is a kind of its own, used before the other sheets of its entry
     const plan = lockPlan(partItems);
@@ -1605,13 +1631,15 @@
     }
     if (!partItems.length) throw new Error(T('err.noParts'));
     if (!sheetDefs.length) throw new Error(T('err.noSheets'));
+    partItems = partItems.concat(extra); // (types from nTypes on: only the filling at the end uses them)
     const cfg = jobCfg();
     // gravity along the long side of the first sheet: a tall sheet packs to the top, a wide (or square) one to the left
     if (cfg.placement === 'auto') cfg.placement = sheetDefs[0].h > sheetDefs[0].w ? 'gravity-y' : 'gravity';
     // a pocket that sticks out over the edge of a part takes part in the spacing (cutOutline);
     // holes in which no part fits only cost time: the engine gets those parts without them
     const outlines = Shapes.usefulHoles(partItems.map(Shapes.cutOutline), cfg.spacing, Math.max(...sheetDefs.map((s) => s.area)));
-    const types = partItems.map((it, i) => { const t = { rings: outlines[i], area: it.area }; const o = jobOrient(it, opts && opts.noFit); if (o) t.orient = o; if (it.noFill) t.noFill = true; return t; });
+    const fillTypes = partItems.map((it, i) => { const t = { rings: outlines[i], area: it.area }; const o = jobOrient(it, opts && opts.noFit); if (o) t.orient = o; if (it.noFill) t.noFill = true; return t; }), types = fillTypes.slice(0, nTypes);
+    const fillers = []; partItems.forEach((it, t) => { if (isFiller(it)) fillers.push(t); });
     if (plan.n) {
       const zoneGap = cfg.keepoutGap, turned = new Map(partItems.map((it, t) => [it.id, t]));
       for (const s of sheetDefs) {
@@ -1625,12 +1653,12 @@
     sheetDefs.forEach((s, i) => { for (let k = 0; k < s.qty; k++) queue.push(i); });
     const instances = [];
     let id = 0;
-    partItems.forEach((it, t) => {
+    partItems.slice(0, nTypes).forEach((it, t) => {
       // same list length as the engine's core.nOri[t] (edge-aligned angles included, symmetric
       // duplicates left out)
       const nOri = GA.orientationCount(types[t].orient || null, cfg.rotations, types[t].rings, cfg.edgeAlign, GA.symmetryOpts(cfg));
       const nBase = GA.baseCount(types[t].rings, types[t].orient || null, cfg.rotations, cfg.edgeAlign, GA.symmetryOpts(cfg));
-      for (let k = plan.count.get(it.id) || 0; k < it.qty; k++) instances.push({ id: id++, t, area: it.area, nOri, nBase });
+      for (let k = plan.count.get(it.id) || 0; k < wanted(it); k++) instances.push({ id: id++, t, area: it.area, nOri, nBase });
     });
     const free = id;
     if (plan.n) for (const s of sheetDefs) if (s.locked) s.locked = s.locked.map((p) => ({ id: id++, t: p.t, angle: p.angle, flip: p.flip, r: 0, x: p.xi / 1000, y: p.yi / 1000, xi: p.xi, yi: p.yi, locked: true }));
@@ -1660,7 +1688,7 @@
     // copies per part type: the engine needs them to look for patterns (a pattern repeats a part at least 4 times)
     const counts = new Array(types.length).fill(0);
     for (const i of instances) counts[i.t]++;
-    return { types, sheets, queue, instances, lookup, cfg, partItems, sheetDefs, seeds, counts, free, total: id };
+    return { types, sheets, queue, instances, lookup, cfg, partItems, sheetDefs, seeds, counts, free, total: id, fillTypes, fillers };
   }
   /* The locks that count: {on: Map(sheet entry -> [[n, locks]]), count: Map(part -> locked copies), n}. Left out: of a part or sheet that is
    * gone, more copies than there are, outside a sheet that became smaller. */
@@ -1685,6 +1713,7 @@
   let relocking = null;
   function relock(pick, label) {
     if (run || !best || relocking) return;
+    if (best.layout.filled) best = Object.assign({}, best, { layout: Locks.full(Locks.bare(best.layout, best.job), best.job) });
     const was = best, before = locks, sig0 = jobSig(), good = (paused && paused.sig === sig0) || was.goOn === sig0;
     locks = Locks.from(was.layout, was.job, pick);
     let job = null, to = null;
@@ -2019,6 +2048,7 @@
   }
   // all workers of a run, nesting and sparrow
   function stopWorkers(r) {
+    if (r.stage) { r.stage.stop(); r.stage = null; }
     for (const w of r.workers) w.terminate();
     for (const w of r.spW || []) { clearTimeout(w.loadTimer); w.terminate(); }
     r.spW = []; r.sp = null; r.sep = null; r.fill = null;
@@ -2055,6 +2085,7 @@
   }
   function endRun() { // the search finished by itself or was stopped for good
     if (!run) return;
+    if (run.stage) { run.stage.stop(); run.stage = null; }
     clearInterval(run.timer);
     if (run.act) { run.act.clearLanes(); actNote('log.ended'); }
     updateStats();
@@ -2072,7 +2103,7 @@
   const sameWork = (a, b) => a === b || (sigWork(a) != null && sigWork(a) === sigWork(b));
   const canResume = () => !run && (paused ? sameWork(paused.sig, jobSig()) : canGoOn());
   // the parts list alone (shape, quantity, per-part orientation), without anything that follows the settings
-  const partsSig = () => { try { return JSON.stringify(items.filter((x) => !x.isSheet && x.qty > 0).map((it) => [it.id, it.qty, it.area, it.w, it.h, it.outer.length, it.holes.length, workSig(it), normOrient(it), !!it.noFill]).concat(locks.length ? [locks] : [])); } catch (e) { return null; } };
+  const partsSig = () => { try { return JSON.stringify(items.filter(inNest).map((it) => [it.id, isFiller(it) ? 'f' + it.qty : it.qty, it.area, it.w, it.h, it.outer.length, it.holes.length, workSig(it), normOrient(it), !!it.noFill]).concat(locks.length ? [locks] : [])); } catch (e) { return null; } };
   // move a running or paused search onto the current sheets; false when that is not possible
   function rebaseSheets(r) {
     let job;
@@ -2485,6 +2516,7 @@
       if (run.ga.trivial) { // one orientation per part and a fixed order: more generations cannot change anything
         // (sparrow gets its first run first: it is the one engine that can still find something here)
         if (!run.compactQueue && !run.compacting && !run.workers.some((w) => w.busy) && !sparrowWaiting() && !sepWaiting()) {
+          if (wantsFill()) { startFill(); return; }
           endRun();
           setStatus(() => T('status.trivial') + ' ' + (best ? summary(best.layout) : ''));
         }
@@ -2763,7 +2795,48 @@
     const f = run && run.sp && run.spW.length && run.sp.focus;
     return f && f.eff !== null && f.eff !== undefined ? ' · ' + T('status.sparrowSheet', { n: f.k + 1, pct: (100 * f.eff).toFixed(1) }) : '';
   }
+  /* Filler parts: once every part is placed and the number of sheets stands (as few as there can be, or no better layout for 20 s), the search
+   * makes room for the filling (js/filler.js): the sheets of the best layout get as many fillers as fit. Then the job is done. */
+  const FILL_QUIET = 20000;
+  const wantsFill = () => !!run && !run.filled && !!run.job.fillers && run.job.fillers.length > 0 && !!best && !best.stale && best.job === run.job && !best.layout.unplaced.length;
+  function fillTick() { // true: the sheets are being filled
+    if (!run) return false;
+    if (run.stage) { $('stTime').textContent = fmtTime(runElapsed(run)); return true; }
+    if (!wantsFill() || run.pairUntil) return false;
+    if (run.least === undefined) run.least = Filler.fewest(run.job);
+    const now = performance.now();
+    if (run.toFill) { startFill(); return true; } // (paused while filling)
+    if (best.layout.sheets.length > run.least ? now - run.bestAt < FILL_QUIET : now - run.t0 < 3000) return false;
+    startFill();
+    return true;
+  }
+  function startFill() {
+    const r = run, base = bareBest(), n = workerCount(r.job);
+    r.toFill = true;
+    if (r.pending) { for (const ind of r.pending.values()) ind.running = false; r.pending.clear(); }
+    r.compacting = false; r.compactLayout = null; r.compactQueue = null;
+    stopWorkers(r); r.workers = [];
+    if (r.act) r.act.clearLanes();
+    actNote('log.filling', { sheets: base.sheets.length });
+    const say = () => T('status.filling', { n: best && best.layout.filled || 0, sheets: T('n.sheets', { n: base.sheets.length }) });
+    r.stage = Filler.stage({ job: r.job, layout: base, workers: n, seed: 1 + Math.floor(Math.random() * 1e6),
+      make: () => new Worker('js/fill-worker.js'),
+      best: (layout) => {
+        if (run !== r || (best.search === base && (best.layout.filled || 0) > layout.filled)) return;
+        best.search = base; best.layout = Locks.full(layout, r.job);
+        traceBest(best.layout); drawWhenStarted(best.layout, r.job.lookup);
+        updatePlaced(); updateCutInfo(); setStatus(say); updateStats();
+      },
+      done: () => {
+        if (run !== r) return;
+        r.stage = null; r.filled = true;
+        endRun();
+        setStatus(() => T('status.filled', { n: best && best.layout.filled || 0, s: best ? summary(best.layout) : '' }));
+      } });
+    setProgress(0); setStatus(say);
+  }
   const tick = () => {
+    if (fillTick()) return;
     updateStats(); actSearch(); allocTick(); if (run && run.sp && run.spW.length) pumpSparrow();
     if (run && run.pairUntil && performance.now() >= run.pairUntil) pump();
     if (run && !run.alloc && !run.pairUntil && run.sep && !run.waitPat) run.sep.pump(run.workers);
@@ -2820,11 +2893,12 @@
     return true;
   }
 
+  const fillText = (layout) => (layout.filled ? ' ' + T('summary.filled', { n: layout.filled }) : '');
   function summary(layout, b) {
     b = b || best;
     const total = b ? b.job.total : 0;
     const placed = total - layout.unplaced.length;
-    return T('summary', { placed, total, sheets: T('n.sheets', { n: layout.sheets.length }), util: utilisation(layout, b && b.lookup, b && b.job.cfg.placement) });
+    return T('summary', { placed, total, sheets: T('n.sheets', { n: layout.sheets.length }), util: utilisation(layout, b && b.lookup, b && b.job.cfg.placement) }) + fillText(layout);
   }
 
   // placement: the one the layout was nested with (the setting may have changed since)
@@ -3731,7 +3805,7 @@
   // updateSteps() works everything out from the current state: which steps are done, which one is next,
   // what each hint says, and which buttons can be used. Call it after anything that changes the state.
   function stepState() {
-    const parts = items.filter((x) => !x.isSheet && x.qty > 0);
+    const parts = items.filter(inNest);
     const pieces = parts.reduce((s, x) => s + x.qty, 0);
     const sheetN = rectSheets.filter((r) => r.qty > 0 && r.w > 0 && r.h > 0).length + items.filter((x) => x.isSheet && x.qty > 0).length;
     const badSrc = new Set();
@@ -4280,7 +4354,7 @@
   let batchPer = 600, batchClock = null; // s per job at most
   const BATCH_QUIET = 20000; // ms without a better layout: on to the next job
   // ms the job has been without a better layout; 0 while it has no layout yet (a slow start is no lack of progress)
-  const batchQuiet = () => (run && best && !best.stale && best.job === run.job ? performance.now() - run.bestAt : 0);
+  const batchQuiet = () => (run && (run.stage || wantsFill()) ? 0 : run && best && !best.stale && best.job === run.job ? performance.now() - run.bestAt : 0);
   // timers of a page in the background are slowed down to one a minute, those of a worker are not
   function batchTimer(on) {
     if (!on) { if (batchClock) batchClock.stop(); batchClock = null; return; }

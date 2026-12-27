@@ -64,9 +64,9 @@
   }
   // the layout as the engine knows it; keep: this sheet stays, also without any part that may move
   function bare(layout, job, keep) {
-    if (!layout || !job || !(job.total > job.free)) return layout;
+    if (!layout || !job || !(job.total > job.free || layout.filled)) return layout; // (filler parts, js/filler.js, have ids from job.total on)
     const b = Object.assign({}, layout, { sheets: layout.sheets.map((s) => Object.assign({}, s, { placements: s.placements.filter((p) => p.id < job.free) })).filter((s, k) => s.placements.length || k === keep) });
-    delete b.locked; delete b.at;
+    delete b.locked; delete b.at; delete b.filled;
     return b;
   }
 
