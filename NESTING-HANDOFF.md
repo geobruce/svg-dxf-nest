@@ -364,3 +364,5 @@ Design: DESIGN-JOBS-AND-SHEETS.md. The engine is unchanged.
 
 - **Every change that goes live needs a higher version**, in js/version.js AND package.json (test/version.test.js compares them). An open page reads package.json on the server (at the start, every half hour, when the menu opens) and shows "Refresh session" in the settings menu plus a dot on the gear. Without a higher number nobody is told. On localhost the look for updates is off, `?app=1` turns it on.
 - The job bar shows as soon as there are parts, also with one job; "+ New job" is in that bar. One file in a job without a name gives the job its name; the import dialog has a "Job name" field (`info.job`, `many.job`; `jobs[].title` in the answer).
+
+**Toy examples:** `tools/make-connectors.js`, `tools/make-patent-crane.js` and `tools/make-rounded-parts.js` draw `examples/toy-connectors.svg`, `hornby-crane.svg` and `meccano-rounded.svg`; their heads say what comes from a patent and what is assumed.
