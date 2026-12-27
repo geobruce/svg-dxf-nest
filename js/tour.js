@@ -1,6 +1,6 @@
 /* Quick start tour: takes a new user by the hand through a first nest, on their own parts or an example.
  * Each step points at the real control (it flashes) and waits until the user has used it:
- * add parts -> Next -> check the sheet -> Start nesting -> Compare and export -> Export DXF / SVG.
+ * add parts -> check the sheet -> Next -> Start nesting -> Compare and export -> Export DXF / SVG.
  * Shown once on the first visit (remembered in localStorage); the ? button in the top bar starts it again.
  * Before it starts, a click outside the welcome popup closes it; once started it follows the user until they
  * finish or exit it (× / Exit tour / Escape).
@@ -20,8 +20,8 @@
   const STEPS = [
     { key: 'welcome', next: 'tour.start', example: true },
     { key: 'add', target: ['#btnOpen2', '#btnOpen'], done: () => partCount() > 0, example: true },
+    { key: 'sheets', target: ['#partSheets'], next: 'tour.next' },
     { key: 'next', target: ['#btnToNest'], done: () => screen() !== 'parts' },
-    { key: 'sheets', target: ['#step2'], next: 'tour.next' },
     { key: 'start', target: ['#btnStart2'], done: () => !!(app().run || app().best) },
     { key: 'watch', target: ['#btnToExport', '#btnStop2', '#btnStart2'], done: () => screen() === 'export' },
     { key: 'export', target: ['#btnDXF', '#btnSVG'], area: '.exp-btns', clicked: true },

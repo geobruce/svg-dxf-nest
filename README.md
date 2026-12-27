@@ -57,6 +57,8 @@ Each tile runs the same example set (see [Examples](#examples)) for 14 seconds w
 | **Smallest box** | Keeps the parts in the smallest rectangle in the corner, growing in both directions. | You want the offcut L-shaped, or the parts close together for handling. |
 | **Largest parts first** | A fixed order, big parts first, instead of the genetic search over the order. | Quick, predictable results with a few large panels and many small parts. |
 
+**Ready before you press Start.** All sheet settings are on the first screen, above the parts. The nest screen opens with your sheets and the parts around them. Meanwhile the app already works ahead in the background (the fit table and the first layouts), so the first layout is there almost at once.
+
 **Your material library.** Switch on *Manage stock* in the Settings menu (it is off at first). Keep the sheets you have in stock: material, thickness, size and how many. Pick them above the parts list or in the sheets panel; *→ Library* keeps a sheet of the job, also an offcut or a drawn shape. Exporting as SVG or DXF takes the sheets off the stock, and exporting the same nesting again does not count twice; *Put back* undoes it. The library lives in your browser, for the address you open the app at; *Save as file* and *Open file* make a backup or move it.
 
 **Shapes that belong together.** The letters of a word, an inlay, a row of dots: when a drawing has groups (SVG groups, DXF blocks), the import asks whether to keep each group together. The shapes then move and turn as one part at the distance they were drawn; other parts may still use the room between them. Or select parts in the table and press *Keep together*; ⇲ takes them apart again.

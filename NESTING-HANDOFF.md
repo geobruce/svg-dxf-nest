@@ -389,8 +389,14 @@ Design: DESIGN-JOBS-AND-SHEETS.md. The engine is unchanged.
 
 ### Sheets above the parts, material library (27 Dec 2026)
 
-- `#sheetCore` (list of sheets and all add buttons) is one block that `placeSheets()` moves: `#psSlot` above the parts table in step 1, `#sheetHome` in the side panel otherwise. Shapes used as a sheet are left out of the parts table; they are only in that list.
+- `#sheetCore` (list of sheets, all add buttons, no-cut zones, saved settings) is above the parts table in step 1 and nowhere else; the nest screen only lists the sheets (`renderRailSheets`). The zone editor needs the view, so `openEditor` goes to the nest screen and back. Shapes used as a sheet are left out of the parts table; they are only in that list.
 - Setting "Manage stock" (`Stock.on()`, localStorage `nest-stock-on`, off by default): off hides the library and exports take nothing; the library itself is kept.
 - js/stock.js: the library (localStorage `nest-stock`) and its dialog. A sheet of a job points to it with `stock` (id) and `mat` (name); `sheetDefs[].stock` carries it along with a result.
 - `bookStock(best, owner)` runs on SVG, DXF and zip exports, not on reports. `owner.bookKey` (a job, or a kept nest) says which nesting it is: a second export only books the difference. Nest leftovers and other parts in the same job start a new key.
 - The older "materials" (js/materials.js: spacing, turning, sheets under a name) are called "Saved settings" on screen now.
+
+### Before Start: the prepared view and the head start (27 Dec 2026)
+
+- `prepare()` (js/app.js, called after every `updateSteps`) runs while nothing is nested: it draws all sheets with the parts around them (`startLayout`, `sheetGrid`, `partsAround`; `layout.start`) and starts one nest worker (`prepareWork`) that makes the plan, the patterns and the first layouts of the GA population, 30 s at most.
+- `start()` takes that worker over (`takePrep`) only when `prepKey(job)` is exactly the same: types, sheets, quantities, cfg, seeds, locks, population and mutation. Its messages are kept in `prep.out` and replayed with `run.replay` on (no pumping meanwhile). A new setting that changes the work must be part of that key. Off in debug mode.
+- Start to first layout: staircase 5.1 -> 0.4 s, clock 4.7 -> 0.2 s, brackets 1.3 -> 0.1 s. After a change just before Start: as before.
