@@ -1317,7 +1317,7 @@
    * it adds), {type: 'end', worker, kind, k, parts, ok, improved} when it is over}. Workers (the host's objects) carry busy, ready, index, runs, noFit, improved, task, base, pending. */
   function createDriver(job, hooks, opts) {
     // schedules: 'fill' (fill and squeeze tasks on every sheet, the default: see README for the measurements) or 'worst' (worst sheet first)
-    const given = opts && opts.methods, methods = Object.assign(PLAN.schedule === 'worst' ? { fill: false, strip: true, worst: true } : { fill: true, strip: false, worst: false }, given);
+    const given = opts && opts.methods, methods = Object.assign(PLAN.schedule === 'worst' ? { fill: false, strip: true, worst: true } : { fill: true, strip: false, worst: false, all: !(given && given.fill !== undefined) }, given); // all: every sheet at once (solveAll), next to the others
     if (given && given.fill && given.worst === undefined) methods.worst = false;
     const emit = (type, w, extra) => { // (display only: never read back)
       if (typeof hooks.event !== 'function') return;

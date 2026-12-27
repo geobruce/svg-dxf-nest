@@ -42,6 +42,7 @@ jobs:
             wasm-bindgen $W --target web --no-typescript --out-dir pkg --out-name sparrow_nest
           fi
           cp Cargo.lock pkg/Cargo.lock.txt
+          python3 licences.py > pkg/THIRD_PARTY_NOTICES.txt
           git rev-parse HEAD > pkg/source.txt
           ls -l pkg; tail -n 30 pkg/*.log
       - name: Save the result to this branch

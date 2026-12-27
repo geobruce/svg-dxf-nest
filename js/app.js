@@ -2500,8 +2500,8 @@
     } else if (P === 'empty' || P === 'room' || P === 'squeeze') actLane('compact', { key: 'act.' + P, params: { sheet: m.sheet } });
   }
   // sparrow's tasks: a line while it works, a line in the log when it found nothing (what it found comes with the new best layout)
-  const SP_ACT = { fill: 'act.fill', squeeze: 'act.squeeze', compress: 'act.compress', gaps: 'act.gaps', swap: 'act.swap', strip: 'act.strip', single: 'act.single' };
-  const SP_FAIL = { fill: 'log.noFit', squeeze: 'log.noShorter', compress: 'log.noCompress', gaps: 'log.noGaps', swap: 'log.noSwap', strip: 'log.noStrip', single: 'log.noSingle' };
+  const SP_ACT = { fill: 'act.fill', squeeze: 'act.squeeze', compress: 'act.compress', gaps: 'act.gaps', swap: 'act.swap', strip: 'act.strip', all: 'act.all', single: 'act.single' };
+  const SP_FAIL = { fill: 'log.noFit', squeeze: 'log.noShorter', compress: 'log.noCompress', gaps: 'log.noGaps', swap: 'log.noSwap', strip: 'log.noStrip', all: 'log.noAll', single: 'log.noSingle' };
   function onSparrowEvent(r, e) {
     if (run !== r || !r.act || !SP_ACT[e.kind]) return;
     const params = e.k >= 0 ? { sheet: e.k + 1 } : {};
