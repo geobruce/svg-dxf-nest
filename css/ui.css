@@ -433,3 +433,17 @@ header button.tour-help { font-weight: 700; font-size: 14px; width: 30px; paddin
 .rep-body .rep-done { color: var(--ok); margin: 8px 0 0; overflow-wrap: anywhere; }
 .rep-go { display: inline-block; padding: 9px 16px; border-radius: 8px; background: var(--head); color: #fff; font-weight: 600; text-decoration: none; }
 @media (max-width: 760px) { .gm.rep { width: 100vw; height: 100dvh; max-height: 100dvh; } }
+.rep-body.one { padding: 18px 22px 22px; gap: 16px; }
+.rep-body.one p.hint { margin: 6px 0 0; }
+.rep-body.one label.check { display: flex; gap: 8px; align-items: center; }
+.rep-body input[type="email"] { display: block; width: 100%; box-sizing: border-box; margin-top: 8px; padding: 8px 10px; font: inherit; color: var(--text); background: #fff; border: 1px solid var(--line); border-radius: 8px; }
+.rep-send { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; }
+.rep-send .rep-state { margin: 0; flex: 1 1 220px; }
+.rep-state.bad { color: var(--warn); font-weight: 600; }
+.rep-other summary { cursor: pointer; }
+.rep-other .rep-body { padding: 14px 0 0 20px; overflow: visible; }
+.rep-ok { background: var(--ok-bg, #e6f0e6); border-radius: 8px; padding: 14px 16px; }
+.rep-ok p { margin: 6px 0 0; }
+.rep-text { margin: 0; padding: 18px 22px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; line-height: 1.45; }
+.crash-bar { position: fixed; z-index: 90; left: 50%; bottom: 18px; transform: translateX(-50%); display: flex; gap: 12px; align-items: center; width: max-content; max-width: calc(100vw - 24px); box-sizing: border-box; padding: 10px 14px; border-radius: 10px; background: #fff; border: 1px solid var(--warn); box-shadow: 0 6px 24px rgba(0,0,0,.22); }
+.crash-bar[hidden] { display: none; }

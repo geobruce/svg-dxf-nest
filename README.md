@@ -5,7 +5,7 @@ Drop SVG or DXF files, set quantities and sheets, press **Start nesting**, watch
 
 **Use it:** https://geobruce.github.io/svg-dxf-nest/
 
-Every visit starts with the default settings. The browser keeps only the materials you save by name (spacing, sheet edge, turning and sheets) and that you have seen the tour; no cookies. Nothing is uploaded: files are read and nested locally, using as many CPU threads as you allow.
+Every visit starts with the default settings. The browser keeps only the materials you save by name (spacing, sheet edge, turning and sheets) and that you have seen the tour; no cookies. Files are read and nested locally, using as many CPU threads as you allow. Nothing is uploaded, with one exception: a problem report you send yourself, with your drawings only if you leave that box ticked.
 
 ![Load the example, start nesting, pause and export](docs/media/quickstart.webp)
 
@@ -162,7 +162,7 @@ The bar at the top shows four steps: **Parts → Sheets → Nest → Export**. E
 - **Sheets on the fly**: add sheets, change their quantity, size or no-cut zones while nesting runs or is paused. The search carries on with the new sheets instead of starting again (its population of part orders stays). **＋ Add a sheet** (step 5) adds one more of your largest sheet whenever parts are left over.
 - **Pause / Resume / Reset**, **Distribute evenly** (spreads parts over the sheets), **Previous nests** list.
 - **Threads setting**: number of web workers used in parallel (with sparrow in use, a quarter of them, 1 to 4, run it and the rest nest).
-- **Report a problem** (Settings) opens a GitHub issue; its **debug package**: downloads one .zip with the parts, settings, sheets, the current result, a screenshot and the progress graph. To get back to exactly that situation, drop the .zip on the app (or open it with Open files), or put it in the app's `debug/` folder and open `index.html?package=debug/<name>.zip` (for example `http://127.0.0.1:5500/index.html?package=debug/nest-debug-20261213-124953.zip`). The parts, quantities, settings, sheets and the stored result are restored (Undo brings the old list back); press Start to nest again from there.
+- **Report a problem** (Settings) sends a report to the maintainer when the app has a [mailbox](server/report-mailbox/README.md), or opens a GitHub issue. Its **debug package** downloads one .zip with the parts, settings, sheets, the current result, a screenshot and the progress graph. To get back to exactly that situation, drop the .zip on the app (or open it with Open files), or put it in the app's `debug/` folder and open `index.html?package=debug/<name>.zip` (for example `http://127.0.0.1:5500/index.html?package=debug/nest-debug-20261213-124953.zip`). The parts, quantities, settings, sheets and the stored result are restored (Undo brings the old list back); press Start to nest again from there.
 - **Live view** with generation, layouts tried, parts placed, sheets used and material use.
 
 ### Lock parts in place

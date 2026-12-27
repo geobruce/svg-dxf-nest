@@ -62,7 +62,7 @@
       <div class="sm-group"><div class="sm-h" data-i18n="menu.help">Help</div>
       <button id="btnTour" class="ghost tour-help" type="button" title="Quick start tour" aria-label="Quick start tour" data-i18n-title="tour.help" data-i18n-aria="tour.help"><b aria-hidden="true">?</b> <span data-i18n="tour.help">Quick start tour</span></button></div>
       <div class="sm-group"><div class="sm-h" data-i18n="menu.debug">Bug report</div>
-      <button id="btnReportIssue" class="ghost" type="button" title="Describe a problem on GitHub, with a debug package if you like" data-i18n="btn.issue" data-i18n-title="btn.issue.title">Report a problem</button>
+      <button id="btnReportIssue" class="ghost" type="button" title="Tell us what went wrong, with a debug package if you like" data-i18n="btn.issue" data-i18n-title="btn.issue.title">Report a problem</button>
 </div>
     </div>
   </div>
@@ -124,7 +124,7 @@
         <a href="https://github.com/Jack000/SVGnest" target="_blank" rel="noopener">SVGnest</a> (MIT) by Jack Qiao. Geometry by
         <a href="https://sourceforge.net/projects/jsclipper/" target="_blank" rel="noopener">Clipper</a> (Boost licence, Angus Johnson). This tool is free software under the
         <a href="https://www.gnu.org/licenses/agpl-3.0.html" target="_blank" rel="noopener">AGPL-3.0</a> licence.
-        Runs 100% in your browser; files never leave your computer. <a href="https://github.com/geobruce/svg-dxf-nest" target="_blank" rel="noopener">Source</a>
+        Runs 100% in your browser; files stay on your computer, unless you send them with a problem report. <a href="https://github.com/geobruce/svg-dxf-nest" target="_blank" rel="noopener">Source</a>
       </footer>
     </aside>
     <div class="table-pane">
@@ -466,6 +466,7 @@
 
 <div id="dropOverlay" class="drop-overlay" hidden><div><b id="dropTitle" data-i18n="drop.overlay">Drop SVG / DXF / NSP files to import</b><span id="dropSub" data-i18n="drop.sub">They are added to the parts list.</span></div></div>
 <div id="toast" class="toast" hidden></div>
+<div id="crashBar" class="crash-bar" role="alert" hidden><span data-i18n="crash.text">Something went wrong. Would you like to report it?</span><button id="crashReport" class="primary small" type="button" data-i18n="btn.issue">Report a problem</button><button id="crashClose" class="ghost small" type="button" aria-label="Close" data-i18n-aria="rep.close">×</button></div>
 
 <script src="js/profiler.js"></script>
 <script src="js/i18n.js"></script>
@@ -506,6 +507,7 @@
 <script src="js/zip.js"></script>
 <script src="js/materials.js"></script>
 <script src="js/stock.js"></script>
+<script src="js/report-mailbox.js"></script>
 <script src="js/report-issue.js"></script>
 <script src="js/series.js"></script>
 <script src="js/locks.js"></script>
