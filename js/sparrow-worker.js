@@ -54,6 +54,9 @@ self.onmessage = async (e) => {
     } else if (m.type === 'solveStrip') {
       if (!wasm) wasm = await loading;
       post({ type: 'solved', info: SparrowBridge.solveStrip(job, core, wasm, m, post) });
+    } else if (m.type === 'solveAll') {
+      if (!wasm) wasm = await loading;
+      post({ type: 'solved', info: SparrowBridge.solveAll(job, core, wasm, m, post) });
     } else if (m.type === 'merge') {
       post({ type: 'merged', result: SparrowBridge.mergeSheet(core, m) });
     }

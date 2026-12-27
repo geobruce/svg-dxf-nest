@@ -323,3 +323,12 @@ Design: DESIGN-JOBS-AND-SHEETS.md. The engine is unchanged.
 - Start settings: 10 mm between parts, 20 mm to the sheet edge (DEFAULTS in app.js, user wish 2026-12-26); the examples keep their own tested values.
 - Which cutter fits: js/cutter-check.js (`analyze`, `describe`), box `#cutterBox` under the spacing, table in the report, report.html per job in the zip of all jobs. Exact arcs come from `curves`; a pocket only counts where it lies on the part.
 - Shared cut lines (planned): gap = cutter diameter exactly; shared line in the middle of the gap on its own layer, to be cut on the line without compensation; the other edges stay part outlines with compensation. Needs the cutter diameter, straight parallel edges, tabs, and no pocket over a shared edge.
+
+## All sheets at once: our own sparrow (27 Dec 2026)
+
+- `engine/` = wrapper (`src/lib.rs`) + patches on sparrow 0.3.0 (07f8bf5) and jagua-rs 2.0.0. Rust does not run on the user's PC (Smart App Control): push to the branch `engine/sparrow-build`, GitHub tests and builds it and commits `engine/pkg/`; then copy the three files to `lib/sparrow/` (see its README).
+- In the strip: `segments` (sheets with a bar between them) and `zones` (fixed shapes; tested in Rust, not used by the app yet: no-cut zones and leftover pieces could use it). Bars are 300 mm wide: a thin bar costs seconds of preparation. The solver starts from a given layout (`start`), `drop` gives up the last sheet at once (tried on CutNest test c6, 15 runs, never helped: not used by the app).
+- `SparrowBridge.solveAll`; driver: every other sparrow worker (`methods.all`), 30 s, every fourth run from nothing. Only for equal, plain rectangular sheets. A given layout: only small steps on the last sheet (`explore: 0`).
+- Compared with main c144dbb, 150 s, 9 threads each, side by side: staircase x3, CutNest tests c1-c6, kitchen birch 18, cheap 18 and 15 mm. 28 runs: 20 tighter, 6 equal, 2 less tight; one sheet fewer in 7, one more in 1 (c6: 5 or 6 sheets is a coin flip for every version).
+- Only the newer sparrow without `solveAll`: 1.2% shorter on one long strip, mixed results in the whole app.
+- Tried and left out: pausing `solveAll` when the last sheet is under 10% full (no clear gain).

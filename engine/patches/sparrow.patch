@@ -1,0 +1,290 @@
+diff --git a/src/eval/collision_loss.rs b/src/eval/collision_loss.rs
+index 63e023a..192d2f0 100644
+--- a/src/eval/collision_loss.rs
++++ b/src/eval/collision_loss.rs
+@@ -1,4 +1,4 @@
+-use crate::quantify::quantify_collision_poly_container;
++use crate::quantify::{fixed_zone, quantify_collision_poly_container, quantify_collision_poly_zone};
+ #[cfg(not(feature = "simd"))]
+ use crate::quantify::quantify_collision_poly_poly;
+ #[cfg(feature = "simd")]
+@@ -91,6 +91,11 @@ impl<'a> CollisionLossEvaluator<'a> {
+                 quantify_collision_poly_container(shape, self.layout.container().outer_cd().bbox())
+                     * self.ct.get_container_weight(self.current_pk),
+             ),
++            // svg-dxf-nest: fixed shapes count as the container
++            BasicHazardEntity::Hole { idx } => Some(
++                quantify_collision_poly_zone(shape, fixed_zone(self.layout, idx), self.layout.container().outer_cd().bbox())
++                    * self.ct.get_container_weight(self.current_pk),
++            ),
+             _ => unimplemented!("unsupported hazard entity"),
+         }
+     }
+diff --git a/src/optimizer/compress.rs b/src/optimizer/compress.rs
+index 65d4894..d54efd1 100644
+--- a/src/optimizer/compress.rs
++++ b/src/optimizer/compress.rs
+@@ -39,7 +39,7 @@ pub fn compression_phase(
+     while !term.kill() && let step = shrink_step_size(n_failed_attempts) && step >= config.shrink_range.1 {
+         let width = best_sol.strip_width();
+         let next_width = width * (1.0 - step);
+-        if next_width < width_lower_bound || next_width >= width {
++        if sep.prob.strip().fixed.is_none() && (next_width < width_lower_bound || next_width >= width) {
+             info!("[CMPR] stopping at strip width lower bound: {:.3}", width_lower_bound);
+             break;
+         }
+@@ -67,8 +67,18 @@ fn attempt_to_compress(sep: &mut Separator, init_sol: &SPSolution, r_shrink: f32
+     sep.rollback(init_sol, None);
+ 
+     // Shrink the container by the provided amount at a random position
+-    let new_width = init_sol.strip_width() * (1.0 - r_shrink);
+-    let split_pos = sep.rng.random_range(0.0..sep.prob.strip_width());
++    // (svg-dxf-nest: with sheets in a row, a random position on the last one, and the step is a share of that sheet)
++    let (new_width, first) = match sep.prob.strip().fixed {
++        Some(f) => {
++            let (start, end) = f.segments[f.last_segment(init_sol.strip_width())];
++            match super::next_width(&sep.prob, r_shrink * (end - start), super::min_item_width(&sep.prob), false) {
++                super::NextWidth::Shrink(w) => (w, start),
++                _ => return None,
++            }
++        }
++        None => (init_sol.strip_width() * (1.0 - r_shrink), 0.0),
++    };
++    let split_pos = sep.rng.random_range(first..sep.prob.strip_width());
+     sep.change_strip_width(new_width, Some(split_pos)).ok()?;
+ 
+     // Try to separate layout, if all collisions are eliminated, return the solution
+diff --git a/src/optimizer/explore.rs b/src/optimizer/explore.rs
+index fab6e2e..3a47a5f 100644
+--- a/src/optimizer/explore.rs
++++ b/src/optimizer/explore.rs
+@@ -29,11 +29,31 @@ pub fn exploration_phase(sep: &mut Separator, sol_listener: &mut impl SolutionLi
+ 
+     let mut feasible_sols = vec![sep.prob.save()];
+ 
+-    sol_listener.report(ReportType::ExplFeas, &feasible_sols[0]);
++    // svg-dxf-nest: a given layout can touch by a rounding error: separate it first; then give up its last sheet when asked to
++    let fixed = sep.prob.strip().fixed;
++    let min_item = super::min_item_width(&sep.prob);
++    if fixed.is_some() && sep.ct.get_total_loss() > 0.0 {
++        let (sol, ct) = sep.separate(term, sol_listener);
++        feasible_sols[0] = sol;
++        if ct.get_total_loss() > 0.0 {
++            best_width = f32::INFINITY; // not a layout yet: the first one that is gets reported, however long
++        }
++    }
++
++    if best_width.is_finite() {
++        sol_listener.report(ReportType::ExplFeas, &feasible_sols[0]);
++    }
+     info!("[EXPL] starting optimization with initial width: {:.3} ({:.3}%)",current_width,sep.prob.density() * 100.0);
+ 
+     let mut infeas_sol_pool: Vec<(SPSolution, f32)> = vec![];
+ 
++    if fixed.is_some_and(|f| f.drop_first)
++        && let super::NextWidth::DropSegment(w) = super::next_width(&sep.prob, 0.0, min_item, true)
++        && sep.drop_segment(w).is_ok()
++    {
++        current_width = w;
++    }
++
+     while !term.kill() {
+         // Attempt to separate the current layout
+         let local_best = sep.separate(term, sol_listener);
+@@ -47,6 +67,18 @@ pub fn exploration_phase(sep: &mut Separator, sol_listener: &mut impl SolutionLi
+                 feasible_sols.push(local_best.0.clone());
+                 sol_listener.report(ReportType::ExplFeas, &local_best.0);
+             }
++            // svg-dxf-nest: with sheets in a row only the last one shrinks, and at the end it goes
++            if fixed.is_some() {
++                let resized = match super::next_width(&sep.prob, current_width * config.shrink_step, min_item, false) {
++                    super::NextWidth::Shrink(w) => sep.change_strip_width(w, None).map(|()| w),
++                    super::NextWidth::DropSegment(w) => sep.drop_segment(w).map(|()| w),
++                    super::NextWidth::Stop => break,
++                };
++                let Ok(w) = resized else { break };
++                current_width = w;
++                infeas_sol_pool.clear();
++                continue;
++            }
+             // Shrink the strip width and clear the infeasible solution pool
+             let next_width = current_width * (1.0 - config.shrink_step);
+             if next_width < width_lower_bound || next_width >= current_width {
+diff --git a/src/optimizer/mod.rs b/src/optimizer/mod.rs
+index 4fb66f0..c8cafa7 100644
+--- a/src/optimizer/mod.rs
++++ b/src/optimizer/mod.rs
+@@ -81,6 +81,37 @@ pub fn optimize(
+     Ok(cmpr_sol)
+ }
+ 
++/// svg-dxf-nest: the next width to try.
++pub(crate) enum NextWidth {
++    Shrink(f32),
++    /// Give up the last sheet: the strip ends where the sheet before it ends.
++    DropSegment(f32),
++    Stop,
++}
++
++/// svg-dxf-nest: with sheets in a row only the last one gets shorter, by `shrink` (mm); when nothing fits in what is left of it, it is given up.
++pub(crate) fn next_width(prob: &SPProblem, shrink: f32, min_item: f32, drop: bool) -> NextWidth {
++    let strip = prob.strip();
++    let Some(fixed) = strip.fixed else { return NextWidth::Stop };
++    let inset = 2.0 * strip.shape_modify_config.offset.unwrap_or(0.0);
++    let area: f32 = prob.instance().items.iter().map(|(item, qty)| item.shape_cd().area() * *qty as f32).sum();
++    let enough = |w: f32| fixed.usable_length(w, inset) * (strip.fixed_height - inset) >= area * 0.9999;
++    let k = fixed.last_segment(strip.width);
++    let next = strip.width - shrink;
++    if !drop && next - fixed.segments[k].0 - inset >= min_item {
++        return if enough(next) { NextWidth::Shrink(next) } else { NextWidth::Stop };
++    }
++    match k > 0 && enough(fixed.segments[k - 1].1) {
++        true => NextWidth::DropSegment(fixed.segments[k - 1].1),
++        false => NextWidth::Stop,
++    }
++}
++
++/// svg-dxf-nest: no item is narrower than this, whatever way it lies.
++pub(crate) fn min_item_width(prob: &SPProblem) -> f32 {
++    prob.instance().items.iter().map(|(item, _)| 2.0 * item.shape_cd().poi().radius).fold(f32::INFINITY, f32::min)
++}
++
+ /// Conservative lower bound on strip width, including the container's inset.
+ /// Leave relative slack for f32 rotation and bounding-box rounding near exact fits.
+ fn strip_width_lower_bound(prob: &SPProblem) -> f32 {
+diff --git a/src/optimizer/separator.rs b/src/optimizer/separator.rs
+index 5f1121a..7e9a1ec 100644
+--- a/src/optimizer/separator.rs
++++ b/src/optimizer/separator.rs
+@@ -233,9 +233,34 @@ impl Separator {
+         new_pk
+     }
+ 
++    /// svg-dxf-nest: ends the strip at `new_width`, the end of an earlier sheet, and puts what lay beyond it anywhere on the sheets that are left.
++    pub fn drop_segment(&mut self, new_width: f32) -> anyhow::Result<()> {
++        let Some(fixed) = self.prob.strip().fixed else { return Ok(()) };
++        let height = self.prob.strip().fixed_height;
++        self.change_strip_width(new_width, Some(f32::INFINITY))?;
++        let left = fixed.last_segment(new_width) + 1;
++        let homeless = self.prob.layout().placed_items().iter()
++            .filter(|(_, pi)| pi.shape().centroid().0 > new_width)
++            .map(|(pk, pi)| (pk, pi.d_transf(), pi.shape().bbox()))
++            .collect_vec();
++        for (pk, dt, bbox) in homeless {
++            let (start, end) = fixed.segments[self.rng.random_range(0..left)];
++            let x = start + self.rng.random::<f32>() * (end - start - bbox.width()).max(0.0);
++            let y = self.rng.random::<f32>() * (height - bbox.height()).max(0.0);
++            let (tx, ty) = dt.translation();
++            let moved = DTransformation::new(dt.rotation(), (tx + x - bbox.x_min, ty + y - bbox.y_min)).with_reflection(dt.reflected);
++            self.move_item(pk, moved);
++        }
++        Ok(())
++    }
++
+     pub fn change_strip_width(&mut self, new_width: f32, split_position: Option<f32>) -> anyhow::Result<()> {
+         //if no split position is provided, use the center of the strip
+-        let split_position = split_position.unwrap_or(self.prob.strip_width() / 2.0);
++        // svg-dxf-nest: or, with sheets in a row, the start of the last sheet: the others stay as they are
++        let split_position = split_position.unwrap_or_else(|| match self.prob.strip().fixed {
++            Some(f) => f.segments[f.last_segment(self.prob.strip_width())].0,
++            None => self.prob.strip_width() / 2.0,
++        });
+         let delta = new_width - self.prob.strip_width();
+ 
+         //shift all items right of the split position
+diff --git a/src/quantify/mod.rs b/src/quantify/mod.rs
+index 492bc88..8820780 100644
+--- a/src/quantify/mod.rs
++++ b/src/quantify/mod.rs
+@@ -1,5 +1,6 @@
+ use crate::consts::OVERLAP_PROXY_EPSILON_DIAM_RATIO;
+ use crate::quantify::overlap_proxy::overlap_area_proxy;
++use jagua_rs::entities::Layout;
+ use jagua_rs::geometry::geo_traits::DistanceTo;
+ use jagua_rs::geometry::primitives::{Rect, SPolygon};
+ 
+@@ -31,6 +32,24 @@ pub fn calc_shape_penalty(s1: &SPolygon, s2: &SPolygon) -> f32 {
+     (p1 * p2).sqrt()
+ }
+ 
++/// svg-dxf-nest: a collision with a fixed shape of the strip. For a bar over the full height (what lies between two sheets) only the way out
++/// along the strip counts; any other shape is treated like an item.
++pub fn quantify_collision_poly_zone(s: &SPolygon, zone: &SPolygon, c_bbox: Rect) -> f32 {
++    let (b, z) = (s.bbox(), zone.bbox());
++    let is_bar = z.y_min <= c_bbox.y_min && z.y_max >= c_bbox.y_max && zone.area() >= 0.98 * z.area();
++    if !is_bar {
++        return quantify_collision_poly_poly(s, zone);
++    }
++    let way_out = f32::min(b.x_max - z.x_min, z.x_max - b.x_min).max(0.0);
++    let overlap = way_out * b.height() + 0.0001 * b.area();
++    2.0 * overlap.sqrt() * calc_shape_penalty(s, s)
++}
++
++/// svg-dxf-nest: the fixed shape `idx` of a layout (its hazard is `Hole { idx }`).
++pub fn fixed_zone(l: &Layout, idx: usize) -> &SPolygon {
++    &l.container().quality_zones()[0].as_ref().expect("a hole without a zone").shapes_cd()[idx]
++}
++
+ /// Quantifies a collision between a simple polygon and the exterior of the container.
+ #[inline(always)]
+ pub fn quantify_collision_poly_container(s: &SPolygon, c_bbox: Rect) -> f32 {
+diff --git a/src/quantify/tracker.rs b/src/quantify/tracker.rs
+index aeef915..74888f6 100644
+--- a/src/quantify/tracker.rs
++++ b/src/quantify/tracker.rs
+@@ -1,6 +1,6 @@
+ use crate::consts::{GLS_WEIGHT_DECAY, GLS_WEIGHT_MAX, GLS_WEIGHT_MAX_INC_RATIO, GLS_WEIGHT_MIN_INC_RATIO};
+ use crate::quantify::pair_matrix::PairMatrix;
+-use crate::quantify::{quantify_collision_poly_container, quantify_collision_poly_poly};
++use crate::quantify::{fixed_zone, quantify_collision_poly_container, quantify_collision_poly_poly, quantify_collision_poly_zone};
+ use crate::util::assertions::tracker_matches_layout;
+ use jagua_rs::collision_detection::hazards::collector::{BasicHazardCollector, HazardCollector};
+ use jagua_rs::collision_detection::hazards::BasicHazardEntity;
+@@ -76,7 +76,13 @@ impl CollisionTracker {
+                 BasicHazardEntity::Exterior => {
+                     let loss = quantify_collision_poly_container(shape, l.container().outer_cd().bbox());
+                     assert!(loss > 0.0, "loss for a collision should be > 0.0");
+-                    self.container_collisions[idx].loss = loss;
++                    self.container_collisions[idx].loss += loss;
++                }
++                // svg-dxf-nest: fixed shapes count as the container
++                BasicHazardEntity::Hole { idx: zone } => {
++                    let loss = quantify_collision_poly_zone(shape, fixed_zone(l, *zone), l.container().outer_cd().bbox());
++                    assert!(loss > 0.0, "loss for a collision should be > 0.0");
++                    self.container_collisions[idx].loss += loss;
+                 }
+                 _ => unimplemented!("unsupported hazard entity"),
+             }
+diff --git a/src/util/assertions.rs b/src/util/assertions.rs
+index ba16473..97aeee6 100644
+--- a/src/util/assertions.rs
++++ b/src/util/assertions.rs
+@@ -1,5 +1,5 @@
+ use crate::quantify::tracker::CollisionTracker;
+-use crate::quantify::{quantify_collision_poly_container, quantify_collision_poly_poly};
++use crate::quantify::{fixed_zone, quantify_collision_poly_container, quantify_collision_poly_poly, quantify_collision_poly_zone};
+ use float_cmp::{approx_eq, assert_approx_eq};
+ use itertools::Itertools;
+ use jagua_rs::collision_detection::hazards::collector::{BasicHazardCollector, HazardCollector};
+@@ -120,13 +120,14 @@ pub fn tracker_matches_layout(ct: &CollisionTracker, l: &Layout) -> bool {
+                 }
+             }
+         }
+-        if collector.contains_entity(&BasicHazardEntity::Exterior) {
+-            let stored_loss = ct.get_container_loss(pk1);
+-            let calc_loss = quantify_collision_poly_container(pi1.shape(), l.container().outer_cd().bbox());
+-            assert_approx_eq!(f32, stored_loss, calc_loss, ulps = 5);
+-        } else {
+-            assert_eq!(ct.get_container_loss(pk1), 0.0);
+-        }
++        // svg-dxf-nest: the container and the fixed shapes together
++        let c_bbox = l.container().outer_cd().bbox();
++        let calc_loss = collector.iter().map(|(_, he)| match he {
++            BasicHazardEntity::Exterior => quantify_collision_poly_container(pi1.shape(), c_bbox),
++            BasicHazardEntity::Hole { idx } => quantify_collision_poly_zone(pi1.shape(), fixed_zone(l, *idx), c_bbox),
++            _ => 0.0,
++        }).sum::<f32>();
++        assert_approx_eq!(f32, ct.get_container_loss(pk1), calc_loss, epsilon = 1e-4 * calc_loss, ulps = 5);
+     }
+ 
+     true

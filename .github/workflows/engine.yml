@@ -1,0 +1,51 @@
+# Builds engine/ (sparrow with our changes) to WebAssembly and commits the result to this branch, in engine/pkg.
+name: engine
+on:
+  push:
+    branches: [engine/sparrow-build]
+    paths: ['engine/**', '!engine/pkg/**', '.github/workflows/engine.yml']
+permissions:
+  contents: write
+concurrency: { group: engine, cancel-in-progress: true }
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      TOOLCHAIN: nightly-2026-08-30   # sparrow's SIMD code needs a nightly compiler
+      SPARROW: 07f8bf5
+      JAGUA: v2.0.0
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compiler
+        run: rustup toolchain install $TOOLCHAIN --profile minimal -t wasm32-unknown-unknown && rustup default $TOOLCHAIN
+      - name: Sources and patches
+        working-directory: engine
+        run: |
+          git clone -q https://github.com/JeroenGar/sparrow.git vendor/sparrow && git -C vendor/sparrow checkout -q $SPARROW
+          git clone -q https://github.com/JeroenGar/jagua-rs.git vendor/jagua-rs && git -C vendor/jagua-rs checkout -q $JAGUA
+          git -C vendor/sparrow apply ../../patches/sparrow.patch
+          git -C vendor/jagua-rs apply ../../patches/jagua-rs.patch
+      - name: Test and build
+        working-directory: engine
+        shell: bash
+        run: |
+          mkdir -p pkg; rm -f pkg/*
+          set -o pipefail
+          ( cargo test --features simd -- --nocapture 2>&1 | tail -n 150 > pkg/test.log; echo "exit ${PIPESTATUS[0]}" >> pkg/test.log ) &
+          ( RUSTFLAGS="-Ctarget-feature=+simd128" cargo build --release --target wasm32-unknown-unknown --features simd --target-dir target-wasm 2>&1 | tail -n 150 > pkg/build.log; echo "exit ${PIPESTATUS[0]}" >> pkg/build.log ) &
+          wait
+          W=target-wasm/wasm32-unknown-unknown/release/sparrow_nest.wasm
+          if [ -f $W ]; then
+            V=$(grep -A1 'name = "wasm-bindgen"' Cargo.lock | tail -1 | cut -d'"' -f2)
+            cargo install -q wasm-bindgen-cli --version $V --locked
+            wasm-bindgen $W --target web --no-typescript --out-dir pkg --out-name sparrow_nest
+          fi
+          cp Cargo.lock pkg/Cargo.lock.txt
+          python3 licences.py > pkg/THIRD_PARTY_NOTICES.txt
+          git rev-parse HEAD > pkg/source.txt
+          ls -l pkg; tail -n 30 pkg/*.log
+      - name: Save the result to this branch
+        run: |
+          git config user.name github-actions; git config user.email github-actions@users.noreply.github.com
+          git add -f engine/pkg && git commit -qm "Engine built by GitHub" && git pull -q --rebase && git push -q

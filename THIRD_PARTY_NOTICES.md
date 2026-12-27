@@ -48,14 +48,12 @@ See `lib/planck.LICENSE.txt` (Copyright (c) Erin Catto, Ali Shakiba).
 
 ## sparrow (lib/sparrow)
 
-The browser build of the strip packing solver **sparrow** is included unchanged (only renamed; the file names, download source and SHA-256 sums are in `lib/sparrow/README.md`). It is used by `js/sparrow-worker.js` and `js/sparrow-bridge.js` (both part of this project) and runs on the user's computer.
+The strip packing solver **sparrow**, changed for this app and built to WebAssembly by GitHub from `engine/` (see `engine/README.md`). It is used by `js/sparrow-worker.js` and `js/sparrow-bridge.js` and runs on the user's computer.
 
 | Component | Licence | Copyright | Source |
 |---|---|---|---|
-| sparrow (the solver) | MIT | (c) Jeroen Gardeyn, KU Leuven | https://github.com/JeroenGar/sparrow, revision 7f0e10f946f70a86138d3938548a13ee46464f39 |
-| sparrow studio (the WebAssembly bridge and web build; the file `sparrow_web.js` and the glue code of the `.wasm`) | MIT | (c) Jeroen Gardeyn | https://github.com/JeroenGar/sparrow-studio |
-| jagua-rs 0.8.3 (collision engine inside the `.wasm`), **unmodified** | MPL-2.0 | (c) Jeroen Gardeyn | https://github.com/JeroenGar/jagua-rs/tree/a15ddd4909c5bd4d619c1878342c7b71ab27ac4a/jagua-rs |
+| sparrow 0.3.0 (the solver), **changed** | MIT | (c) Jeroen Gardeyn, KU Leuven | https://github.com/JeroenGar/sparrow, revision 07f8bf5, with `engine/patches/sparrow.patch` |
+| jagua-rs 2.0.0 (collision engine), **changed** | MPL-2.0 | (c) Jeroen Gardeyn | https://github.com/JeroenGar/jagua-rs/tree/v2.0.0, with `engine/patches/jagua-rs.patch` (the changes are under MPL-2.0 too) |
+| the bridge to JavaScript (`engine/src`), modelled on that of sparrow studio | AGPL-3.0, sparrow studio: MIT | (c) this project, (c) Jeroen Gardeyn | https://github.com/JeroenGar/sparrow-studio |
 
-The source code of jagua-rs, as the MPL-2.0 asks, is available at the link above (also https://crates.io/api/v1/crates/jagua-rs/0.8.3/download). The `.wasm` file also contains the Rust standard library and the other Rust packages listed in `lib/sparrow/THIRD_PARTY_NOTICES.txt` (a conservative superset of what is linked in).
-
-The full licence texts of all of it (sparrow, sparrow studio, jagua-rs and every package of the build) are in [`lib/sparrow/THIRD_PARTY_NOTICES.txt`](lib/sparrow/THIRD_PARTY_NOTICES.txt), which is shipped with the files and must stay with them.
+The full licence texts of these and of every other Rust package in the file are in [`lib/sparrow/THIRD_PARTY_NOTICES.txt`](lib/sparrow/THIRD_PARTY_NOTICES.txt), which must stay with the files.
