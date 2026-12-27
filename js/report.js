@@ -119,7 +119,8 @@ var k=t.getAttribute('data-k');clear();if(sel===k){sel=null;return}sel=k;hl(k,1)
 
     // ---- per type totals over the full layout (for copy k of n)
     const typeCount = new Map(); // t -> placed copies in the full layout
-    for (const s of layout.sheets || []) for (const pl of s.placements) typeCount.set(pl.t, (typeCount.get(pl.t) || 0) + 1);
+    const times = (s) => s.times || 1; // (js/series.js: identical sheets are here once)
+    for (const s of layout.sheets || []) for (const pl of s.placements) typeCount.set(pl.t, (typeCount.get(pl.t) || 0) + times(s));
     const typeSeq = new Map();
     const partCache = new Map();
     const part = (t) => { if (!partCache.has(t)) partCache.set(t, lookup.part(t)); return partCache.get(t); };
@@ -137,7 +138,7 @@ var k=t.getAttribute('data-k');clear();if(sel===k){sel=null;return}sel=k;hl(k,1)
         const p = part(pl.t);
         const k = (typeSeq.get(pl.t) || 0) + 1;
         typeSeq.set(pl.t, k);
-        placedAll++;
+        placedAll += times(s);
         if (!wanted.has(s)) return;
         // bbox of the placed outer ring (for label position / size)
         let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
@@ -173,11 +174,11 @@ var k=t.getAttribute('data-k');clear();if(sel===k){sel=null;return}sel=k;hl(k,1)
     }
     const unplacedN = unplacedList.length;
     const totalParts = placedAll + unplacedN;
-    const sheetsUsed = (layout.sheets || []).length;
+    const sheetsUsed = (layout.sheets || []).reduce((n, s) => n + times(s), 0);
     let usedArea = 0, partArea = 0;
     for (const s of layout.sheets || []) {
-      usedArea += lookup.sheet(s.si).area || 0;
-      for (const pl of s.placements) partArea += part(pl.t).area || 0;
+      usedArea += times(s) * (lookup.sheet(s.si).area || 0);
+      for (const pl of s.placements) partArea += times(s) * (part(pl.t).area || 0);
     }
     const usePct = usedArea > 0 ? Math.round((partArea / usedArea) * 1000) / 10 : 0;
 
@@ -214,7 +215,7 @@ var k=t.getAttribute('data-k');clear();if(sel===k){sel=null;return}sel=k;hl(k,1)
     sheetInfo.forEach(({ s, idx, sh, items }, n) => {
       const W = sh.w, Hh = sh.h;
       const fs = r3(Math.max(Math.min(W, Hh) / 45, 1e-6));
-      H.push('<section class="card sheet-sec"><h2>Sheet ' + (idx + 1) + ': ' + esc(sh.name) + ' <small style="font-weight:400;color:var(--mut)">' +
+      H.push('<section class="card sheet-sec"><h2>' + (times(s) > 1 ? times(s) + '\u00D7 ' : '') + 'Sheet ' + (idx + 1) + ': ' + esc(sh.name) + ' <small style="font-weight:400;color:var(--mut)">' +
         fl(W) + ' \u00D7 ' + fl(Hh) + ' ' + U + ', ' + items.length + ' part' + (items.length === 1 ? '' : 's') + '</small></h2>');
       const pad = Math.max(W, Hh) * 0.01;
       H.push('<svg class="sheet" xmlns="http://www.w3.org/2000/svg" viewBox="' + r3(-pad) + ' ' + r3(-pad) + ' ' + r3(W + 2 * pad) + ' ' + r3(Hh + 2 * pad) + '">');
@@ -271,7 +272,7 @@ var k=t.getAttribute('data-k');clear();if(sel===k){sel=null;return}sel=k;hl(k,1)
     (layout.sheets || []).forEach((s, idx) => {
       for (const pl of s.placements) {
         if (!list.has(pl.t)) list.set(pl.t, { placed: 0, sheets: new Set() });
-        const e = list.get(pl.t); e.placed++; e.sheets.add(idx + 1);
+        const e = list.get(pl.t); e.placed += times(s); e.sheets.add(idx + 1);
       }
     });
     for (const u of unplacedList) if (u && u.t != null && !list.has(u.t)) list.set(u.t, { placed: 0, sheets: new Set() });

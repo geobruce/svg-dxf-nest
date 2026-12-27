@@ -411,6 +411,7 @@
             <button id="btnDXF" class="primary" disabled data-i18n="btn.exportDXF">Export DXF</button>
             <button id="btnSVG" class="primary" disabled data-i18n="btn.exportSVG">Export SVG</button>
             <button id="btnReport" class="primary" disabled title="Open a printable report of the best layout in a new tab (use your browser's Print to save it as a PDF)" data-i18n="btn.report" data-i18n-title="btn.report.title">Report</button>
+            <button id="btnList" class="primary" type="button" disabled title="Every different sheet with how often to make it, to print" data-i18n="btn.list" data-i18n-title="btn.list.title">Production list</button>
           </div>
           <button id="btnExportJobs" class="ghost" type="button" hidden title="One .zip with a folder per job: the DXF and the SVG" data-i18n="exp.jobs" data-i18n-title="exp.jobs.title">All jobs (.zip)</button>
           <div class="grid export-opts">
@@ -419,6 +420,7 @@
             <label class="check" title="Write the no-cut zone outlines to the SVG / DXF export (layer KEEPOUT). Leave off if your laser would cut them." data-i18n-title="steps.export.keepouts.title"><input id="exportKeepouts" type="checkbox"> <span data-i18n="steps.export.keepouts">Include no-cut zone outlines in exports</span> <span class="muted" data-i18n="steps.export.keepouts.note">(layer KEEPOUT)</span></label>
             <label class="check" title="Write the texts kept from your drawings to the SVG / DXF export on their own layer INFO (grey). They are information only: switch that layer off on your laser." data-i18n-title="steps.export.texts.title"><input id="exportTexts" type="checkbox"> <span data-i18n="steps.export.texts">Include texts</span> <span class="muted" data-i18n="steps.export.texts.note">(layer INFO, not for cutting)</span></label>
             <label class="check" title="Write the name of every part on it, on its own layer svg-dxf-nest-info-label. Information only: do not cut that layer." data-i18n-title="steps.export.labels.title"><input id="exportLabels" type="checkbox"> <span data-i18n="steps.export.labels">Part names on the parts (layer svg-dxf-nest-info-label)</span></label>
+            <label class="check" title="A page to print is saved with every SVG and DXF: every different sheet, how often to make it, and its parts." data-i18n-title="list.export.title"><input id="exportList" type="checkbox"> <span data-i18n="list.export">Save a production list too</span></label>
             <label class="check" id="exportLockedL" hidden title="Off: the locked parts are left out of the SVG and DXF file, for instance because they were cut already." data-i18n-title="lock.export.title"><input id="exportLocked" type="checkbox"><span data-i18n="lock.export">Locked parts too</span></label>
           </div>
         </div>
@@ -508,6 +510,7 @@
 <script src="js/zip.js"></script>
 <script src="js/materials.js"></script>
 <script src="js/stock.js"></script>
+<script src="js/series.js"></script>
 <script src="js/locks.js"></script>
 <script src="js/filler.js"></script>
 <script src="js/hand-place.js"></script>

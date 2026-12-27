@@ -19,7 +19,7 @@
  * check -> {type: 'checked', result: {fits: [bool per type], why: [string per type]}, nOri}
  * Placements carry angle and flip as the truth; r is the index into the type's orientation list,
  * or -1 for an angle found by edge matching (cfg.edgeMatch) that is not in the list. */
-importScripts('profiler.js', '../lib/clipper.js', 'geometry.js', 'minkowski.js', 'ga.js', 'polyomino.js', 'ring-pattern.js', 'offcut.js', 'nest-core.js', 'sparrow-bridge.js', 'separate.js', 'shove.js', 'part-roles.js', 'tight-fill.js', 'partners.js', 'sheet-fill.js');
+importScripts('profiler.js', '../lib/clipper.js', 'geometry.js', 'minkowski.js', 'ga.js', 'polyomino.js', 'ring-pattern.js', 'offcut.js', 'nest-core.js', 'sparrow-bridge.js', 'separate.js', 'shove.js', 'part-roles.js', 'tight-fill.js', 'partners.js', 'sheet-fill.js', 'locks.js', 'settle.js');
 try { importScripts('nearest.js'); } catch (_) { /* JS distance fallback */ }
 importScripts('search-lab.js');
 let core = null, initData = null, sepJob = null, lab = null, filling = null, fillClip = null;
@@ -164,6 +164,10 @@ async function handle(e) {
       result = SparrowBridge.level({ types: initData.types, sheets: initData.sheets, cfg: initData.cfg, instances, queue: m.sheetQueue }, core, m);
     } catch (err) { console.error(err); }
     self.postMessage({ type: 'leveled', result });
+  } else if (m.type === 'settle') { // the parts of the best layout slide together (js/settle.js) -> settled {result or null}
+    let result = null;
+    try { result = Settle.settle(initData, core, m.layout, m.sheetQueue, 3000); } catch (err) { console.error(err); }
+    self.postMessage({ type: 'settled', result: result && result.layout });
   } else if (m.type === 'compact') {
     try {
       const onImprove = (r) => self.postMessage({ type: 'improve', job: m.job, result: r });
