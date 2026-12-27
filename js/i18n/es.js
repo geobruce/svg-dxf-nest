@@ -568,6 +568,7 @@ I18n.add('es', {
   'err.noSheets': 'Añade al menos una chapa.',
   'toast.settingsLater': 'El cambio de ajuste se aplica cuando vuelvas a iniciar el anidado.',
   'toast.openLines': '{n} línea(s) abierta(s) fuera de cualquier forma ignorada(s) en {file}',
+  'toast.solids': "{file} contiene cuerpos 3D, no contornos planos. Exporta las caras planas desde tu programa CAD (por ejemplo como boceto o desarrollo) y añade ese archivo.",
   'toast.noShapes': 'No se encontraron formas cerradas en {file}',
   'toast.readFail': 'No se pudo leer {file}: {msg}',
   'toast.geomOne': 'La comprobación de geometría encontró algo que revisar.',

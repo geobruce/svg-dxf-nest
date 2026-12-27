@@ -111,6 +111,7 @@ The bar at the top shows four steps: **Parts → Sheets → Nest → Export**. E
   - A pocket drawn on its own DXF layer that runs out over the edge of a part stays with that part.
   - Enter confirms, Esc cancels. The **Preview / options** button on the file in step 1 reopens it at any time.
 
+- **Colours in an SVG** count as layers: a file with red and green lines asks what each colour is (cut, work on the part, information, leave out). Inkscape layers work the same way. The SVG and DXF exports keep the colours.
 - **Layers**: for every layer of a DXF you say what its lines are: part outline and holes, work on the part (pocket, drilling, engraving), information only, or leave out. The app fills in a guess from the layer name. A pocket that sticks out over the edge of a part takes part in the spacing, and a pocket or drill hole is never used as a hole to nest in. Information does not count.
 - **Sheets and spacing per job**: importing several files at once, each job gets its own sheets, spacing, sheet edge and rotations in the same window.
 
@@ -156,6 +157,9 @@ The bar at the top shows four steps: **Parts → Sheets → Nest → Export**. E
 - **📦 Debug package** (Advanced): downloads one .zip with the parts, settings, sheets, the current result, a screenshot and the progress graph. To get back to exactly that situation, drop the .zip on the app (or open it with Open files), or put it in the app's `debug/` folder and open `index.html?package=debug/<name>.zip` (for example `http://127.0.0.1:5500/index.html?package=debug/nest-debug-20261213-124953.zip`). The parts, quantities, settings, sheets and the stored result are restored (Undo brings the old list back); press Start to nest again from there.
 - **Live view** with generation, layouts tried, parts placed, sheets used and material use.
 - **🎡 Tumble sort** (just for fun): the sheet spins like a fortune wheel and parts drop in one by one under 2D physics. ← → turn the wheel, Space toggles auto-spin, P pauses (the parts settle and freeze), Esc cancels. Parts that fall out are dropped again. The result is checked for overlaps and becomes a normal layout. Not an efficient nest.
+
+### Lock parts in place
+- Pause, click a part and choose **Lock here**, or **Lock whole sheet**. Locked parts keep their exact place; **Resume** nests the other parts around them. Click a locked part to unlock it. The export can leave the locked parts out, for a sheet that is partly cut already.
 
 ### Cut lines and remnants
 - **Remnant cut**: a straight or stepped line separating the used part of the sheet from the remnant; it steers around the no-cut zones it would cross. **Save remnant as sheet** adds the offcut as a shape sheet.

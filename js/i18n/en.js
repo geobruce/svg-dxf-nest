@@ -584,6 +584,7 @@ I18n.add('en', {
   'err.noSheets': 'Add at least one sheet.',
   'toast.settingsLater': 'Settings change applies when you start nesting again.',
   'toast.openLines': '{n} open line(s) outside any shape ignored in {file}',
+  'toast.solids': "{file} holds 3D bodies, no flat outlines. Export the flat faces from your CAD program (for example as a sketch or a flat pattern) and add that file.",
   'toast.noShapes': 'No closed shapes found in {file}',
   'toast.readFail': 'Could not read {file}: {msg}',
   'toast.geomOne': 'The geometry check found something to review.',

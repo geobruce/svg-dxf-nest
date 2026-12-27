@@ -486,7 +486,7 @@
       const isRect = polys.length === 1 && polys[0].length === 1 && polys[0][0].length === 4 &&
         Math.abs(pathArea(polys[0][0]) - (bb.maxX - bb.minX) * (bb.maxY - bb.minY)) < 1;
       const rawBounds = isRect ? outlineBounds(sh.rings.flat(), 1, 0, false) : null;
-      s = { polys, rings, bb, isRect, rawBounds, area: sh.area * SCALE * SCALE, w: (sh.bbW || 1) * SCALE, h: (sh.bbH || 1) * SCALE };
+      s = { zoned: kos.length > 0, polys, rings, bb, isRect, rawBounds, area: sh.area * SCALE * SCALE, w: (sh.bbW || 1) * SCALE, h: (sh.bbH || 1) * SCALE };
       sheetPrepCache.set(si, s);
       return s;
     }
@@ -768,7 +768,7 @@
         for (const rings of S.polys) {
           const bb = pathsBBox(rings);
           if (bb.maxX - bb.minX < B.bb.maxX - B.bb.minX || bb.maxY - bb.minY < B.bb.maxY - B.bb.minY) continue;
-          const one = ifpConv({ polys: [rings], rings, bb }, B);
+          const one = ifpConv({ polys: [rings], rings, bb, zoned: S.zoned }, B);
           if (!one) return null;
           for (const q of one) all.push(q);
         }
@@ -804,7 +804,7 @@
       const fit = clip([rect], blocked, CL.ClipType.ctDifference).filter(thick);
       // a convolution that folds back on itself can leave a hole in what is blocked: a "free" region right over a no-cut zone.
       // One spot of every region is tried; when the part is not inside the sheet there, the slower exact way is taken (see ifp)
-      for (const r of fit) {
+      if (S.zoned) for (const r of fit) {
         if (!CL.Clipper.Orientation(r)) continue;
         const over = clip([translatePath(Bo, r[0].X, r[0].Y)], S.rings, CL.ClipType.ctDifference);
         if (over.length && offsetPaths(over, -50).length && !(B.rings.length > 1 && islands.length)) return null;

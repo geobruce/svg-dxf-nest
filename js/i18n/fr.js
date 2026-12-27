@@ -568,6 +568,7 @@ I18n.add('fr', {
   'err.noSheets': 'Ajoutez au moins une tôle.',
   'toast.settingsLater': 'Le changement de réglage s\'applique au prochain lancement de l\'imbrication.',
   'toast.openLines': '{n} ligne(s) ouverte(s) hors de toute forme ignorée(s) dans {file}',
+  'toast.solids': "{file} contient des volumes 3D, pas de contours plats. Exportez les faces planes depuis votre logiciel de CAO (par exemple une esquisse ou un développé) et ajoutez ce fichier.",
   'toast.noShapes': 'Aucune forme fermée trouvée dans {file}',
   'toast.readFail': 'Impossible de lire {file} : {msg}',
   'toast.geomOne': 'Le contrôle géométrique a trouvé quelque chose à vérifier.',

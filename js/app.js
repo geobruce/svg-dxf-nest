@@ -151,7 +151,8 @@
         const n = importText(file.name, text);
         added += n.parts;
         if (n.dropped) msgs.push(T('toast.openLines', { n: n.dropped, file: file.name }));
-        if (!n.parts) msgs.push(T('toast.noShapes', { file: file.name }));
+        const solids = n.src && n.src.raw.report && n.src.raw.report.skipped || {};
+        if (!n.parts) msgs.push(T(['3DSOLID', 'BODY', 'REGION', 'SURFACE', 'MESH'].some((k) => solids[k]) ? 'toast.solids' : 'toast.noShapes', { file: file.name }));
         if (n.src) srcs.push(n.src);
         if (n.times) timed.push(n.times);
         if (n.src && ImportPanel.status(n.src).problems) flagged.push(n.src);
@@ -4322,9 +4323,9 @@
       browser: navigator.userAgent, cores, language: I18n.lang, mode: uiMode,
       settings: Object.assign({}, settings),
       locks: locks.length ? locks.map((l) => Object.assign({}, l, { item: items.findIndex((it) => it.id === l.item), holder: sheetOrder().findIndex((h) => h.id === l.holder) })) : undefined,
-      sheets: rectSheets.map((r) => Object.assign({ w: r.w, h: r.h, qty: r.qty, grain: r.grain, noCutZones: r.koMode }, r.inf ? { inf: true } : {}, r.ord == null ? {} : { ord: r.ord }, r.shape ? { name: r.name, shape: r.shape } : {})),
+      sheets: rectSheets.map((r) => Object.assign({ w: r.w, h: r.h, qty: r.qty, grain: r.grain, noCutZones: koModeOf(r) }, r.keepouts && r.keepouts.length ? { keepouts: r.keepouts } : {}, r.inf ? { inf: true } : {}, r.ord == null ? {} : { ord: r.ord }, r.shape ? { name: r.name, shape: r.shape } : {})),
       files: [...sources.values()].map((s) => ({ name: s.name, options: s.opts })),
-      parts: items.map((it) => ({ name: it.name, file: it.file, size: [r1(it.w), r1(it.h)], area: r1(it.area), holes: (it.holes || []).length, qty: it.qty, useAs: it.isSheet ? 'sheet' : 'part', orient: it.orient || undefined, fit: it.fitWhy || undefined })),
+      parts: items.map((it) => ({ name: it.name, file: it.file, size: [r1(it.w), r1(it.h)], area: r1(it.area), holes: (it.holes || []).length, qty: it.qty, useAs: it.isSheet ? 'sheet' : 'part', noCutZones: it.isSheet ? koModeOf(it) : undefined, keepouts: it.isSheet && it.keepouts && it.keepouts.length ? it.keepouts : undefined, orient: it.orient || undefined, fit: it.fitWhy || undefined })),
       pieces: job ? job.total : 0,
       sparrow: job ? (window.SparrowBridge ? (() => { const m = SparrowBridge.modeOf(job); return m.mode ? 'usable on this job (' + (m.mode === 'single' ? 'one strip' : 'sheet by sheet') + ')' : m.why; })() : 'not loaded') : undefined,
       search: run ? { state: 'running', sparrowThreads: run.spW.length, sparrowMode: run.sp ? run.sp.mode : undefined, sparrowStopped: run.spOff || undefined, seconds: r1((performance.now() - run.t0) / 1000), generation: run.ga.generation + 1, layoutsTried: run.evaluated }
@@ -4557,7 +4558,7 @@
       for (const k of Object.keys(settings)) if (!skip.has(k) && dbg.settings && k in dbg.settings) settings[k] = dbg.settings[k];
       for (const f of fields) if (f !== 'units') showField(f);
       if (Array.isArray(dbg.sheets)) { // exactly the package's plain sheets (none: the sheet is a drawn outline, restored with its file)
-        rectSheets = dbg.sheets.map((s, i) => ({ id: 'r' + Date.now() + i, w: s.w, h: s.h, qty: s.qty, grain: s.grain == null ? null : s.grain, koMode: s.noCutZones || 'none', ...(s.inf ? { inf: true } : {}), ...(s.ord == null ? {} : { ord: s.ord }), ...(s.shape ? { name: s.name, shape: s.shape } : {}) }));
+        rectSheets = dbg.sheets.map((s, i) => ({ id: 'r' + Date.now() + i, w: s.w, h: s.h, qty: s.qty, grain: s.grain == null ? null : s.grain, koMode: s.noCutZones || 'none', ...(s.keepouts ? { keepouts: s.keepouts } : {}), ...(s.inf ? { inf: true } : {}), ...(s.ord == null ? {} : { ord: s.ord }), ...(s.shape ? { name: s.name, shape: s.shape } : {}) }));
       }
       // sources, read with the options they had
       const safe = (n) => String(n).replace(/[\\/:*?"<>|\x00-\x1f]/g, '_') || 'file';
@@ -4580,6 +4581,8 @@
         matched.add(it); byNumber[(dbg.parts || []).indexOf(p)] = it;
         if (p.qty >= 0) { it.qty = p.qty; it.baseQty = p.qty; }
         it.isSheet = p.useAs === 'sheet';
+        if (p.noCutZones) it.koMode = p.noCutZones;
+        if (p.keepouts) it.keepouts = p.keepouts;
         if (p.orient) it.orient = Object.assign({}, p.orient);
       }
       // the package lists every part of the list: what it does not list was removed (its file is still among the sources)
@@ -4594,8 +4597,8 @@
       else {
         try {
           const job = buildJob();
-          const L = lj.layout, stored = sj && (sj.source === 'result' || !sj.source) ? sj : null;
-          let ok = job.instances.length > 0 && Array.isArray(L.sheets) && Array.isArray(L.unplaced);
+          const L = Locks.bare(lj.layout, job), stored = sj && (sj.source === 'result' || !sj.source) ? sj : null;
+          let ok = job.total > 0 && Array.isArray(L.sheets) && Array.isArray(L.unplaced);
           if (ok && stored) {
             ok = stored.instances.length === job.instances.length && stored.types.length === job.types.length && stored.sheets.length === job.sheets.length
               && stored.queue.length === job.queue.length
@@ -4606,7 +4609,7 @@
             if (!(s.si >= 0 && s.si < job.sheetDefs.length)) ok = false;
             for (const pl of s.placements || []) if (!job.instances[pl.id] || job.instances[pl.id].t !== pl.t) ok = false;
           }
-          if (ok) { paused = null; showBest({ layout: L, lookup: job.lookup, job }); exportedOnce = false; shown = true; } else why = T('toast.pkgNoMatch');
+          if (ok) { paused = null; showBest({ layout: Locks.full(L, job), lookup: job.lookup, job }); exportedOnce = false; shown = true; } else why = T('toast.pkgNoMatch');
         } catch (e) { why = T('toast.pkgNoMatch'); }
       }
       toast(T('toast.pkgOpened', { n: items.reduce((s, x) => s + (x.isSheet ? 0 : x.qty), 0), files: (dbg.files || []).length })

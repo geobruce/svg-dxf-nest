@@ -444,3 +444,4 @@ main { flex: 1; position: relative; overflow: hidden; container: stage / inline-
 .part-locked { filter: saturate(.35) brightness(.93); }
 .lock-mark { fill: #1f2933; fill-rule: evenodd; pointer-events: none; }
 .can-pick .part-locked { cursor: pointer; }
+.io-ink { display: inline-block; width: 12px; height: 12px; margin-right: 6px; border-radius: 3px; border: 1px solid rgba(0,0,0,.35); vertical-align: -1px; }

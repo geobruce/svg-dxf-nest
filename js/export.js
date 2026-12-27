@@ -136,6 +136,10 @@
   // DXF (R12) text: one line, no control characters; characters outside ASCII as \U+XXXX
   const dxfStr = (s) => String(s).replace(/[\u0000-\u001f]/g, ' ').replace(/[^ -~]/g, (c) => '\\U+' + c.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0'));
 
+  // the line colour in the name of a layer that comes from an SVG file (see js/import-svg.js)
+  const inkOf = (layer) => { const m = /(?:^| )(#[0-9a-f]{6})$/i.exec(layer || ''); return m ? m[1].toLowerCase() : ''; };
+  const ACI = { '#ff0000': 1, '#ffff00': 2, '#00ff00': 3, '#00ffff': 4, '#0000ff': 5, '#ff00ff': 6, '#000000': 7, '#ffffff': 7 };
+
   function toSVG(layout, lookup, opts) {
     opts = Object.assign({ gap: 20, sheets: true }, opts);
     const g = collect(layout, lookup, opts);
@@ -170,8 +174,11 @@
       const cv = p.curves;
       const ring = (r, i) => (cv && cv.closed[i] ? Curves.svgD(Curves.withClosed(cv.closed[i], true), f) : d(r, true));
       const extra = (e, i) => (cv && cv.extras[i] ? Curves.svgD(Curves.withClosed(cv.extras[i], e.closed), f) : d(e.pts, e.closed));
-      L.push(`<g><path d="${p.closed.map(ring).join('')}"/>` +
-        p.extras.map((e, i) => `<path d="${extra(e, i)}"/>`).join('') + `</g>`);
+      const ly = p.layers || { closed: [], extras: [] }, ink = (l) => { const c = inkOf(l); return c ? ` stroke="${c}"` : ''; };
+      // (one path for the outline and its holes, unless they have different colours)
+      const rings = new Map(); p.closed.forEach((r, i) => { const k = ink(ly.closed[i]); rings.set(k, (rings.get(k) || '') + ring(r, i)); });
+      L.push('<g>' + [...rings].map(([k, v]) => `<path${k} d="${v}"/>`).join('') +
+        p.extras.map((e, i) => `<path${ink(ly.extras[i])} d="${extra(e, i)}"/>`).join('') + `</g>`);
     }
     L.push(`</g>`);
     for (const [id, list, color] of [['INFO', g.texts, '#888'], [LABELS, g.labels, '#2563eb']]) {
@@ -207,7 +214,7 @@
     const layerName = (n) => {
       if (!n) return 'PARTS';
       const s = String(n).replace(/[<>\/\\":;?*|=,`\x00-\x1f]/g, '_').slice(0, 200), k = s.toUpperCase();
-      if (!known.has(k)) { known.set(k, dxfStr(s)); LAYERS.push([dxfStr(s), COLORS[(known.size - 9) % COLORS.length]]); }
+      if (!known.has(k)) { known.set(k, dxfStr(s)); LAYERS.push([dxfStr(s), ACI[inkOf(s)] || COLORS[(known.size - 9) % COLORS.length]]); }
       return known.get(k);
     };
     for (const p of g.parts) if (p.layers) { p.layers.closed.forEach(layerName); p.layers.extras.forEach(layerName); }

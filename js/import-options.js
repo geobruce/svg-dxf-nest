@@ -224,6 +224,8 @@
     for (const [layer, g] of by) {
       const row = document.createElement('label'), name = document.createElement('span'), n = document.createElement('small'), s = document.createElement('select');
       name.textContent = layer || T('io.layers.none'); name.title = name.textContent; n.textContent = g.n;
+      const ink = /(?:^| )(#[0-9a-f]{6})$/i.exec(layer); // (an SVG file: the colour of the lines)
+      if (ink) { const sw = document.createElement('i'); sw.className = 'io-ink'; sw.style.background = ink[1]; name.prepend(sw); }
       if (g.roles.size > 1) s.add(new Option('…', '', true, true));
       for (const k of ROLES) s.add(new Option(T('io.role.' + k), k, false, g.roles.size === 1 && g.roles.has(k)));
       s.addEventListener('change', () => {

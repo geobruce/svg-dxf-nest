@@ -568,6 +568,7 @@ I18n.add('nl', {
   'err.noSheets': 'Voeg minstens één plaat toe.',
   'toast.settingsLater': 'De gewijzigde instelling geldt zodra je opnieuw start met nesten.',
   'toast.openLines': '{n} open lijn(en) buiten een vorm genegeerd in {file}',
+  'toast.solids': "{file} bevat 3D-modellen, geen platte omtrekken. Exporteer de platte vlakken uit je CAD-programma (bijvoorbeeld als schets of uitslag) en voeg dat bestand toe.",
   'toast.noShapes': 'Geen gesloten vormen gevonden in {file}',
   'toast.readFail': '{file} kon niet gelezen worden: {msg}',
   'toast.geomOne': 'De geometriecontrole vond iets om na te kijken.',

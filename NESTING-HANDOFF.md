@@ -353,3 +353,9 @@ Design: DESIGN-JOBS-AND-SHEETS.md. The engine is unchanged.
 - `Locks.full(layout, job)` puts them back for the screen, export and reports (`best.layout` is always full); `Locks.bare` / `bareBest()` takes them out: use it for every layout that goes to a worker.
 - `relock` carries the layout over to the new job (`Locks.carry`) and has the engine check it (`checkMode: 'keep'`, 0.03 mm slack because nothing moved). `best.goOn`: Resume starts a search from that layout.
 - Three faults in `prepSheet` / `ifpConv` of js/nest-core.js came to light, all with no-cut zones: (1) a zone distance below half the part spacing made zones smaller and parts came over their corners; (2) the convolution could leave a "free" region over a zone (now checked, then the exact way); (3) free space inside a zone was never used. Random zones, 20 s runs: 1 in 7 layouts wrong before, 0 of 3900 after.
+
+### Colours of an SVG are layers (js/import-svg.js, 27 Dec 2026)
+
+- `contour.layer` = Inkscape layer label and/or line colour (`#ff0000`), only when the drawing has more than one; more than 8 colours = a picture, no layers. Style sheets in the file are read by class name only. From there the layer roles of the DXF import do the work.
+- `inkOf` in js/export.js takes the colour from the layer name again for the SVG and the DXF export.
+- The extra check of the free region over no-cut zones only runs for sheets with zones (`S.zoned`); "only when a zone is an island" was too narrow (3 of 3500 random layouts wrong).
