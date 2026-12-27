@@ -55,24 +55,28 @@ index 65d4894..d54efd1 100644
  
      // Try to separate layout, if all collisions are eliminated, return the solution
 diff --git a/src/optimizer/explore.rs b/src/optimizer/explore.rs
-index fab6e2e..6f8fd74 100644
+index fab6e2e..3a47a5f 100644
 --- a/src/optimizer/explore.rs
 +++ b/src/optimizer/explore.rs
-@@ -29,11 +29,28 @@ pub fn exploration_phase(sep: &mut Separator, sol_listener: &mut impl SolutionLi
+@@ -29,11 +29,31 @@ pub fn exploration_phase(sep: &mut Separator, sol_listener: &mut impl SolutionLi
  
      let mut feasible_sols = vec![sep.prob.save()];
  
+-    sol_listener.report(ReportType::ExplFeas, &feasible_sols[0]);
 +    // svg-dxf-nest: a given layout can touch by a rounding error: separate it first; then give up its last sheet when asked to
 +    let fixed = sep.prob.strip().fixed;
 +    let min_item = super::min_item_width(&sep.prob);
 +    if fixed.is_some() && sep.ct.get_total_loss() > 0.0 {
 +        let (sol, ct) = sep.separate(term, sol_listener);
-+        if ct.get_total_loss() == 0.0 {
-+            feasible_sols[0] = sol;
++        feasible_sols[0] = sol;
++        if ct.get_total_loss() > 0.0 {
++            best_width = f32::INFINITY; // not a layout yet: the first one that is gets reported, however long
 +        }
 +    }
 +
-     sol_listener.report(ReportType::ExplFeas, &feasible_sols[0]);
++    if best_width.is_finite() {
++        sol_listener.report(ReportType::ExplFeas, &feasible_sols[0]);
++    }
      info!("[EXPL] starting optimization with initial width: {:.3} ({:.3}%)",current_width,sep.prob.density() * 100.0);
  
      let mut infeas_sol_pool: Vec<(SPSolution, f32)> = vec![];
@@ -87,7 +91,7 @@ index fab6e2e..6f8fd74 100644
      while !term.kill() {
          // Attempt to separate the current layout
          let local_best = sep.separate(term, sol_listener);
-@@ -47,6 +64,18 @@ pub fn exploration_phase(sep: &mut Separator, sol_listener: &mut impl SolutionLi
+@@ -47,6 +67,18 @@ pub fn exploration_phase(sep: &mut Separator, sol_listener: &mut impl SolutionLi
                  feasible_sols.push(local_best.0.clone());
                  sol_listener.report(ReportType::ExplFeas, &local_best.0);
              }

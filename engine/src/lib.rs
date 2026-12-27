@@ -9,6 +9,8 @@
 //!    drop?: true                      begin by giving up the last sheet in use
 //!    start?: {strip_width, placed: [{id, reflected?, rotation (degrees), x, y}]}   a complete layout to start from
 //!    samples?: n                      random places tried per move (50)
+//!    simplify?: ratio                 how much larger an outline may get to save points (0.001 of its area)
+//!    concavities?: false              do not close narrow gaps in an outline
 //!    explore?: 0..1                   share of the time for exploring (0.8)}
 //! The callback gets JSON texts: {type: 'candidate', report, elapsedMs, solution: {strip_width, layout: {placed_items: [{item_id,
 //! transformation: {reflected?, rotation, translation}}]}}} for every better layout, at the end {type: 'finished'}.
@@ -37,12 +39,13 @@ const MAX_ITEMS: u64 = 1500;
 /// Ends on time, or when the caller says it has seen enough.
 struct Ender<'a> {
     timed: BasicTerminator,
+    end: Instant, // the preparation counts as well
     stop: &'a dyn Fn() -> bool,
 }
 
 impl Terminator for Ender<'_> {
     fn kill(&self) -> bool {
-        self.timed.kill() || (self.stop)()
+        self.timed.kill() || Instant::now() > self.end || (self.stop)()
     }
     fn new_timeout(&mut self, timeout: Duration) {
         self.timed.new_timeout(timeout);
@@ -163,6 +166,12 @@ pub fn solve(input: &str, seconds: f64, seed: u64, clearance: f32, preset: &str,
         config.cmpr_cfg.separator_config.sample_config.n_container_samples = n.clamp(1, 2000) as usize;
     }
 
+    if let Some(t) = input["simplify"].as_f64() {
+        config.poly_simpl_tolerance = (t > 0.0).then_some(t as f32);
+    }
+    if input["concavities"] == false {
+        config.narrow_concavity_cutoff_ratio = None;
+    }
     let importer = Importer::new(config.cde_config, config.poly_simpl_tolerance, config.narrow_concavity_cutoff_ratio);
     let mut instance = import_instance(&importer, &ext).map_err(|e| e.to_string())?;
     for (item, it) in instance.items.iter_mut().zip(list(&input["items"], "items")?) {
@@ -183,9 +192,11 @@ pub fn solve(input: &str, seconds: f64, seed: u64, clearance: f32, preset: &str,
         strip.fixed = Some(Box::leak(Box::new(fixed)));
     }
     let start = read_start(&input, &instance)?;
+    let points: usize = instance.items.iter().map(|(i, _)| i.shape_cd().vertices().len()).sum();
+    send(json!({"type": "prepared", "elapsedMs": epoch.elapsed().as_secs_f64() * 1000.0, "points": points}));
 
     let mut listener = Listener { send, epoch };
-    optimize(instance, Xoshiro256PlusPlus::seed_from_u64(seed), &mut listener, &mut Ender { timed: BasicTerminator::new(), stop }, &config.expl_cfg, &config.cmpr_cfg, start.as_ref())
+    optimize(instance, Xoshiro256PlusPlus::seed_from_u64(seed), &mut listener, &mut Ender { timed: BasicTerminator::new(), end: epoch + Duration::from_secs_f64(seconds), stop }, &config.expl_cfg, &config.cmpr_cfg, start.as_ref())
         .map_err(|e| e.to_string())?;
     (listener.send)(json!({"type": "finished"}));
     Ok(())

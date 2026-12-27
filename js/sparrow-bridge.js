@@ -666,6 +666,7 @@
     noWinMs: 90000,       // no method has improved the best for so long: the same
     stripWorkers: 1,      // sparrow workers that start with the strip method (2 from four workers on); the rest fill and squeeze
     stripFails: 2,        // failed strip tasks (in a row) after which it is not repeated (when the other method is on too)
+    allSeconds: 20,       // one run on all sheets at once
     stripSeconds: 10,     // the long strip of every sheet
   };
   const typeOfId = (job, id) => { const i = job.instances[id]; return i && i.id === id ? i.t : (job.instances.find((x) => x.id === id) || {}).t; };
@@ -1352,6 +1353,11 @@
     let wsAll = [];
     const stripOk = () => methods.strip && !methods.worst && D.mode === 'multi' && job.queue.every((si) => plainRect(job, si)) && (!methods.fill || D.strip.fails < PLAN.stripFails);
     const stripWorker = (w, ws) => (!methods.fill ? true : w.index < (ws.length >= 4 ? 2 : PLAN.stripWorkers));
+    // all sheets at once (solveAll): every other worker, the first one too
+    D.all = { runs: 0 };
+    let allWhy = null;
+    const allOk = () => { if (!methods.all || D.mode !== 'multi') return false; if (allWhy === null) allWhy = reasonAll(job); return !allWhy; };
+    const allWorker = (w) => !methods.fill || w.index % 2 === 0;
     const running = (ws) => ws.filter((x) => x.busy && x.task).map((x) => x.task);
     D.pump = (ws) => {
       wsAll = ws;
@@ -1379,6 +1385,13 @@
           D.focus = top ? { k: top.k, eff: top.eff, kind: task.kind } : null;
           hooks.post(w, { type: 'solveSheet', layout: b.layout, task, work: kept || null, seconds: capSec(task.seconds || 10), stallMs: PLAN.stallS * 1000, extra: extraAngles(w.runs, w.index), free: freeRun(w), seed: hooks.seed(), bestFitness: b.layout.fitness, sheetQueue: job.queue });
         } else {
+          if (allOk() && allWorker(w)) {
+            const n = D.all.runs++, whole = !(b.layout.unplaced || []).length;
+            w.busy = true; w.improved = false; w.kind = 'multi'; w.task = { kind: 'all', key: 'all' + n, k: -1 }; w.base = b.layout; w.pending = null; D.idleSince = null;
+            emit('start', w);
+            hooks.post(w, { type: 'solveAll', layout: whole ? b.layout : null, scratch: n % 4 === 3, seconds: capSec(PLAN.allSeconds), free: freeRun(w), seed: hooks.seed(), bestFitness: b.layout.fitness, sheetQueue: job.queue });
+            continue;
+          }
           if (stripOk() && stripWorker(w, ws)) {
             D.strip.runs++;
             w.busy = true; w.improved = false; w.kind = 'multi'; w.task = { kind: 'strip', key: 'strip' + D.strip.runs, k: -1 }; w.base = b.layout; w.pending = null; D.idleSince = null;
@@ -1405,7 +1418,7 @@
       if (D.mode === 'multi' && ws.length) { // nothing to try for a while, or nothing won for a while: the threads go back to the nesting search
         if (D.lastWin === null) D.lastWin = hooks.now();
         if (D.lastWin !== null && hooks.now() - D.lastWin > PLAN.noWinMs && !drawPour(b)) { hooks.stop('no improvement for a while', true); return; }
-        if (ws.some((w) => w.busy) || (methods.worst ? !!nextWork(job, b.layout, D.plan, [], { strip: methods.strip && rectQueue() }) : (methods.fill && nextTask(job, b.layout, D.plan, [])) || stripOk() || !!drawPour(b))) D.idleSince = null;
+        if (ws.some((w) => w.busy) || (methods.worst ? !!nextWork(job, b.layout, D.plan, [], { strip: methods.strip && rectQueue() }) : (methods.fill && nextTask(job, b.layout, D.plan, [])) || stripOk() || allOk() || !!drawPour(b))) D.idleSince = null;
         else if (D.idleSince === null) D.idleSince = hooks.now();
         else if (hooks.now() - D.idleSince > PLAN.idleMs) hooks.stop('nothing left to try', true);
       }
@@ -1422,7 +1435,7 @@
     const end = (w, ok) => { // a task is over
       emit('end', w, { ok: !!ok, improved: !!w.improved });
       if (methods.worst && w.task) { if (w.task.kind === 'strip') { if (ok) D.strip.wins++; else D.strip.fails++; } reportWork(D.plan, w.task, ok); }
-      else if (w.task && w.task.pour) { /* (its own memory) */ } else if (w.task && w.task.kind === 'strip') { if (ok) { D.strip.wins++; D.strip.fails = 0; } else D.strip.fails++; } else if (w.task) reportTask(D.plan, w.task, ok);
+      else if (w.task && w.task.pour) { /* (its own memory) */ } else if (w.task && w.task.kind === 'all') { /* (never used up) */ } else if (w.task && w.task.kind === 'strip') { if (ok) { D.strip.wins++; D.strip.fails = 0; } else D.strip.fails++; } else if (w.task) reportTask(D.plan, w.task, ok);
       w.busy = false; w.task = null; w.base = null; w.pending = null;
       if (w.improved) hooks.compact();
       hooks.pump();
