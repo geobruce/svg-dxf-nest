@@ -381,3 +381,11 @@ Design: DESIGN-JOBS-AND-SHEETS.md. The engine is unchanged.
 - A clock with ten gears had no layout after a minute. `bridgeNotches`: a grown outline with more than 300 corners gets its narrow notches (mouth at most 8 mm and a tenth of the part) bridged, only when that halves the corners. Outward only, so spacing is safe; sparrow still gets the real outline. `cfg.bridgeNotches: false` turns it off.
 - The work limit of the hole plans weighs a check by the corners of both outlines (above a product of 300). The five fixture jobs give identical plans and layouts; the clock went from over 70 s to 4 s for the plan and from 63 s to 0.3 s per layout.
 - `tools/make-clock.js` makes `examples/wooden-clock.svg` from the three cut files of the "Hours" clock (MyLaserTools, AGPL-3.0-only, credit in the file).
+
+### Sheets above the parts, material library (27 Dec 2026)
+
+- `#sheetCore` (list of sheets and all add buttons) is one block that `placeSheets()` moves: `#psSlot` above the parts table in step 1, `#sheetHome` in the side panel otherwise. Shapes used as a sheet are left out of the parts table; they are only in that list.
+- Setting "Manage stock" (`Stock.on()`, localStorage `nest-stock-on`, off by default): off hides the library and exports take nothing; the library itself is kept.
+- js/stock.js: the library (localStorage `nest-stock`) and its dialog. A sheet of a job points to it with `stock` (id) and `mat` (name); `sheetDefs[].stock` carries it along with a result.
+- `bookStock(best, owner)` runs on SVG, DXF and zip exports, not on reports. `owner.bookKey` (a job, or a kept nest) says which nesting it is: a second export only books the difference. Nest leftovers and other parts in the same job start a new key.
+- The older "materials" (js/materials.js: spacing, turning, sheets under a name) are called "Saved settings" on screen now.

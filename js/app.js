@@ -678,7 +678,7 @@
       const src = sources.get(fileSheet.srcId);
       if (src) { src.opts = Object.assign({}, src.opts, { outerAsSheet: false }); rebuildSource(src, HL('hist.sheetAsPart', { name: src.name })); return; }
     }
-    for (const it of changed) { it.isSheet = sheet; if (sheet && !(it.qty > 0)) it.qty = 1; }
+    for (const it of changed) { it.isSheet = sheet; if (sheet) { selected.delete(it.id); if (!(it.qty > 0)) it.qty = 1; } }
     renderLists();
     commit(changed.length === 1 ? HL(sheet ? 'hist.sheetSetting' : 'hist.partSetting', { name: changed[0].name }) : HL(sheet ? 'hist.sheetSettingN' : 'hist.partSettingN', { n: changed.length }));
     toast(sheet ? T('toast.nowSheet', { n: changed.length, name: changed[0].name }) : T('toast.nowPart', { n: changed.length, name: changed[0].name }));
@@ -757,14 +757,15 @@
     let total = 0, kinds = 0;
     for (const it of items) if (!it.isSheet) { total += it.qty; kinds++; }
     const members = new Map(); // group id -> its items, in list order
-    for (const it of items) if (it.group) { if (!members.has(it.group)) members.set(it.group, []); members.get(it.group).push(it); }
+    for (const it of items) if (it.group) { if (!members.has(it.group)) members.set(it.group, []); if (!it.isSheet) members.get(it.group).push(it); }
     for (const id of groups.keys()) if (!members.has(id)) groups.delete(id);
-    if (items.length) {
+    const tableItems = items.filter((x) => !x.isSheet); // (shapes used as a sheet are in the list of sheets above the table)
+    if (tableItems.length) {
       const tbl = mk('table');
       const head = mk('tr');
       const allCb = mk('input', { type: 'checkbox', title: T('tbl.selAll') });
       allCb.setAttribute('aria-label', T('tbl.selAll'));
-      const vis = items.filter(matches);
+      const vis = tableItems.filter(matches);
       allCb.checked = vis.length > 0 && vis.every((x) => selected.has(x.id));
       allCb.indeterminate = !allCb.checked && vis.some((x) => selected.has(x.id));
       allCb.addEventListener('change', () => { if (allCb.checked) vis.forEach((x) => selected.add(x.id)); else selected.clear(); renderLists(true); });
@@ -774,7 +775,7 @@
       tbl.appendChild(mk('thead', {}, head));
       const body = mk('tbody');
       const shown = new Set();
-      for (const it of items) {
+      for (const it of tableItems) {
         const list = it.group ? members.get(it.group) : null;
         if (!list || list.length < 2) { if (matches(it)) body.appendChild(partRow(it, false)); continue; }
         if (shown.has(it.group)) continue;
@@ -1132,7 +1133,12 @@
   const sheetRings = (r) => (r.shape && r.shape.rings && r.shape.rings.length ? r.shape.rings : [[[0, 0], [r.w, 0], [r.w, r.h], [0, r.h]]]);
   const sheetArea = (r) => (r.shape ? sheetRings(r).reduce((a, g, i) => a + (i ? -1 : 1) * Math.abs(Geo.area(g)), 0) : r.w * r.h);
   const sizeText = (w, h) => Units.size(w, h, { digits: Units.isInch() ? 2 : 0 });
-  const sheetTitle = (r) => (!r.shape ? sizeText(r.w, r.h) : r.name || (r.shape.kind !== 'photo' && window.SheetShapes ? SheetShapes.label(r.shape.kind, r.shape.p) : T('shape.photo') + ' ' + sizeText(r.w, r.h)));
+  // a sheet from the material library (js/stock.js) knows its entry: r.stock = id, r.mat = its name when it was added
+  const matLabel = (e) => [e.material, e.th ? Units.fmtU(e.th, { digits: Units.isInch() ? 3 : e.th % 1 ? 1 : 0 }) : ''].filter(Boolean).join(' ');
+  const matOf = (h) => { const e = h.stock && Stock.get(h.stock); return e ? matLabel(e) : h.mat || ''; };
+  const stockLabel = (e) => (matLabel(e) + ' · ' + sizeText(e.w, e.h)).replace(/^ · /, '');
+  const sheetTitle = (r) => (r.stock && matOf(r) ? matOf(r) + ' · ' : '') + plainTitle(r);
+  const plainTitle = (r) => (r.shape && r.shape.kind === 'drawn' ? r.name || sizeText(r.w, r.h) : !r.shape ? sizeText(r.w, r.h) : r.name || (r.shape.kind !== 'photo' && window.SheetShapes ? SheetShapes.label(r.shape.kind, r.shape.p) : T('shape.photo') + ' ' + sizeText(r.w, r.h)));
   /* The sheets in the order they are used: outlines drawn in a file, the sheets added here, parts used as a sheet, until the arrows
    * change it (ord on every one of them; what is added later comes last). */
   function sheetOrder() {
@@ -1169,6 +1175,8 @@
   function renderSheets() {
     const order = sheetOrder(), rows = new Map();
     renderSheetPickers();
+    $('partSheets').hidden = !items.length;
+    $('psCount').textContent = order.length ? T(order.length > 1 ? 'ps.count' : 'ps.count1', { kinds: order.length, n: order.some((h) => h.inf) ? '∞' : order.reduce((t, h) => t + (h.qty > 0 ? h.qty : 0), 0) }) : '';
     const sl = $('sheets');
     sl.innerHTML = '';
     for (const r of rectSheets) {
@@ -1184,10 +1192,13 @@
       const un = document.createElement('span'); un.className = 'unit'; un.textContent = Units.label();
       if (r.shape) { // a drawn or photographed shape: its name and size, changed in its own dialog
         dims.classList.add('sheet-shaped');
-        const ed = mk('button', { type: 'button', className: 'ghost small', textContent: T('shape.edit') });
+        const own = !r.stock && r.shape.kind !== 'drawn', ed = mk('button', { type: 'button', className: 'ghost small', textContent: T('shape.edit'), hidden: !own });
         ed.setAttribute('aria-label', T('shape.editOf', { name: sheetTitle(r) }));
         ed.addEventListener('click', () => editShape(r));
-        dims.append(mk('b', { textContent: r.shape.kind === 'photo' ? r.name || T('shape.photo') : T('shape.' + r.shape.kind), title: sheetTitle(r) }), mk('small', { className: 'dim', textContent: sizeText(r.w, r.h) }), ed);
+        dims.append(mk('b', { textContent: r.stock ? matOf(r) || plainTitle(r) : r.shape.kind === 'photo' ? r.name || T('shape.photo') : r.shape.kind === 'drawn' ? plainTitle(r) : T('shape.' + r.shape.kind), title: sheetTitle(r) }), mk('small', { className: 'dim', textContent: sizeText(r.w, r.h) }), ed);
+      } else if (r.stock) { // from the library: its size is fixed
+        dims.classList.add('sheet-shaped');
+        dims.append(mk('b', { textContent: matOf(r) || plainTitle(r), title: sheetTitle(r) }), mk('small', { className: 'dim', textContent: sizeText(r.w, r.h) }));
       } else dims.append(wI, '×', hI, un);
       const q = numInput(r.qty, (v) => { r.qty = Math.max(0, Math.round(v)); updateSteps(); commit(HL('hist.sheetQty'), 'sq' + r.id); });
       q.className = 'qty'; q.min = 0; q.title = T('sheet.qty.title');
@@ -1197,7 +1208,7 @@
       sub.appendChild(grainLabel(r.grain, (v) => { r.grain = v; renderLists(); commit(HL('hist.sheetGrain')); }));
       const del = document.createElement('button'); del.className = 'icon'; del.textContent = '×'; del.title = T('sheet.remove');
       del.addEventListener('click', () => { if (editingHolder === r) closeEditor(); rectSheets = rectSheets.filter((x) => x !== r); renderLists(); commit(HL('hist.sheetRemove')); });
-      sub.appendChild(sheetButtons(endless(r, ql, q), ...orderButtons(r, order), del));
+      sub.appendChild(sheetButtons(stockTool(r), endless(r, ql, q), ...orderButtons(r, order), del));
       row.appendChild(sub);
       row.appendChild(koRow(r, r.w, r.h, rings, sheetTitle(r)));
       rows.set(r, row);
@@ -1217,7 +1228,7 @@
       info.innerHTML = `<small class="dim">${esc(T('sheet.shape'))} · ${Units.size(it.w, it.h, { digits: Units.isInch() ? 2 : 0 })}</small>`;
       info.appendChild(grainLabel(it.grain, (v) => { it.grain = v; renderLists(); commit(HL('hist.shapeSheetGrain', { name: it.name })); }));
       sub.appendChild(info);
-      const un = document.createElement('button'); un.className = 'icon'; un.textContent = '×'; un.title = T(it.srcSheet ? 'sheet.remove' : 'sheet.usePart');
+      const un = document.createElement('button'); un.className = it.srcSheet ? 'icon' : 'ghost small'; un.textContent = it.srcSheet ? '×' : T('sheet.toPart'); un.title = T(it.srcSheet ? 'sheet.remove' : 'sheet.usePart');
       un.addEventListener('click', () => {
         // the outer outline of a file: only the sheet goes, the shapes inside it stay parts
         if (it.srcSheet) { removeItems([it], HL('hist.remove', { name: it.name })); return; }
@@ -1225,7 +1236,7 @@
         it.isSheet = false; renderLists();
         commit(HL('hist.usedAsPart', { name: it.name }));
       });
-      sub.appendChild(sheetButtons(endless(it, ql, q), ...orderButtons(it, order), un));
+      sub.appendChild(sheetButtons(stockTool(it), endless(it, ql, q), ...orderButtons(it, order), un));
       row.appendChild(sub);
       row.appendChild(koRow(it, it.w, it.h, [it.outer].concat(it.holes), it.name));
       rows.set(it, row);
@@ -1234,6 +1245,40 @@
     const open = order.findIndex((h) => h.inf);
     if (order.length > 1) sl.appendChild(mk('p', { className: 'hint', textContent: T(open >= 0 && open < order.length - 1 ? 'sheet.order.inf' : 'sheet.order') }));
     if (!rectSheets.length && !items.some((x) => x.isSheet)) sl.innerHTML = `<div class="hint">${esc(T('sheet.none'))}</div>`;
+  }
+  // the library side of a sheet: how many are in stock, or the button that keeps the sheet in the library
+  function stockTool(h) {
+    if (!Stock.on()) return null;
+    const e = h.stock && Stock.get(h.stock);
+    if (h.stock) {
+      const own = e ? Stock.booked(activeJob && activeJob.bookKey, e.id) : 0, n = e ? e.qty + own : 0, few = !e || (!h.inf && h.qty > n);
+      return mk('small', { className: 'stock-left' + (few ? ' few' : ''), textContent: e ? T('stock.left', { n: e.qty }) + (own ? ' + ' + T('stock.own', { n: own }) : '') : T('stock.gone'), title: T(few ? 'stock.few.title' : 'stock.left.title') });
+    }
+    const b = mk('button', { type: 'button', className: 'ghost small stock-keep', textContent: T('stock.toLib'), title: T('stock.toLib.title') });
+    b.addEventListener('click', () => {
+      const id = h.id, item = !!h.isSheet, shape = item ? { kind: 'drawn', rings: [h.outer].concat(h.holes) } : h.shape;
+      openStock({ w: h.w, h: h.h, qty: Math.max(1, h.qty | 0), grain: h.grain, shape, done: (stock) => {
+        const now = (item ? items : rectSheets).find((x) => x.id === id); // (undo may have replaced the object)
+        if (now) { now.stock = stock; now.mat = matLabel(Stock.get(stock)); renderLists(); commit(HL('hist.stock')); }
+        toast(T('stock.kept', { name: stockLabel(Stock.get(stock)) }));
+      } });
+    });
+    return b;
+  }
+  function openStock(fill) {
+    Stock.open({ T, Units, fill, toast: (m) => toast(m), label: stockLabel, toJob: fromStock, download: (name, text) => saveFile(name, text, 'application/json'), changed: () => { renderSheets(); updateSteps(); } });
+  }
+  // sheets of the library go into the open job: as many as there are (the nesting uses as few as it can)
+  function fromStock(e) {
+    if (!e) return;
+    const was = rectSheets.find((r) => r.stock === e.id);
+    if (was) { toast(T('stock.already', { name: stockLabel(e) })); return; }
+    // the first sheet is the empty default of a new job: the real sheet takes its place
+    if (rectSheets.length === 1 && rectSheets[0].id === 'r1' && !best && !run && rectSheets[0].w === FIRST_SHEET.w && rectSheets[0].h === FIRST_SHEET.h && rectSheets[0].qty === 1 && !rectSheets[0].stock) rectSheets = [];
+    rectSheets.push(Object.assign({ id: 'r' + Date.now(), w: e.w, h: e.h, qty: e.qty, grain: e.grain, koMode: 'none', stock: e.id, mat: matLabel(e) }, e.shape ? { shape: jclone(e.shape), name: '' } : {}));
+    renderLists();
+    commit(HL('hist.addSheet'));
+    toast(T('toast.addedSheet', { size: stockLabel(e) }));
   }
   function grainSelect(v, cb) {
     const s = document.createElement('select');
@@ -1269,7 +1314,7 @@
   function sheetButtons(...buttons) {
     const wrap = document.createElement('div');
     wrap.className = 'row sheet-btns';
-    wrap.append(...buttons);
+    wrap.append(...buttons.filter(Boolean));
     return wrap;
   }
   // "No-cut zones" line of a sheet row: None / Automatic / Manual, plus Adjust (automatic) or Edit (manual)
@@ -1473,7 +1518,9 @@
   for (const b of document.querySelectorAll('[data-shape]')) b.addEventListener('click', () => addShape(b.dataset.shape));
   // "use a part as sheet" and "my sheets" (special sheets of all jobs, and plain sizes that other jobs use)
   function renderSheetPickers() {
-    const ps = $('partSheet'), ms = $('mySheets');
+    const ps = $('partSheet'), ms = $('mySheets'), lib = Stock.list().filter((e) => e.qty > 0), sp = $('stockPick');
+    sp.replaceChildren(mk('option', { value: '', textContent: T(lib.length ? 'stock.pick' : 'stock.empty') }), ...lib.map((e) => mk('option', { value: e.id, textContent: stockLabel(e) + ' · ' + T('stock.left', { n: e.qty }) })));
+    sp.disabled = !lib.length;
     const opt = (v, t) => mk('option', { value: v, textContent: t });
     const parts = items.filter((x) => !x.isSheet);
     ps.replaceChildren(opt('', T('sheets.fromPart')), ...parts.map((x) => opt(x.id, `${x.name} (${sizeText(x.w, x.h)})`)));
@@ -1489,6 +1536,13 @@
     ms.parentNode.hidden = !mySheets.length;
   }
   var mySheets = [];
+  $('stockPick').addEventListener('change', (e) => { const x = Stock.get(e.target.value); e.target.value = ''; fromStock(x); });
+  $('btnStock').addEventListener('click', () => openStock(null));
+  $('btnStockMenu').addEventListener('click', () => { $('smClose').click(); openStock(null); });
+  function showStock() { const on = Stock.on(); $('manageStock').checked = on; $('btnStockMenu').hidden = !on; $('stockPick').parentNode.hidden = !on; }
+  $('manageStock').addEventListener('change', (e) => { if (!Stock.setOn(e.target.checked)) toast(T('stock.fail')); showStock(); renderSheets(); });
+  showStock();
+  window.addEventListener('storage', (e) => { if (e.key === Stock.KEY || e.key === Stock.KEY + '-on') { showStock(); renderSheets(); } }); // (changed in another tab)
   $('partSheet').addEventListener('change', (e) => { const it = items.find((x) => String(x.id) === e.target.value); if (it) setUseAs([it], true); });
   $('mySheets').addEventListener('change', (e) => {
     const m = mySheets[+e.target.value];
@@ -1537,7 +1591,7 @@
       if (d.qty > l.length) sheetDefs.push(Object.assign(d, { qty: d.qty - l.length, holder: h.id }));
     };
     for (const h of sheetOrder()) {
-      if (h.isSheet) { const it = h; if (it.qty > 0) addDef(h, { name: it.name, rings: [it.outer].concat(it.holes), w: it.w, h: it.h, qty: many(it, it.area), area: it.area, grain: grainOf(it.grain), keepouts: keepoutRings(it), ignored: ignoredRings(it), texts: it.texts || null }); } else { const r = h; if (r.qty > 0 && r.w > 0 && r.h > 0) addDef(h, { name: r.shape ? sheetTitle(r) : 'Plain sheet', rings: sheetRings(r), w: r.w, h: r.h, qty: many(r, sheetArea(r)), area: sheetArea(r), grain: grainOf(r.grain), keepouts: keepoutRings(r), ignored: ignoredRings(r) }); }
+      if (h.isSheet) { const it = h; if (it.qty > 0) addDef(h, { stock: it.stock, name: it.name, rings: [it.outer].concat(it.holes), w: it.w, h: it.h, qty: many(it, it.area), area: it.area, grain: grainOf(it.grain), keepouts: keepoutRings(it), ignored: ignoredRings(it), texts: it.texts || null }); } else { const r = h; if (r.qty > 0 && r.w > 0 && r.h > 0) addDef(h, { stock: r.stock, name: r.shape || r.stock ? sheetTitle(r) : 'Plain sheet', rings: sheetRings(r), w: r.w, h: r.h, qty: many(r, sheetArea(r)), area: sheetArea(r), grain: grainOf(r.grain), keepouts: keepoutRings(r), ignored: ignoredRings(r) }); }
     }
     if (!partItems.length) throw new Error(T('err.noParts'));
     if (!sheetDefs.length) throw new Error(T('err.noSheets'));
@@ -3352,8 +3406,34 @@
   });
 
   // ---------- export ----------
+  // an export takes the sheets it uses from the material library; owner: the job (or the kept nest) the layout belongs to
+  function bookStock(b, owner) {
+    if (!b || !owner || !Stock.on()) return '';
+    const ids = new Set(b.job.partItems.map((x) => x.id));
+    if (!owner.bookKey || !(owner.bookParts || []).some((id) => ids.has(id))) { // other parts in the same job: another nesting
+      owner.bookKey = 'n' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+    }
+    owner.bookParts = [...ids];
+    const uses = {}, all = rectSheets.concat(items);
+    for (const s of b.layout.sheets) {
+      const d = b.job.sheetDefs[s.si], h = d && all.find((x) => x.id === d.holder), id = (h && h.stock) || (d && d.stock);
+      if (id) uses[id] = (uses[id] || 0) + 1;
+    }
+    const r = Stock.book(owner.bookKey, jobName(activeJob), uses);
+    if (!r) return '';
+    const names = (l) => l.map((t) => T('stock.item', { n: Math.abs(t.n), name: stockLabel(Stock.get(t.id)), left: t.left })).join(', ');
+    const out = r.took.filter((t) => t.n > 0), back = r.took.filter((t) => t.n < 0), short = r.took.some((t) => t.short > 0);
+    return [out.length ? T('stock.took', { list: names(out) }) : '', back.length ? T('stock.returned', { list: names(back) }) : '', r.again ? T('stock.again') : '', short ? T('stock.short') : ''].filter(Boolean).join(' ');
+  }
+  function bookExport(b, owner) {
+    const msg = bookStock(b, owner);
+    if (msg) { renderSheets(); toast(msg); }
+  }
   function download(name, text, type) {
     exportedOnce = true; updateSteps();
+    saveFile(name, text, type);
+  }
+  function saveFile(name, text, type) {
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([text], { type }));
     a.download = name;
@@ -3364,8 +3444,8 @@
   function exportOpts(target) {
     return { gap: GAP, keepouts: !!settings.exportKeepouts, overlays: settings.exportCuts && window.Cuts ? Cuts.overlays(ensureCuts(target)) : [], units: settings.exportInches ? 'in' : 'mm', texts: settings.exportTexts !== false, labels: settings.exportLabels !== false, locked: settings.exportLocked !== false };
   }
-  $('btnSVG').addEventListener('click', () => { if (best) download('nested.svg', Exporter.toSVG(best.layout, best.lookup, exportOpts(best)), 'image/svg+xml'); });
-  $('btnDXF').addEventListener('click', () => { if (best) download('nested.dxf', Exporter.toDXF(best.layout, best.lookup, exportOpts(best)), 'application/dxf'); });
+  $('btnSVG').addEventListener('click', () => { if (best) { download('nested.svg', Exporter.toSVG(best.layout, best.lookup, exportOpts(best)), 'image/svg+xml'); bookExport(best, activeJob); } });
+  $('btnDXF').addEventListener('click', () => { if (best) { download('nested.dxf', Exporter.toDXF(best.layout, best.lookup, exportOpts(best)), 'application/dxf'); bookExport(best, activeJob); } });
 
   // ---------- report (HTML, opens in a new tab; print it to get a PDF) ----------
   function reportHTML(b, label) {
@@ -3416,8 +3496,8 @@
       btns.className = 'row';
       const mk = (text, title, fn) => { const b = document.createElement('button'); b.className = 'ghost small'; b.textContent = text; b.title = title; b.addEventListener('click', fn); btns.appendChild(b); return b; };
       mk(T('prev.view'), T('prev.view.title'), () => { ensureCuts(n); drawLayout(n.layout, n.lookup, false); setStatus(() => T('status.viewing', { label: prevLabel(n), s: summary(n.layout, n) })); });
-      mk('SVG', T('prev.svg.title'), () => download(`nested-${n.id}.svg`, Exporter.toSVG(n.layout, n.lookup, exportOpts(n)), 'image/svg+xml'));
-      mk('DXF', T('prev.dxf.title'), () => download(`nested-${n.id}.dxf`, Exporter.toDXF(n.layout, n.lookup, exportOpts(n)), 'application/dxf'));
+      mk('SVG', T('prev.svg.title'), () => download(`nested-${n.id}.svg`, Exporter.toSVG(n.layout, n.lookup, exportOpts(n)), 'image/svg+xml') || bookExport(n, n));
+      mk('DXF', T('prev.dxf.title'), () => download(`nested-${n.id}.dxf`, Exporter.toDXF(n.layout, n.lookup, exportOpts(n)), 'application/dxf') || bookExport(n, n));
       mk(T('btn.report'), T('prev.report.title'), () => openReport({ layout: n.layout, lookup: n.lookup, job: n.job }, prevLabel(n)));
       const del = document.createElement('button'); del.className = 'icon'; del.textContent = '×'; del.title = T('prev.delete');
       del.addEventListener('click', () => { prevNests.splice(prevNests.indexOf(n), 1); renderPrev(); commit(HL('hist.prevDelete', { label: prevLabel(n) })); });
@@ -3432,7 +3512,8 @@
     if (run || !best || !(best.layout.unplaced || []).length) return;
     cancelDistribute();
     const b = best;
-    prevNests.push({ id: ++prevSeq, label: `Nest ${prevSeq}`, time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }), layout: b.layout, lookup: b.lookup, job: b.job });
+    prevNests.push({ id: ++prevSeq, label: `Nest ${prevSeq}`, time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }), layout: b.layout, lookup: b.lookup, job: b.job, bookKey: activeJob.bookKey, bookParts: activeJob.bookParts });
+    activeJob.bookKey = null; // (what is nested next takes sheets of its own)
     const left = new Array(b.job.partItems.length).fill(0);
     for (const id of b.layout.unplaced) left[b.job.instances[id].t]++; // instance id = index in job.instances
     const inJob = new Set(b.job.partItems);
@@ -3519,10 +3600,20 @@
   // Screens: 'parts' (step 1), 'nest' (steps 2 sheets and 3 nest), 'export' (step 4). The bar shows for each step
   // whether it is done, which one is next, and a short count; clicking a step opens its screen.
   let screen = 'parts';
+  // the list of sheets with its add buttons is one block: above the parts table in step 1, in the side panel after that
+  function placeSheets() {
+    const to = $(screen === 'parts' ? 'psSlot' : 'sheetHome'), core = $('sheetCore');
+    if (core.parentNode !== to) to.append(core);
+  }
+  let psOpen = !matchMedia('(max-width: 760px)').matches;
+  function foldSheets() { $('psSlot').hidden = !psOpen; $('psFold').setAttribute('aria-expanded', psOpen); $('partSheets').classList.toggle('folded', !psOpen); }
+  $('psFold').addEventListener('click', () => { psOpen = !psOpen; foldSheets(); });
+  foldSheets(); placeSheets();
   function setScreen(s, focusId) {
     const was = screen;
     screen = s;
     document.body.dataset.screen = s;
+    placeSheets();
     if (s !== 'parts' && was === 'parts') { // the view had no size while hidden: fit what is shown
       requestAnimationFrame(() => { if (shownLayout && shownLookup) drawLayout(shownLayout, shownLookup, false); else if (SheetEditor.isOpen()) { /* keeps its view */ } });
     }
@@ -4172,7 +4263,7 @@
   // all jobs in one zip. Each job is opened for a moment: the cut lines depend on its settings
   $('btnExportJobs').addEventListener('click', () => {
     if (run) return;
-    const back = activeJob, files = [], used = new Set();
+    const back = activeJob, files = [], used = new Set(), booked = [];
     for (const j of jobs.slice()) {
       if (!jobBest(j)) continue;
       openJob(j);
@@ -4183,9 +4274,11 @@
       files.push({ name: dir + '/nested.dxf', data: Exporter.toDXF(best.layout, best.lookup, o) }, { name: dir + '/nested.svg', data: Exporter.toSVG(best.layout, best.lookup, o) });
       try { files.push({ name: dir + '/report.html', data: reportHTML(best, '') }); } catch (e) { console.error(e); }
       exportedOnce = true;
+      const msg = bookStock(best, j); if (msg) booked.push(jobName(j) + ': ' + msg);
     }
     openJob(back);
     if (files.length) download('nested-jobs.zip', Zip.make(files), 'application/zip');
+    if (booked.length) { renderSheets(); toast(booked.join(' ')); }
   });
 
   function runResult(r) {
@@ -5045,6 +5138,7 @@
     for (const [id, src] of s.sources) sources.set(id, copySrc(src));
     rectSheets = jclone(s.rect); locks = jclone(s.locks || []);
     Object.assign(settings, jclone(s.settings));
+    for (const p of prevNests) if (p.bookKey && !s.prev.includes(p) && !activeJob.bookKey) { activeJob.bookKey = p.bookKey; activeJob.bookParts = p.bookParts; }
     prevNests.length = 0; prevNests.push(...s.prev);
     for (const f of fields) if (f !== 'units') showField(f);
     renderPrev();
