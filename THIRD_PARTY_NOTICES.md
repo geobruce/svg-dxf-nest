@@ -7,7 +7,6 @@ It ships third-party libraries and a solver in `lib/`. They keep their own licen
 |---|---|---|---|---|
 | `lib/clipper2/clipper2z.js`, `clipper2z.wasm` | [Clipper2-WASM](https://github.com/ErikSom/Clipper2-WASM), npm UMD build | 0.4.0 | Erik Sombroek, Angus Johnson (Clipper2) | [Boost Software License 1.0](lib/clipper2/LICENSE.txt) |
 | `lib/clipper.js` | Javascript Clipper (polygon clipping and offsetting) | 6.4.2.2 | Angus Johnson (C# / Delphi / C++ original), Timo (JavaScript port) | Boost Software License 1.0 |
-| `lib/planck.min.js` | planck.js (2D physics, a JavaScript port of Box2D; used only by Tumble sort, loaded on demand) | 1.5.1 | Erin Catto, Ali Shakiba | MIT |
 | `lib/sparrow/sparrow_web.js`, `lib/sparrow/sparrow_web_bg.wasm` | sparrow strip packing solver, browser build (WebAssembly) with its loader; the second search engine | see below | Jeroen Gardeyn (KU Leuven), sparrow studio; jagua-rs: Jeroen Gardeyn | MIT; jagua-rs MPL-2.0 |
 
 No package from npm is used at run time and there are no build tools. `npm test` runs plain Node.js scripts with no dependencies.
@@ -39,12 +38,6 @@ SHALL THE COPYRIGHT HOLDERS OR ANYONE DISTRIBUTING THE SOFTWARE BE LIABLE
 FOR ANY DAMAGES OR OTHER LIABILITY, WHETHER IN CONTRACT, TORT OR OTHERWISE,
 ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
-
-## MIT License (lib/planck.min.js)
-
-See `lib/planck.LICENSE.txt` (Copyright (c) Erin Catto, Ali Shakiba).
-
----
 
 ## sparrow (lib/sparrow)
 

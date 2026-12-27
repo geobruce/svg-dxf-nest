@@ -47,8 +47,7 @@
       <div class="sm-group"><div class="sm-h" data-i18n="mode.aria">Mode</div>
       <div class="mode-toggle" id="modeToggle" role="radiogroup" aria-label="Mode" data-i18n-aria="mode.aria" title="Easy shows what most jobs need. Advanced shows every option." data-i18n-title="mode.title">
       <button type="button" role="radio" data-mode="easy" data-i18n="mode.easy">Easy</button><button type="button" role="radio" data-mode="advanced" data-i18n="mode.advanced">Advanced</button>
-    </div>
-      <button id="btnMenuAdv" class="link sm-adv" type="button" data-i18n="menu.adv">Go to the advanced settings ↓</button></div>
+    </div></div>
       <div class="sm-group"><div class="sm-h" data-i18n="stock.set.h">Stock</div>
       <label class="check"><input id="manageStock" type="checkbox"> <span data-i18n="stock.set">Manage stock</span></label>
       <p class="hint" data-i18n="stock.set.hint">Keep a library of your sheets and track what is left: every export takes the sheets it uses off the stock.</p>
@@ -64,7 +63,7 @@
       <button id="btnTour" class="ghost tour-help" type="button" title="Quick start tour" aria-label="Quick start tour" data-i18n-title="tour.help" data-i18n-aria="tour.help"><b aria-hidden="true">?</b> <span data-i18n="tour.help">Quick start tour</span></button></div>
       <div class="sm-group"><div class="sm-h" data-i18n="menu.debug">Bug report</div>
       <button id="btnReportIssue" class="ghost" type="button" title="Describe a problem on GitHub, with a debug package if you like" data-i18n="btn.issue" data-i18n-title="btn.issue.title">Report a problem</button>
-      <button id="btnDebugPkg" class="ghost" type="button" title="Download one .zip with the parts, settings, sheets, current nesting, a screenshot and the progress graph, to send with a bug report" data-i18n="btn.debugPkg" data-i18n-title="btn.debugPkg.title">📦 Debug package</button></div>
+</div>
     </div>
   </div>
   <input id="fileInput" type="file" accept=".svg,.dxf,.nsp,.zip,image/svg+xml,application/zip" multiple hidden>
@@ -95,11 +94,11 @@
       </div>
       <div class="examples">
         <span class="muted" data-i18n="files.examples">Examples:</span>
-        <button id="btnExample" class="link" data-i18n="steps.parts.example">Load example</button>
-        <button id="btnExampleChair" class="link" data-i18n="steps.parts.chair">Chair (DXF)</button>
-        <button id="btnExamplePuzzle" class="link" data-i18n="steps.parts.puzzle">Puzzle</button>
         <select id="exampleMore" class="example-more" title="Example part sets that each show what one nesting option does" data-i18n-title="ex.more.title">
-          <option value="" data-i18n="ex.more">More examples…</option>
+          <option value="" data-i18n="ex.more">Choose an example…</option>
+          <option value="parts" data-i18n="ex.opt.parts">Mixed parts</option>
+          <option value="chair" data-i18n="steps.parts.chair">Chair (DXF)</option>
+          <option value="puzzle" data-i18n="steps.parts.puzzle">Puzzle</option>
           <option value="staircase" data-i18n="ex.opt.staircase">Staircase (102 parts)</option>
           <option value="leftovers" data-i18n="ex.opt.leftovers">Leftover sheets: L, U, round, no-cut zone</option>
           <option value="meccano" data-i18n="ex.opt.meccano">Meccano plates (DXF)</option>
@@ -123,8 +122,7 @@
       <footer class="credits" data-i18n-html="credits">
         Approach inspired by <a href="https://github.com/Jack000/Deepnest" target="_blank" rel="noopener">Deepnest</a> (GPL-3.0) and
         <a href="https://github.com/Jack000/SVGnest" target="_blank" rel="noopener">SVGnest</a> (MIT) by Jack Qiao. Geometry by
-        <a href="https://sourceforge.net/projects/jsclipper/" target="_blank" rel="noopener">Clipper</a> (Boost licence, Angus Johnson); Tumble sort physics by
-        <a href="https://github.com/piqnt/planck.js" target="_blank" rel="noopener">planck.js</a> (MIT). This tool is free software under the
+        <a href="https://sourceforge.net/projects/jsclipper/" target="_blank" rel="noopener">Clipper</a> (Boost licence, Angus Johnson). This tool is free software under the
         <a href="https://www.gnu.org/licenses/agpl-3.0.html" target="_blank" rel="noopener">AGPL-3.0</a> licence.
         Runs 100% in your browser; files never leave your computer. <a href="https://github.com/geobruce/svg-dxf-nest" target="_blank" rel="noopener">Source</a>
       </footer>
@@ -294,7 +292,6 @@
           <div id="nestRemnant" class="hint"></div>
           <div id="nestLive" class="hint nest-live"></div>
           <div class="row wrap nest-extra">
-            <button id="btnNewRun2" class="ghost small" hidden title="Throw the paused search away and start again from scratch" data-i18n="btn.newRun" data-i18n-title="btn.newRun.title">↺ New run</button>
             <button id="btnAddSheetRun" class="ghost small" hidden title="Add one more of your largest sheet. A running search carries on with it, without starting again." data-i18n="btn.addSheetRun" data-i18n-title="btn.addSheetRun.title">＋ Add a sheet</button>
             <button id="btnLeftovers2" class="ghost small" hidden title="Keep this result under Previous nests, then set every quantity to the parts that did not fit, so you can nest them on other sheets" data-i18n="btn.leftovers" data-i18n-title="btn.leftovers.title">⤵ Nest leftovers</button>
           </div>
@@ -360,14 +357,16 @@
             <label class="check" title="Also try turning a part so one of its long edges sits flush against a free edge of a part already placed, at any angle. Helps slanted parts pack against each other; slower." data-i18n-title="steps.opt.edgeMatch.title"><input id="edgeMatch" type="checkbox"> <span data-i18n="steps.opt.edgeMatch">Turn parts to match edges of placed parts</span> <span class="muted" data-i18n="steps.opt.edgeMatch.note">(slower)</span></label>
             <label data-i18n="steps.opt.workers">Maximum workers<input id="workers" type="number" min="1" max="64" step="1"></label>
             <p class="hint" data-i18n="steps.opt.workers.hint">Maximum workers. Scheduling adapts by phase and may use fewer based on available memory.</p>
-            <label data-i18n="steps.opt.population">Population<input id="population" type="number" min="2" max="200" step="1"></label>
-            <label data-i18n="steps.opt.mutation">Mutation rate <span class="unit">%</span><input id="mutation" type="number" min="0" max="100" step="1"></label>
+            <label class="dbg" data-i18n="steps.opt.population">Population<input id="population" type="number" min="2" max="200" step="1"></label>
+            <label class="dbg" data-i18n="steps.opt.mutation">Mutation rate <span class="unit">%</span><input id="mutation" type="number" min="0" max="100" step="1"></label>
             <label data-i18n="steps.opt.svgUnits">Unitless SVG units
               <select id="svgUnits"><option value="0.2645833333">px (96 dpi)</option><option value="0.3527777778">pt (72 dpi)</option><option value="1">mm</option></select></label>
             <label class="check"><input id="merge" type="checkbox"> <span data-i18n="steps.opt.merge">Merge identical shapes on import</span></label>
             <label class="check" title="A part with 12 or more copies that may turn freely: also try fine angles (5 degree steps), with every copy at the same angle. Many copies of one part often pack best at an angle that is not a rotation step." data-i18n-title="steps.opt.fillAngles.title"><input id="fillAngles" type="checkbox"> <span data-i18n="steps.opt.fillAngles">Fine angles for parts with many copies</span></label>
             <label class="check"><input id="live" type="checkbox"> <span data-i18n="steps.opt.live">Show placement live</span></label>
+            <label class="check" title="" data-i18n-title="steps.opt.debugMode.title"><input id="debugMode" type="checkbox"> <span data-i18n="steps.opt.debugMode">Debug mode (measure functions)</span></label>
           </div>
+          <div class="dbg">
           <h4 class="sub-h" data-i18n="steps.trial.h">Experimental multi-sheet search</h4>
           <div class="grid">
             <label class="check"><input id="progressive" type="checkbox"> <span data-i18n="steps.trial.progressive">Progressive detail</span></label>
@@ -386,12 +385,10 @@
             <label class="check" title="" data-i18n-title="steps.push.fine.title"><input id="sepFine" type="checkbox"> <span data-i18n="steps.push.fine">Fine angles and small turns</span></label>
             <label class="check" title="" data-i18n-title="steps.push.sets.title"><input id="sepSets" type="checkbox"> <span data-i18n="steps.push.sets">Sets move as one group</span></label>
             <label class="check" title="" data-i18n-title="steps.push.goal.title"><input id="sepGoal" type="checkbox"> <span data-i18n="steps.push.goal">Follow the placement goal (box, fitness)</span></label>
-            <label class="check" title="" data-i18n-title="steps.opt.debugMode.title"><input id="debugMode" type="checkbox"> <span data-i18n="steps.opt.debugMode">Debug mode (measure functions)</span></label>
+          </div>
           </div>
           <p class="hint" data-i18n-html="steps.opt.threads">Threads: this device reports <b id="cores"></b> logical cores. More threads evaluate more candidate layouts in parallel.</p>
-          <button id="btnGrid" class="ghost small" title="Show every candidate layout the search is comparing right now, side by side, with the best one highlighted" data-i18n="btn.grid" data-i18n-title="btn.grid.title">▦ Show all candidates</button>
-          <button id="btnDebug" class="ghost small" title="Copy the settings, sheets, parts and the current result as text, to paste in a bug report" data-i18n="btn.debug" data-i18n-title="btn.debug.title">📋 Copy debug info</button>
-          <button id="btnTumble" class="ghost small" title="Just for fun: drop the parts into a spinning sheet" data-i18n="steps.nest.tumble" data-i18n-title="steps.nest.tumble.title">🎡 Tumble sort</button>
+          <button id="btnGrid" class="ghost small dbg" title="Show every candidate layout the search is comparing right now, side by side, with the best one highlighted" data-i18n="btn.grid" data-i18n-title="btn.grid.title">▦ Show all candidates</button>
         </div>
 
         <div class="psec adv" id="profPanel" hidden>
@@ -411,8 +408,8 @@
           <div class="exp-btns">
             <button id="btnDXF" class="primary" disabled data-i18n="btn.exportDXF">Export DXF</button>
             <button id="btnSVG" class="primary" disabled data-i18n="btn.exportSVG">Export SVG</button>
-            <button id="btnReport" class="primary" disabled title="Open a printable report of the best layout in a new tab (use your browser's Print to save it as a PDF)" data-i18n="btn.report" data-i18n-title="btn.report.title">Report</button>
-            <button id="btnList" class="primary" type="button" disabled title="Every different sheet with how often to make it, to print" data-i18n="btn.list" data-i18n-title="btn.list.title">Production list</button>
+            <button id="btnReport" class="ghost" disabled title="Open a printable report of the best layout in a new tab (use your browser's Print to save it as a PDF)" data-i18n="btn.report" data-i18n-title="btn.report.title">Report</button>
+            <button id="btnList" class="ghost" type="button" disabled title="Every different sheet with how often to make it, to print" data-i18n="btn.list" data-i18n-title="btn.list.title">Production list</button>
           </div>
           <button id="btnExportJobs" class="ghost" type="button" hidden title="One .zip with a folder per job: the DXF and the SVG" data-i18n="exp.jobs" data-i18n-title="exp.jobs.title">All jobs (.zip)</button>
           <div class="grid export-opts">
@@ -462,7 +459,6 @@
 <div hidden>
   <button id="btnStart" data-i18n="btn.start">▶ Start nesting</button>
   <button id="btnStop" data-i18n="btn.pause">⏸ Pause</button>
-  <button id="btnNewRun" data-i18n="btn.newRun">↺ New run</button>
   <button id="btnDistribute" data-i18n="btn.distribute">⊹ Distribute evenly</button>
   <button id="btnLeftovers" data-i18n="btn.leftovers">⤵ Nest leftovers</button>
   <button id="btnSVG2"></button><button id="btnDXF2"></button><button id="btnReport2"></button>
@@ -505,7 +501,6 @@
 <script src="js/sheet-editor.js"></script>
 <script src="js/sheet-shapes.js"></script>
 <script src="js/photo-sheet.js"></script>
-<script src="js/tumble.js"></script>
 <script src="js/progress-chart.js"></script>
 <script src="js/activity.js"></script>
 <script src="js/zip.js"></script>

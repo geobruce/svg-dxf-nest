@@ -15,7 +15,6 @@ Every visit starts with the default settings. The browser keeps only the materia
 |---|---|
 | **Import a drawing.** The folding chair is read as three parts; **Preview / options** shows every detected part in its own colour (and asks a question only when one applies, e.g. *is the outer outline your sheet?*). The chair back is too big for the 1000 × 500 sheet, so a standard 2440 × 1220 sheet replaces it, and the smaller parts nest inside the holes of the bigger one. | ![Import a DXF, preview it, pick a standard sheet](docs/media/import.webp) |
 | **Not enough material?** Parts that don't fit wait next to the sheets. **＋ Add a sheet** while it runs: the search carries on with it. | ![Too many parts for one sheet, add a sheet on the fly](docs/media/more-sheets.webp) |
-| **Tumble sort**, just for fun: the sheet spins like a fortune wheel and the parts fall in under 2D physics. | ![Tumble sort](docs/media/tumble.webp) |
 | **Four languages**: English, Nederlands, Français, Español. | ![Switching languages](docs/media/languages.webp) |
 
 ## No-cut zones
@@ -161,12 +160,10 @@ The bar at the top shows four steps: **Parts → Sheets → Nest → Export**. E
 - **Part-in-part**: small parts are nested inside the holes of bigger ones.
 - **Largest parts first** (fixed order), **prefer snug fits** (puzzles, matching edges), placement **gravity along the long side / left / top / smallest box**.
 - **Sheets on the fly**: add sheets, change their quantity, size or no-cut zones while nesting runs or is paused. The search carries on with the new sheets instead of starting again (its population of part orders stays). **＋ Add a sheet** (step 5) adds one more of your largest sheet whenever parts are left over.
-- **Pause / Resume / New run**, **Distribute evenly** (spreads parts over the sheets), **Previous nests** list.
+- **Pause / Resume / Reset**, **Distribute evenly** (spreads parts over the sheets), **Previous nests** list.
 - **Threads setting**: number of web workers used in parallel (with sparrow in use, a quarter of them, 1 to 4, run it and the rest nest).
-- **📋 Copy debug info** (Advanced): copies the settings, sheets, parts and the current result as text, to paste in a bug report.
-- **📦 Debug package** (Advanced): downloads one .zip with the parts, settings, sheets, the current result, a screenshot and the progress graph. To get back to exactly that situation, drop the .zip on the app (or open it with Open files), or put it in the app's `debug/` folder and open `index.html?package=debug/<name>.zip` (for example `http://127.0.0.1:5500/index.html?package=debug/nest-debug-20261213-124953.zip`). The parts, quantities, settings, sheets and the stored result are restored (Undo brings the old list back); press Start to nest again from there.
+- **Report a problem** (Settings) opens a GitHub issue; its **debug package**: downloads one .zip with the parts, settings, sheets, the current result, a screenshot and the progress graph. To get back to exactly that situation, drop the .zip on the app (or open it with Open files), or put it in the app's `debug/` folder and open `index.html?package=debug/<name>.zip` (for example `http://127.0.0.1:5500/index.html?package=debug/nest-debug-20261213-124953.zip`). The parts, quantities, settings, sheets and the stored result are restored (Undo brings the old list back); press Start to nest again from there.
 - **Live view** with generation, layouts tried, parts placed, sheets used and material use.
-- **🎡 Tumble sort** (just for fun): the sheet spins like a fortune wheel and parts drop in one by one under 2D physics. ← → turn the wheel, Space toggles auto-spin, P pauses (the parts settle and freeze), Esc cancels. Parts that fall out are dropped again. The result is checked for overlaps and becomes a normal layout. Not an efficient nest.
 
 ### Lock parts in place
 - Pause, click a part and choose **Lock here**, or **Lock whole sheet**. Locked parts keep their exact place; **Resume** nests the other parts around them. Click a locked part to unlock it. The export can leave the locked parts out, for a sheet that is partly cut already.
@@ -200,7 +197,6 @@ While nesting, a panel in the side panel right under the graph (folded at first:
 |---|---|
 | Ctrl+Z / Ctrl+Y / Ctrl+Shift+Z | Undo / redo |
 | Enter / Esc | Confirm / cancel the Preview / options dialog |
-| ← → Space P Esc | Tumble sort: turn, auto-spin, pause, cancel |
 
 ## How it works
 
@@ -255,7 +251,7 @@ The genetic search places parts one after the other, each where it fits. When it
 - Swap: a bigger unit that does not fit (from the last sheet, or unplaced) goes into an earlier sheet and one or two smaller single parts leave it, only when the net area on that sheet rises; the engine places the parts that leave on the other sheets (it does not open a new one, so the sheet the big unit leaves must keep a part). The "small" fill takes up to 12 parts.
 
 ### Debug mode and profiler
-`?debug=1` in the address, or "Debug mode (measure functions)" in the advanced settings (takes effect at the next start), measures how often and how long the functions run (`js/profiler.js`; off = nothing is wrapped, no cost). The nesting engine (evaluate, placeOne, nfp, outerNfp, ifp, prepAt, compact and its phases, trueFit / adoptSheet / adopt, the free-region cache, the Clipper calls grouped as Execute / offset / Minkowski), the push step (run, separate(), move, refine, cost, depth), sparrow (toInput, fromSolution, solve, the time inside the solver) and the page (pump, offerBest, render, the GA's next / mutate / crossover, the allocator) are measured. Per function: calls, total, self (total without the measured functions it calls: the self times add up to the measured time, "% time" is a share of that), min, median (from a sample of 512 calls), average and max, in ms. The workers send their numbers every 2 s; the "Profiler" panel (debug mode only) merges them and sorts by any column, with a button to copy the table as text; the debug package gets `profile.json` and `profile.txt`. `node tools/sparrow-bench.js ... --profile[=N]` prints the merged table at the end of every run. Timing costs two clock reads per call, so functions called millions of times per second (`sep.depth`, `core.nfp`) look slower than they are. `test/profiler.test.js` checks the statistics.
+`?debug=1` in the address, or "Debug mode (experiments, measuring)" in the advanced settings (takes effect at the next start), measures how often and how long the functions run (`js/profiler.js`; off = nothing is wrapped, no cost). The nesting engine (evaluate, placeOne, nfp, outerNfp, ifp, prepAt, compact and its phases, trueFit / adoptSheet / adopt, the free-region cache, the Clipper calls grouped as Execute / offset / Minkowski), the push step (run, separate(), move, refine, cost, depth), sparrow (toInput, fromSolution, solve, the time inside the solver) and the page (pump, offerBest, render, the GA's next / mutate / crossover, the allocator) are measured. Per function: calls, total, self (total without the measured functions it calls: the self times add up to the measured time, "% time" is a share of that), min, median (from a sample of 512 calls), average and max, in ms. The workers send their numbers every 2 s; the "Profiler" panel (debug mode only) merges them and sorts by any column, with a button to copy the table as text; the debug package gets `profile.json` and `profile.txt`. `node tools/sparrow-bench.js ... --profile[=N]` prints the merged table at the end of every run. Timing costs two clock reads per call, so functions called millions of times per second (`sep.depth`, `core.nfp`) look slower than they are. `test/profiler.test.js` checks the statistics.
 
 ### Adaptive threads
 
@@ -282,7 +278,6 @@ The three techniques (the genetic search with its compaction, overlap and separa
 | `js/import-panel.js`, `js/import-options.js`, `js/sheet-editor.js` | Repair panel, preview / options dialog, sheet editor |
 | `js/cutlines.js`, `js/cuts.js` | Remnant and skeleton cut lines |
 | `js/export.js`, `js/report.js`, `js/units.js` | SVG/DXF export, report, units |
-| `js/tumble.js`, `css/tumble.css` | Tumble sort |
 | `js/i18n.js`, `js/i18n/` | Translations |
 | `lib/` | Third-party libraries (see below); `lib/sparrow/` is the sparrow solver (WebAssembly) |
 | `test/` | Node tests (`npm test`) |
@@ -309,10 +304,9 @@ There are no npm dependencies and no build tools. Three third-party components a
 | Library | Used for | Licence |
 |---|---|---|
 | [Javascript Clipper](https://sourceforge.net/projects/jsclipper/) 6.4.2.2 by Angus Johnson, JavaScript port by Timo (`lib/clipper.js`) | Polygon union/difference, offsetting, Minkowski sums | Boost Software License 1.0 |
-| [planck.js](https://github.com/piqnt/planck.js) 1.5.1 by Erin Catto and Ali Shakiba (`lib/planck.min.js`) | 2D physics for Tumble sort only, loaded on demand | MIT |
 | [sparrow](https://github.com/JeroenGar/sparrow) by Jeroen Gardeyn (KU Leuven), with [jagua-rs](https://github.com/JeroenGar/jagua-rs) 2.0.0, our own changed build (`engine/`, `lib/sparrow/`) | The second search engine (strip packing) | MIT (sparrow), MPL-2.0 (jagua-rs, changes in `engine/patches/`) |
 
-All these licences are compatible with this project's licence. Their full texts are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md), `lib/planck.LICENSE.txt` and `lib/sparrow/THIRD_PARTY_NOTICES.txt`.
+All these licences are compatible with this project's licence. Their full texts are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and `lib/sparrow/THIRD_PARTY_NOTICES.txt`.
 
 Credits (ideas, no code):
 - Approach inspired by [SVGnest](https://github.com/Jack000/SVGnest) (MIT) and [Deepnest](https://github.com/Jack000/Deepnest) (GPL-3.0) by Jack Qiao. No code was copied; the algorithms were re-implemented from their descriptions.

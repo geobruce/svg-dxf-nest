@@ -426,3 +426,8 @@ Design: DESIGN-JOBS-AND-SHEETS.md. The engine is unchanged.
 ## 1.7.0: report a problem
 
 - js/report-issue.js (settings menu, Bug report): text, debug package saved as a download, link to a new GitHub issue with title and body filled in. A link cannot attach a file: the user drags it in. The link holds no file or part names, because issues are public.
+
+## 1.8.0: fewer buttons
+
+- Gone: Copy debug info, the second Debug package button (it is in Report a problem), New run (Reset, then Start), the link to the advanced settings, Tumble sort with planck.js. Examples: one list on the left; the buttons in the middle show only while there are no parts.
+- Class `dbg`: only shown in debug mode (`body.debug-mode`, set by `applyDebug`): population, mutation, candidates grid, the experimental multi-sheet and push step options. The settings themselves still work (goals, debug packages), with the same defaults.
