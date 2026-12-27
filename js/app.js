@@ -5208,17 +5208,28 @@
         + (missing.length ? ' ' + T('toast.pkgMissing', { n: missing.length, names: missing.slice(0, 3).join(', ') }) : ''));
     } catch (e) { console.error(e); toast(T('toast.pkgFail', { msg: e && e.message || String(e) })); }
   }
-  $('btnDebugPkg').addEventListener('click', async () => {
-    const btn = $('btnDebugPkg');
-    btn.disabled = true;
+  // the debug package as a download; resolves to its name, '' when it failed
+  async function saveDebugPackage() {
     try {
       const { blob, name } = await buildDebugPackage();
       const url = URL.createObjectURL(blob), a = document.createElement('a');
       a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
       setTimeout(() => URL.revokeObjectURL(url), 10000);
       toast(T('toast.debugPkgDone', { name }));
-    } catch (e) { console.error(e); toast(T('toast.debugPkgFail', { msg: e && e.message || String(e) })); }
-    finally { btn.disabled = false; }
+      return name;
+    } catch (e) { console.error(e); toast(T('toast.debugPkgFail', { msg: e && e.message || String(e) })); return ''; }
+  }
+  $('btnDebugPkg').addEventListener('click', async () => {
+    const btn = $('btnDebugPkg');
+    btn.disabled = true;
+    try { await saveDebugPackage(); } finally { btn.disabled = false; }
+  });
+  $('btnReportIssue').addEventListener('click', () => {
+    if (window.SettingsMenu) SettingsMenu.close(true);
+    ReportIssue.open({ T, save: saveDebugPackage, info: () => { // (public: counts only, no names)
+      const parts = items.filter(inNest), l = best && best.layout;
+      return { version: AppVersion.number + ' (' + AppVersion.date + ')', browser: navigator.userAgent, facts: ['Part types: ' + parts.length + ', pieces: ' + parts.reduce((k, x) => k + x.qty, 0)].concat(l ? ['Result: ' + Series.count(l) + ' sheets, ' + l.unplaced.length + ' not placed'] : []) };
+    } });
   });
   $('btnTumble').addEventListener('click', () => {
     if (run) { toast(T('toast.pauseRunFirst')); return; }
