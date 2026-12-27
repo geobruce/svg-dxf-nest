@@ -372,6 +372,10 @@ Design: DESIGN-JOBS-AND-SHEETS.md. The engine is unchanged.
 - A joined part is an ordinary part with `p.join = [{o, h}]` (o: its outline, -1 = `p.outer`, else an index in `p.extras`; h: its holes in `p.extras`). Drawing, layers, undo and export need nothing special. Only `Shapes.cutOutline(p)`, the outline for every engine, links the shapes with 0.4 mm bridges; the bridges are never drawn or exported. Use `Joined.shapes/covers/rings` instead of `p.outer` when a question is about the material.
 - Groups: import-svg.js / import-dxf.js put `contour.path`, `Joined.tagGroups` makes `contour.grp` of it; `Shapes.buildParts({together: 'apart'|'groups'|'all'})`. joined.js loads before the importers.
 
+### All jobs in a row (27 Dec 2026)
+
+- A job in the batch stops after 20 s without a better layout (`BATCH_QUIET`, counted from `run.bestAt`, only once it has a layout); the time in the menu is a maximum (default 10 min). A single job still runs until the user pauses it.
+
 ### Parts with fine teeth (js/nest-core.js, 27 Dec 2026)
 
 - A clock with ten gears had no layout after a minute. `bridgeNotches`: a grown outline with more than 300 corners gets its narrow notches (mouth at most 8 mm and a tenth of the part) bridged, only when that halves the corners. Outward only, so spacing is safe; sparrow still gets the real outline. `cfg.bridgeNotches: false` turns it off.

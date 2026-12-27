@@ -3978,10 +3978,13 @@
     if (batch) { batch.queue = batch.queue.filter((id) => jobs.some((j) => j.id === id)); if (!batch.queue.length) batch = null; }
   }
 
-  // ---------- batch: every job in turn, each with all threads and the same time ----------
+  // ---------- batch: every job in turn, each with all threads until it makes no more progress ----------
   // {queue: [job ids still to do, first = now], per: ms per job, used: ms the first one had, on, at, note: Map id -> why skipped, idle}
   var batch = null;
-  let batchPer = 60, batchClock = null;
+  let batchPer = 600, batchClock = null; // s per job at most
+  const BATCH_QUIET = 20000; // ms without a better layout: on to the next job
+  // ms the job has been without a better layout; 0 while it has no layout yet (a slow start is no lack of progress)
+  const batchQuiet = () => (run && best && !best.stale && best.job === run.job ? performance.now() - run.bestAt : 0);
   // timers of a page in the background are slowed down to one a minute, those of a worker are not
   function batchTimer(on) {
     if (!on) { if (batchClock) batchClock.stop(); batchClock = null; return; }
@@ -4028,7 +4031,12 @@
       return;
     }
     batch.idle = 0;
-    if (batch.used + performance.now() - batch.at >= batch.per) nextInBatch(); else renderJobs();
+    if (batchQuiet() >= BATCH_QUIET || batch.used + performance.now() - batch.at >= batch.per) nextInBatch(); else renderJobs();
+  }
+  function batchState() {
+    const left = Math.max(0, batch.per - batch.used - (performance.now() - batch.at)), quiet = batchQuiet(), stop = Math.max(0, BATCH_QUIET - quiet);
+    if (left < stop) return T('jobs.st.left', { time: fmtTime(left / 1000) });
+    return quiet > 5000 ? T('jobs.st.quiet', { time: fmtTime(stop / 1000) }) : T('runs.st.searching');
   }
   function nextInBatch() {
     if (!batch) return;
@@ -4063,7 +4071,7 @@
     const left = b ? (b.layout.unplaced || []).length : 0;
     const q = batch ? batch.queue.indexOf(j.id) : -1;
     let st, cls = '';
-    if (on && run) { st = batch && batch.on ? T('jobs.st.left', { time: fmtTime(Math.max(0, batch.per - batch.used - (performance.now() - batch.at)) / 1000) }) : T('runs.st.searching'); cls = 'running'; }
+    if (on && run) { st = batch && batch.on ? batchState() : T('runs.st.searching'); cls = 'running'; }
     else if (!pcs) { st = T('jobs.st.noParts'); cls = 'warn'; }
     else if (!sheetN) { st = T('jobs.st.noSheet'); cls = 'warn'; }
     else if (q >= 0) st = q ? T('jobs.st.queued') : T('runs.st.paused');
