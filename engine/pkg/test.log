@@ -3,86 +3,87 @@
      Locking 81 packages to highest Rust 1.100.0-nightly compatible versions
     Blocking waiting for file lock on package cache
     Blocking waiting for file lock on package cache
-   Compiling proc-macro2 v1.0.112
+    Blocking waiting for file lock on shared package cache
    Compiling unicode-ident v1.0.27
+   Compiling proc-macro2 v1.0.112
    Compiling libm v0.2.16
    Compiling quote v1.0.47
    Compiling autocfg v1.5.2
    Compiling cfg-if v1.0.5
    Compiling wasm-bindgen-shared v0.2.131
-   Compiling rand_core v0.10.1
    Compiling num-traits v0.2.19
-   Compiling libc v0.2.192
-   Compiling syn v3.0.10
-   Compiling cpufeatures v0.3.2
    Compiling crossbeam-utils v0.8.23
+   Compiling rand_core v0.10.1
+   Compiling cpufeatures v0.3.2
+   Compiling syn v3.0.10
+   Compiling libc v0.2.192
    Compiling byteorder v1.5.1
-   Compiling getrandom v0.4.4
-   Compiling heapless v0.8.0
-   Compiling crossbeam-epoch v0.9.21
    Compiling rustversion v1.0.23
+   Compiling crossbeam-epoch v0.9.21
+   Compiling heapless v0.8.0
+   Compiling getrandom v0.4.4
    Compiling hash32 v0.3.1
-   Compiling crossbeam-deque v0.8.8
+   Compiling serde_core v1.0.230
    Compiling thiserror v2.0.24
    Compiling stable_deref_trait v1.2.1
-   Compiling serde_core v1.0.230
+   Compiling crossbeam-deque v0.8.8
    Compiling chacha20 v0.10.2
    Compiling i_float v1.16.0
-   Compiling either v1.19.0
    Compiling version_check v0.9.5
    Compiling rayon-core v1.13.0
+   Compiling either v1.19.0
    Compiling bumpalo v3.20.4
    Compiling smallvec v1.16.7
    Compiling slotmap v1.1.1
-   Compiling wasm-bindgen-macro-support v0.2.131
    Compiling rstar v0.12.2
-   Compiling i_shape v1.18.0
    Compiling wasm-bindgen v0.2.131
+   Compiling i_shape v1.18.0
    Compiling rand v0.10.5
-   Compiling thiserror-impl v2.0.24
    Compiling approx v0.5.1
-   Compiling i_tree v0.18.0
-   Compiling zmij v1.0.23
-   Compiling i_key_sort v0.10.3
    Compiling serde v1.0.230
+   Compiling wasm-bindgen-macro-support v0.2.131
+   Compiling zmij v1.0.23
+   Compiling i_tree v0.18.0
    Compiling anyhow v1.0.105
+   Compiling i_key_sort v0.10.3
    Compiling i_overlay v4.5.2
-   Compiling geo-types v0.7.21
+   Compiling thiserror-impl v2.0.24
    Compiling serde_derive v1.0.230
-   Compiling wasm-bindgen-macro v0.2.131
+   Compiling geo-types v0.7.21
    Compiling geographiclib-rs v0.2.7
    Compiling rand_pcg v0.10.3
-   Compiling itoa v1.0.19
-   Compiling sif-itree v0.4.1
+   Compiling wasm-bindgen-macro v0.2.131
    Compiling litrs v1.1.0
-   Compiling float_next_after v2.0.0
    Compiling robust v1.2.0
    Compiling serde_json v1.0.157
+   Compiling itoa v1.0.19
+   Compiling float_next_after v2.0.0
+   Compiling sif-itree v0.4.1
    Compiling log v0.4.35
-   Compiling geo v0.33.1
    Compiling document-features v0.2.12
+   Compiling geo v0.33.1
    Compiling rayon v1.12.0
    Compiling itertools v0.15.0
-   Compiling float-cmp v0.10.0
    Compiling ordered-float v5.5.1
-   Compiling memchr v2.8.4
+   Compiling float-cmp v0.10.0
    Compiling slab v0.4.12
    Compiling futures-core v0.3.34
    Compiling dtoa v1.0.11
    Compiling pin-project-lite v0.2.19
    Compiling svg v0.18.0
    Compiling futures-task v0.3.34
-   Compiling numfmt v1.2.0
-   Compiling futures-util v0.3.34
+   Compiling memchr v2.8.4
    Compiling jagua-rs v2.0.0 (/home/runner/work/svg-dxf-nest/svg-dxf-nest/engine/vendor/jagua-rs/jagua-rs)
+   Compiling futures-util v0.3.34
+   Compiling numfmt v1.2.0
    Compiling rand_distr v0.6.0
    Compiling itertools v0.16.0
    Compiling tap v1.0.1
    Compiling js-sys v0.3.108
-   Compiling sparrow v0.3.0 (/home/runner/work/svg-dxf-nest/svg-dxf-nest/engine/vendor/sparrow)
    Compiling console_error_panic_hook v0.1.7
+   Compiling sparrow v0.3.0 (/home/runner/work/svg-dxf-nest/svg-dxf-nest/engine/vendor/sparrow)
    Compiling sparrow-nest v0.1.0 (/home/runner/work/svg-dxf-nest/svg-dxf-nest/engine)
-    Finished `test` profile [optimized + debuginfo] target(s) in 44.94s
+    Finished `test` profile [optimized + debuginfo] target(s) in 1m 07s
      Running unittests src/lib.rs (target/debug/build/sparrow-nest/06522ac04355bbea/out/sparrow_nest-06522ac04355bbea)
 
 running 0 tests
@@ -93,11 +94,11 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
 
 running 4 tests
 test plain_strip_still_works ... ok
-test plain_sheets ... ok
 test zones_stay_free ... ok
+test plain_sheets ... ok
 test start_and_drop ... ok
 
-test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 10.05s
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 10.04s
 
    Doc-tests sparrow_nest
 
