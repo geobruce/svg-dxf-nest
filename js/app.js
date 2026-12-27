@@ -4799,6 +4799,11 @@
       note: () => T('ex.slanted', { sp: Units.fmtU(2), size: Units.size(1000, 620, UD) }) },
     chairLegs: { file: 'showcase-chair-legs.svg', settings: withTested({ allowMirror: true }), sheets: [{ w: 1000, h: 700, qty: 1 }],
       note: () => T('ex.chairLegs', { sp: Units.fmtU(2), size: Units.size(1000, 700, UD) }) },
+    // tools/make-patent-crane.js: the flat parts of two cranes. In the order of size: 24, 12 and 10 holes, disc, 4 and 2 holes
+    hornby: { file: 'hornby-crane.svg', replace: true, settings: withTested({ spacing: 1, margin: 3, separate: true, adaptive: true }),
+      extra: { 'hornby-crane #1': 7, 'hornby-crane #2': 7, 'hornby-crane #3': 5, 'hornby-crane #4': 9, 'hornby-crane #5': 13, 'hornby-crane #6': 23 },
+      sheets: [{ w: 400, h: 300, qty: 2 }],
+      note: () => T('ex.hornby', { sp: Units.fmtU(1), size: Units.size(400, 300, UD) }) },
     // tools/make-connectors.js: every connector drawn once; the arms of one part fit in the sockets of another
     connectors: { file: 'toy-connectors.svg', replace: true, settings: withTested({ spacing: 1, margin: 3, separate: true, adaptive: true }),
       extra: { 'toy-connectors #1': 11, 'toy-connectors #2': 15, 'toy-connectors #3': 11, 'toy-connectors #4': 15, 'toy-connectors #5': 11, 'toy-connectors #6': 11, 'toy-connectors #7': 11 },
@@ -5028,7 +5033,7 @@
   window.NestApp = { jobs: () => jobs, openJob: (id) => openJob(jobs.find((j) => j.id === id)), newJob, splitJobs, moveItems, startBatch, get batch() { return batch; }, get activeJob() { return activeJob; }, sheets: () => rectSheets, addSheet: (r) => { rectSheets.push(Object.assign({ id: 'r' + Date.now(), qty: 1, grain: null, koMode: 'none' }, r)); renderLists(); commit(HL('hist.addSheet')); }, importText, start, stop: pause, pause, resume, newRun, undo, redo, commit, buildJob, jobSig,
     get best() { return best; }, get run() { return run; }, get paused() { return paused; }, get canResume() { return canResume(); },
     toast, history: () => ({ idx: hist.idx, labels: hist.stack.map((s) => s.label) }), items: () => items, renderLists, settings, Units,
-    // load an example by its EXAMPLES key (meccano, meccano50, crosses, parts, chair, puzzle, brackets, shelfKit, frames, gussets, slanted, chairLegs, leftovers, connectors, jigsaw);
+    // load an example by its EXAMPLES key (meccano, meccano50, crosses, parts, chair, puzzle, brackets, shelfKit, frames, gussets, slanted, chairLegs, leftovers, connectors, hornby, jigsaw);
     // the promise resolves once the parts are in the list
     setSheets: (list) => { rectSheets = list.map((r, i) => Object.assign({ id: 'r' + (i + 1), qty: 1, grain: null, koMode: 'none' }, r)); renderLists(); },
     loadExample: (key) => (EXAMPLES[key] ? loadExample(EXAMPLES[key].file, EXAMPLES[key]) : Promise.reject(new Error('unknown example ' + key))),
