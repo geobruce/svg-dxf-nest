@@ -1364,6 +1364,19 @@
     for (const s of (layout && layout.sheets) || []) if (s.si === si && s.placements.every((p) => p.t === t) && (!best || s.placements.length > best.length)) best = s.placements;
     return best;
   }
+  /* Sheets with nothing but part t, on sheet kind si: {most, least, uneven}. least: copies on the emptiest one (that one may have fewer);
+   * uneven: another one has fewer than the fullest too, although the fullest can simply be copied. */
+  function fullness(layout, t, si) {
+    const n = ((layout && layout.sheets) || []).filter((s) => s.si === si && s.placements.every((p) => p.t === t)).map((s) => s.placements.length).sort((a, b) => a - b);
+    return n.length ? { most: n[n.length - 1], least: n[0], uneven: n.length > 2 && n[1] < n[n.length - 1] } : null;
+  }
+  // all sheets of a layout as full as its fullest one (null: nothing gained)
+  function level(job, core, msg) {
+    const have = fullestOf(msg.layout, msg.t, msg.si);
+    const res = have && repeatSheet(job, core, rawOf(have), msg.si, msg.sheetQueue, { maxFitness: msg.layout.fitness, from: msg.layout, anyAngle: !!(job.cfg && job.cfg.freeRotation) });
+    if (res) res.by = msg.layout.by;
+    return res;
+  }
   // the whole job with the placements `one` (all of one type) on as many sheets as there are copies for; null when that is less than two sheets
   function repeatSheet(job, core, one, si, queue, opts) {
     const t = one[0].t, ids = job.instances.filter((i) => i.t === t).map((i) => i.id), n = one.length;
@@ -1376,7 +1389,13 @@
     }
     const used = new Set(ids.slice(0, k * n)), rest = job.instances.filter((i) => !used.has(i.id));
     let unplaced = [];
-    if (rest.length && !left.length) unplaced = rest.map((i) => i.id);
+    // what is left over goes where the emptiest sheet of the layout so far (opts.from) had its parts: that one was packed well already
+    const tail = opts && opts.from && rest.length && left.length && rest.every((i) => i.t === t)
+      && opts.from.sheets.filter((s) => s.si === si && s.placements.length >= rest.length && s.placements.every((p) => p.t === t)).sort((a, b) => a.placements.length - b.placements.length)[0];
+    if (tail && tail.placements.length < n) {
+      const along = job.cfg && job.cfg.placement === 'gravity-y' ? 'y' : 'x';
+      sheets.push({ si, placements: rawOf(tail.placements).sort((a, b) => a[along] - b[along]).slice(0, rest.length).map((p, i) => Object.assign(p, { id: rest[i].id })) });
+    } else if (rest.length && !left.length) unplaced = rest.map((i) => i.id);
     else if (rest.length) {
       const r = core.evaluate(rest.map((i) => ({ id: i.id, t: i.t, r: 0 })), left, null, false);
       for (const s of r.sheets) sheets.push({ si: s.si, placements: rawOf(s.placements) });
@@ -1399,7 +1418,7 @@
       const { t, si } = msg, all = job.instances.filter((i) => i.t === t);
       let best = msg.bestFitness === undefined || msg.bestFitness === null ? Infinity : msg.bestFitness;
       const offer = (one) => {
-        const res = repeatSheet(job, core, one, si, msg.sheetQueue, { maxFitness: best, anyAngle: !!msg.free });
+        const res = repeatSheet(job, core, one, si, msg.sheetQueue, { maxFitness: best, anyAngle: !!msg.free || !!(job.cfg && job.cfg.freeRotation), from: msg.layout });
         if (!res) return;
         best = res.fitness; res.by = 'sparrow'; info.ok = true;
         post({ type: 'layout', result: res });
@@ -1413,9 +1432,10 @@
       const most = Math.min(REPEAT.max, mostOf(job, t, si));
       let step = 1, n = Math.max(msg.n | 0, have.length + 1);
       while (n * 2 <= all.length && n <= most) {
+        post({ type: 'repeat', n: info.n, trying: n });
         const units = all.slice(0, n).map((i) => ({ id: i.id, ids: [i.id], t }));
         const f = fitOne(job, core, wasm, null, units, si, { seconds: msg.seconds, seed: String(+msg.seed + n), extra: msg.extra, free: msg.free });
-        if (f.pl) { info.n = n; info.tried = 0; info.ratio = null; offer(f.pl); step *= 2; } else {
+        if (f.pl) { info.n = n; info.tried = 0; info.ratio = null; offer(f.pl); step = Math.min(step * 2, Math.max(1, Math.round(n / 20))); } else {
           info.tried = n; info.ratio = f.len === null ? null : f.len / f.L;
           if (step === 1) break;
           step = 1;
@@ -1593,6 +1613,8 @@
       r.tries++; if (info.ratio) r.near = Math.min(r.near, info.ratio);
       if (r.tries >= (r.near <= REPEAT.close ? REPEAT.closeFails : REPEAT.fails)) r.done = true;
     };
+    // how many copies go on one sheet, for the host: {t, n (so far), trying, done}; first: nothing else matters yet, all threads may help
+    D.perSheet = () => { const r = D.rep && D.rep[0]; return r ? { t: r.t, n: r.n, trying: Math.max(r.trying || 0, r.n + 1), done: r.done, first: !r.done && r.tries < REPEAT.fails && !job.instances.some((i) => i.t !== r.t) } : null; };
     const running = (ws) => ws.filter((x) => x.busy && x.task).map((x) => x.task);
     D.pump = (ws) => {
       wsAll = ws;
@@ -1685,6 +1707,7 @@
     };
     D.onMessage = (ws, w, m) => {
       if (m.type === 'ready') { w.ready = true; hooks.pump(); }
+      else if (m.type === 'repeat') { const r = w.task && w.task.rep; if (r) { if (m.n > r.n) { r.n = m.n; r.tries = 0; r.near = Infinity; } r.trying = m.trying; } }
       else if (m.type === 'improve') { if (m.result && hooks.offer(m.result)) { w.improved = true; D.lastWin = hooks.now(); } }
       else if (m.type === 'work') { const sh = m.work; D.plan.work.set(sh.si + ':' + sh.ids, sh); D.lastWin = hooks.now(); } // (kept as the working state of that sheet; not offered)
       else if (m.type === 'layout') { if (hooks.offer(m.result)) { w.improved = true; D.lastWin = hooks.now(); } } // (a whole layout: no base to merge into)
@@ -1735,7 +1758,7 @@
     rootsOf = P.fn('bridge.rootsOf', rootsOf); layoutUnits = P.fn('bridge.layoutUnits', layoutUnits); outline = P.fn('bridge.outline', outline);
     Object.assign(SparrowBridge, { toInput, fromSolution, solve, solveSheet, solveStrip, mergeSheet, rootsOf, layoutUnits, outline });
   }
-  const SparrowBridge = { _profile, poseOf, decompose, mul, angDiff, solve, solveSheet, solveAll, solveRepeat, repeatTypes, repeatSheet, fitOne, sheetReason, REPEAT, ALL, allInput, reasonAll, solveGaps, applyWork, makeStall, sheetEff, rankSheets, focusTasks, swapTasks, gapsTask, nextWork, reportWork, recFor, solveStrip, pickUnits, unitReach, mergeSheet, runSeconds, extraAngles, seedFor, threadSplit, reason, modeOf, sheetRect, plainRect, zonesOf, zoneArea, buildKey, toInput, fromSolution, rectOf, frameOf, clearanceOf, outline, simplifyOutward, rootsOf, layoutUnits, newPlan, planTasks, reportTask, nextTask, createDriver, PLAN, MAX_ITEMS, donorOf, pourBetter, pourTask, mulberry };
+  const SparrowBridge = { _profile, poseOf, decompose, mul, angDiff, solve, solveSheet, solveAll, solveRepeat, repeatTypes, repeatSheet, fullness, level, fitOne, sheetReason, REPEAT, ALL, allInput, reasonAll, solveGaps, applyWork, makeStall, sheetEff, rankSheets, focusTasks, swapTasks, gapsTask, nextWork, reportWork, recFor, solveStrip, pickUnits, unitReach, mergeSheet, runSeconds, extraAngles, seedFor, threadSplit, reason, modeOf, sheetRect, plainRect, zonesOf, zoneArea, buildKey, toInput, fromSolution, rectOf, frameOf, clearanceOf, outline, simplifyOutward, rootsOf, layoutUnits, newPlan, planTasks, reportTask, nextTask, createDriver, PLAN, MAX_ITEMS, donorOf, pourBetter, pourTask, mulberry };
   root.SparrowBridge = SparrowBridge;
   if (typeof module !== 'undefined' && module.exports) module.exports = SparrowBridge;
 })(typeof self !== 'undefined' ? self : globalThis);

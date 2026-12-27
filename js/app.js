@@ -1851,7 +1851,7 @@
     updateDistribute();
     $('stats').hidden = false; $('empty').hidden = true;
     run.timer = setInterval(tick, 500);
-    setStatus(() => T('status.nesting', { parts: T('n.parts', { n: job.instances.length }), threads: T('n.threads', { n: run ? run.workers.length + run.spW.length : nWorkers }) }));
+    setStatus(() => perSheetText() + T('status.nesting', { parts: T('n.parts', { n: job.instances.length }), threads: T('n.threads', { n: run ? run.workers.length + run.spW.length : nWorkers }) }));
     actNote('log.started', { parts: job.instances.length, sheets: job.queue.length, threads: nWorkers });
     if (hot) { // what the prepared worker already found
       run.replay = true;
@@ -2479,6 +2479,10 @@
     }
     // adaptive threads: how many more the search may use (the others are for overlap and separate and for sparrow)
     let room = run.alloc ? (run.targets.search | 0) - run.workers.filter((x) => x.busy && !x.sep && !x.fill).length : Infinity;
+    if (run.level) { // (a moment's work, before anything else)
+      const w = run.workers.find((x) => !x.busy && !x.draining);
+      if (w) { w.busy = true; const m = run.level; run.level = null; w.postMessage(m); }
+    }
     // compaction of the newest GA best gets priority on one worker
     if (!run.pairUntil && run.compactQueue && !run.compacting) {
       const w = room > 0 ? run.workers.find((x) => !x.busy && !x.draining) : null;
@@ -2586,6 +2590,7 @@
       }
       return;
     }
+    if (m.type === 'leveled') { w.busy = false; if (m.result) offerBest(m.result); pump(); return; }
     if (m.type === 'improve' || m.type === 'compacted') {
       if (m.result) {
         if (run.compactLayout && run.compactLayout.by && !m.result.by) m.result.by = run.compactLayout.by; // a compacted sparrow layout is still its find
@@ -2670,6 +2675,8 @@
     const T = A.update(now, work);
     run.targets = Allocator.capSparrow(Object.assign({ search: 0, separate: 0, sparrow: 0, fill: 0 }, T), Math.min(run.spMax, next - 1), work.separate);
     if (lead && run.targets.sparrow) run.targets = Allocator.leadSparrow(run.targets, Math.min(run.spMax, next - 1));
+    const per = run.sp && run.sp.perSheet();
+    if (hasLayout && next > 1 && per && per.first) { run.targets.sparrow = next - 1; run.targets.search = 1; run.targets.separate = run.targets.fill = 0; } // (how many on one sheet comes first)
     if (run.act) run.act.set('threads', { key: 'act.threads', params: { search: run.targets.search, separate: run.sep ? run.targets.separate : null, sparrow: run.sp ? run.targets.sparrow : null } });
     pump();
   }
@@ -2866,9 +2873,28 @@
     if (by) { b.setAttribute('data-i18n', key); b.textContent = T(key); }
   }
 
+  /* Many copies of one part: every sheet can be as full as the fullest one, by copying it. repeated(job): the part types this goes for. A better
+   * layout with sheets that are not all as full goes to a worker that copies the fullest one (levelNext); one that takes parts off full sheets
+   * is no better layout, however tight its last sheet is. */
+  const repeatOf = new WeakMap();
+  function repeated(job) {
+    if (!repeatOf.has(job)) { let l = []; try { l = SparrowBridge.repeatTypes(job); } catch (e) { /* none */ } repeatOf.set(job, { list: l, one: l.length === 1 && !job.instances.some((i) => i.t !== l[0].t) }); }
+    return repeatOf.get(job);
+  }
+  function emptiesFull(layout) {
+    const R = repeated(run.job), old = best && !best.stale && best.job === run.job ? bareBest() : null;
+    if (!R.one || !old || old.sheets.length !== layout.sheets.length || old.unplaced.length || layout.unplaced.length) return false;
+    const a = SparrowBridge.fullness(old, R.list[0].t, R.list[0].si), b = SparrowBridge.fullness(layout, R.list[0].t, R.list[0].si);
+    return !!a && !!b && b.least > a.least;
+  }
+  function levelNext(layout) {
+    run.level = null;
+    for (const r of repeated(run.job).list) { const f = SparrowBridge.fullness(layout, r.t, r.si); if (f && f.uneven) { run.level = { type: 'level', layout, t: r.t, si: r.si, sheetQueue: run.job.queue }; return; } }
+  }
   function offerBest(layout) {
     if (run && run.sep) run.sep.observe(layout);
     if (best && !best.stale && layout.fitness >= best.layout.fitness - 1e-9) return false;
+    if (emptiesFull(layout)) return false;
     actBest(layout, best && !best.stale && best.job === run.job ? best.layout : null);
     if (run.alloc) { // adaptive threads: the gain goes to whoever found it (a compaction counts for the one whose layout it compacted)
       const now = performance.now();
@@ -2878,13 +2904,14 @@
     const search = layout; layout = Locks.full(layout, run.job);
     best = { layout, lookup: run.job.lookup, job: run.job, search };
     run.quietAt = run.bestAt = performance.now();
+    levelNext(search);
     if (layout.by !== 'sparrow') run.otherAt = run.bestAt;
     if (layout.sheets.length !== run.leadSheets) { run.leadSheets = layout.sheets.length; run.lead = false; } // (another number of sheets: all techniques start again)
     if (!layout.by) run.searchAt = run.bestAt; // (the normal search found it: not sparrow, not overlap and separate)
     traceBest(layout);
     drawWhenStarted(layout, run.job.lookup);
     $('btnSVG').disabled = $('btnDXF').disabled = $('btnReport').disabled = false;
-    bestStatus = () => T('status.bestSoFar', { s: summary(layout) }) + foundBy(layout) + sparrowFocus();
+    bestStatus = () => perSheetText() + T('status.bestSoFar', { s: summary(layout) }) + foundBy(layout) + sparrowFocus();
     setStatus(bestStatus);
     paintFoundBy();
     updatePlaced();
@@ -2893,6 +2920,24 @@
     return true;
   }
 
+  // many copies of one part: how many go on one sheet, worked out first
+  function perSheet() {
+    if (!run || run.stage || !repeated(run.job).list.length) return null;
+    const p = run.sp && run.sp.perSheet && run.sp.perSheet();
+    if (p) return p;
+    const r = repeated(run.job).list[0], f = best && best.job === run.job ? SparrowBridge.fullness(bareBest(), r.t, r.si) : null;
+    return run.spOff ? null : { t: r.t, n: f ? f.most : 0, trying: 0, done: false };
+  }
+  function perSheetText() {
+    const p = perSheet();
+    if (!p || (p.done && !p.n)) return '';
+    return (p.done ? T('per.done', { n: p.n }) : p.n && p.trying ? T('per.trying', { n: p.n, k: p.trying }) : p.n ? T('per.sofar', { n: p.n }) : T('per.start')) + ' · ';
+  }
+  function paintPerSheet() {
+    const p = perSheet();
+    $('stPerBox').hidden = !p || !p.n;
+    if (p && p.n) { $('stPer').textContent = p.n; $('stPerNote').textContent = p.done || !p.trying ? '' : T('per.note', { k: p.trying }); }
+  }
   const fillText = (layout) => (layout.filled ? ' ' + T('summary.filled', { n: layout.filled }) : '');
   function summary(layout, b) {
     b = b || best;
@@ -3079,6 +3124,7 @@
   $('actPanel').querySelector('.pc-head').addEventListener('click', () => { actFolded = !actFolded; actDrawn = null; renderActivity(); });
 
   function updateStats() {
+    paintPerSheet();
     if (!run) return;
     const active = run.workers.filter(w => w.busy).length + run.spW.filter(w => w.busy).length;
     $('stWorkers').textContent = Math.max(active, run.waitPat || run.planPending ? 1 : 0) + ' / ' + run.threads;
@@ -3208,40 +3254,51 @@
 
   function sheetOffsets(layout, lookup) {
     const offs = [];
-    let x = 0;
     if (layout.start && layout.sheets.length) { // before the first layout: the sheets in rows, the parts around them
       const g = sheetGrid(layout.sheets.map((s) => lookup.sheet(s.si))), rest = unplacedBlock(layout, lookup, g.w, g.h), box = rest ? rest.box : { x: 0, y: 0, w: g.w, h: g.h };
       return { offs: g.xs, ys: g.ys, width: box.w, height: box.h, rest, box };
     }
-    for (const s of layout.sheets) { offs.push(x); x += lookup.sheet(s.si).w + GAP; }
-    let width = Math.max(1, x - GAP), height = Math.max(1, ...layout.sheets.map((s) => lookup.sheet(s.si).h));
+    let ys = null, width = 1, height = 1, rowGap = 0;
+    if (layout.sheets.length) { // in rows that suit the view; the same rows until the layout is drawn again
+      let g = gridOf.get(layout);
+      if (!g) gridOf.set(layout, (g = sheetGrid(layout.sheets.map((s) => lookup.sheet(s.si)), 0.3)));
+      offs.push(...g.xs); ys = g.ys; width = g.w; height = g.h; rowGap = g.rows > 1 ? g.rowGap : 0;
+    }
     const rest = unplacedBlock(layout, lookup);
     if (rest) {
       rest.x0 = layout.sheets.length ? width + GAP * 3 : 0;
       width = rest.x0 + rest.w; height = Math.max(layout.sheets.length ? height : 1, rest.h);
     }
-    return { offs, width, height, rest };
+    return { offs, ys, width, height, rest, rowGap };
   }
 
   // parts still to nest, shown next to the sheets: shelf-packed by bounding box into dashed frames the size of
   // the largest sheet, so the number of frames is a rough idea of how much more material is needed
-  const restCache = new WeakMap();
-  const viewShape = () => { const el = $('view'); return el.clientWidth > 1 && el.clientHeight > 1 ? el.clientWidth / el.clientHeight : 1.6; };
+  const restCache = new WeakMap(), gridOf = new WeakMap();
+  // height of the numbers on top of the drawing: the sheets are fitted below them (not on a small view, where little would be left)
+  function statsInset() {
+    const el = $('view'), st = $('stats');
+    if (st.hidden || !st.offsetHeight) return 0;
+    const h = st.getBoundingClientRect().bottom - el.getBoundingClientRect().top + 6;
+    return h > 0 && h < el.clientHeight * 0.4 ? h : 0;
+  }
+  const viewShape = () => { const el = $('view'); return el.clientWidth > 1 && el.clientHeight > 1 ? el.clientWidth / (el.clientHeight - statsInset()) : 1.6; };
   // sheets in as many rows as suit the shape of the view
-  function sheetGrid(list) {
-    const want = viewShape(), gap = 0.06 * Math.max(...list.map((s) => Math.min(s.w, s.h)));
+  function sheetGrid(list, below, shape) { // below: least room between two rows (part of the height of a sheet)
+    const want = shape || viewShape(), gap = 0.06 * Math.max(...list.map((s) => Math.min(s.w, s.h)));
+    const rowGap = Math.max((shape ? 1 : 2.5) * gap, (below || 0) * Math.max(...list.map((s) => s.h)));
     let out = null;
     for (let cols = 1; cols <= list.length; cols++) {
       const g = { xs: [], ys: [], w: 0, h: 0 };
       for (let i = 0; i < list.length; i += cols) {
         const row = list.slice(i, i + cols);
         let x = 0;
-        if (i) g.h += 2.5 * gap; // (room for the labels)
+        if (i) g.h += rowGap; // (room for the labels)
         for (const s of row) { g.xs.push(x); g.ys.push(g.h); x += s.w + gap; }
         g.w = Math.max(g.w, x - gap); g.h += Math.max(...row.map((s) => s.h));
       }
-      g.off = Math.abs(Math.log(g.w / g.h / want));
-      if (!out || g.off < out.off) out = g;
+      g.off = Math.max(g.w / want, g.h); g.rows = Math.ceil(list.length / cols); g.rowGap = rowGap; // (the smallest view that shows them all)
+      if (!out || g.off < out.off - 1e-6) out = g;
     }
     return out;
   }
@@ -3465,7 +3522,8 @@
       for (const tx of it.texts || []) g.appendChild(textNode(tx, mirrored));
       defs.appendChild(g);
     };
-    const { offs, ys, width, height, rest } = sheetOffsets(layout, lookup);
+    gridOf.delete(layout);
+    const { offs, ys, width, height, rest, rowGap } = sheetOffsets(layout, lookup);
     if (rest) for (const fr of rest.frames) for (const p of fr.parts) { if (p.members) for (const m of p.members) used.add(m.t); else used.add(p.t); }
     for (const t of used) def(t, false);
     for (const t of usedM) def(t, true);
@@ -3492,7 +3550,7 @@
       const oc = offcutFor(layout, own, partial);
       if (oc && oc.sheet === i && oc.area > 0) lines.push(T('view.offcut', { size: Units.size(oc.w, oc.h, { digits: Units.isInch() ? 1 : 0 }) }));
       // (not wider than the sheet: the next sheet's label starts right after it)
-      const fs = Math.min(sh.w / 9, sh.w / (0.55 * Math.max(...lines.map((x) => x.length))), Math.max(width, height) * 0.026);
+      const fs = Math.min(sh.w / 9, sh.w / (0.55 * Math.max(...lines.map((x) => x.length))), Math.max(width, height) * 0.026, rowGap ? rowGap / (1.2 * lines.length + 0.5) : Infinity);
       lbl.setAttribute('font-size', fs);
       lines.forEach((x, k) => {
         const ts = document.createElementNS(SVGNS, 'tspan');
@@ -3562,12 +3620,12 @@
     let inset = 0;
     const sp = SheetEditor.isOpen() ? document.querySelector('.se-panel') : null;
     if (sp && getComputedStyle(sp).position === 'fixed' && sp.getBoundingClientRect().width >= el.clientWidth * 0.9) inset = Math.min(el.clientHeight * 0.7, Math.max(0, el.getBoundingClientRect().bottom - sp.getBoundingClientRect().top));
-    const eh = Math.max(1, el.clientHeight - inset);
+    const top = statsInset(), eh = Math.max(1, el.clientHeight - inset - top);
     const ar = el.clientWidth / eh;
     const pad = Math.max(w, h) * 0.04;
     let vw = w + 2 * pad, vh = h + 2 * pad + Math.max(w, h) * 0.06;
     if (vw / vh < ar) vw = vh * ar; else vh = vw / ar;
-    viewBox = { x: ox + w / 2 - vw / 2, y: oy + h / 2 - vh / 2 - Math.max(w, h) * 0.02, w: vw, h: vh * el.clientHeight / eh };
+    viewBox = { x: ox + w / 2 - vw / 2, y: oy + h / 2 - vh / 2 - Math.max(w, h) * 0.02 - vh * top / eh, w: vw, h: vh * el.clientHeight / eh };
     applyView();
   }
   function applyView() { $('view').setAttribute('viewBox', `${viewBox.x} ${viewBox.y} ${viewBox.w} ${viewBox.h}`); if (viewHook) viewHook(); }
@@ -3634,7 +3692,11 @@
     // refit when the drawing area changes size (window resize, rotating the phone, a panel opening), unless the user zoomed
     const refit = () => {
       if (SheetEditor.isOpen()) { const e = SheetEditor.current(); if (e) fit(e.w, e.h); return; }
-      if ((best || shownLayout) && !(run && run.userView)) fit();
+      if ((best || shownLayout) && !(run && run.userView)) {
+        const g = shownLayout && gridOf.get(shownLayout); // (another number of rows may suit the new shape)
+        if (g && shownLayout.sheets.length > 1 && !SheetEditor.isOpen() && sheetGrid(shownLayout.sheets.map((s) => shownLookup.sheet(s.si)), 0.3).rows !== g.rows) drawLayout(shownLayout, shownLookup);
+        fit();
+      }
     };
     if (window.ResizeObserver) { let raf = 0; new ResizeObserver(() => { cancelAnimationFrame(raf); raf = requestAnimationFrame(refit); }).observe(el); }
     else window.addEventListener('resize', refit);
@@ -4673,16 +4735,16 @@
   let gridTimer = null;
   function gridRun() { return run || (paused && paused.run) || chartRun || null; }
   function drawThumb(cv, layout, lookup) {
-    const ctx = cv.getContext('2d'), W = cv.width, H = cv.height, gap = 8;
+    const ctx = cv.getContext('2d'), W = cv.width, H = cv.height;
     ctx.clearRect(0, 0, W, H);
-    const sheets = layout.sheets.slice(0, 6);
+    const sheets = layout.sheets.slice(0, 24);
     if (!sheets.length) return;
     const dims = sheets.map((s) => lookup.sheet(s.si));
-    const tw = dims.reduce((a, d) => a + d.w, 0) + gap * (dims.length - 1) * (dims[0].w / 100), th = Math.max(...dims.map((d) => d.h));
+    const G = sheetGrid(dims, 0, W / H), tw = G.w, th = G.h; // (in rows, as in the drawing)
     const k = Math.min((W - 4) / tw, (H - 4) / th);
-    let ox = (W - tw * k) / 2;
+    const left = (W - tw * k) / 2, top = (H - th * k) / 2;
     sheets.forEach((s, i) => {
-      const d = dims[i], oy = (H - th * k) / 2;
+      const d = dims[i], ox = left + G.xs[i] * k, oy = top + G.ys[i] * k;
       ctx.fillStyle = '#ece5d6'; ctx.strokeStyle = '#8b8b80'; ctx.lineWidth = 1;
       ctx.beginPath();
       for (const ring of d.rings || [[[0, 0], [d.w, 0], [d.w, d.h], [0, d.h]]]) { ring.forEach((q, j) => { if (j) ctx.lineTo(ox + q[0] * k, oy + q[1] * k); else ctx.moveTo(ox + q[0] * k, oy + q[1] * k); }); ctx.closePath(); }
@@ -4700,7 +4762,6 @@
         ctx.fillStyle = it.color || '#d76'; ctx.fill('evenodd');
         ctx.strokeStyle = 'rgba(0,0,0,.45)'; ctx.lineWidth = 0.5; ctx.stroke();
       }
-      ox += d.w * k + gap * (dims[0].w / 100) * k;
     });
   }
   function renderGrid() {
