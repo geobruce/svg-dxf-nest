@@ -16,11 +16,12 @@
   const LIVE_MS = 200, FINAL_MS = 5000, QUEUE_MS = 5000;
 
   function create(ctx) {
-    const { svg, T } = ctx, SB = root.SparrowBridge;
+    const { svg, T } = ctx, SB = root.SparrowBridge, Locks = root.Locks;
     const root_ = el('g', { id: 'handLayer' }, svg), zones = el('g', {}, root_), sheetG = el('g', {}, root_), ghosts = el('g', {}, root_);
     const tip = document.createElement('div'); tip.className = 'hand-tip'; tip.hidden = true; document.body.appendChild(tip);
     const bar = document.createElement('div'); bar.className = 'hand-bar'; bar.hidden = true; svg.parentNode.appendChild(bar);
     let carry = null;      // {id, t, unit, pose {angle, flip}, grab [x, y] in part coordinates, from (sheet or -1), angles}
+    let held = null;       // {id, k}: the locked part that was clicked
     let queue = [];        // [{id, k}] for the layout `of`
     let of = null, at = null, shift = false, sticky = false, busy = '', preview = null, down = null, dragging = false, seq = 0;
 
@@ -41,6 +42,12 @@
         worker.onerror = (e) => { console.error(e); const w = waiting; drop(); if (w) w.cb({ ok: false, why: 'error' }); };
         const counts = job.types.map(() => 0); for (const i of job.instances) counts[i.t]++;
         worker.postMessage({ type: 'init', data: { types: job.types, sheets: job.sheets, cfg: job.cfg, counts } });
+      }
+      if (msg.layout && job.total > job.free) { // the engine does not know the locked parts (they are no-cut zones to it)
+        const k = msg.k, before = msg.layout.sheets.slice(0, k).filter((s) => s.placements.some((p) => p.id < job.free)).length, cb0 = cb;
+        msg = Object.assign({}, msg, { layout: Locks.bare(msg.layout, job, k), k: before });
+        if (msg.warm) msg.warm = msg.warm.filter((p) => p.id < job.free);
+        cb = (info) => { if (info.layout) { const f = Locks.full(info.layout, job); info = Object.assign({}, info, { layout: f, k: info.k === undefined ? undefined : f.at[info.k] }); } cb0(info); };
       }
       const r = { op, msg, cb, seq: ++seq, queue: job.queue };
       if (waiting) next = r; else send(r); // (only the newest question waits)
@@ -64,7 +71,9 @@
       }
       return null;
     }
-    const unitsOn = (b) => { const m = new Map(); for (const r of SB.rootsOf(b.job, b.layout).values()) { m.set(r.id, r); for (const q of r.members) m.set(q.id, r); } return m; };
+    const bares = new WeakMap(), bareOf = (b) => { if (!(b.job.total > b.job.free)) return b.layout; if (!bares.has(b.layout)) bares.set(b.layout, Locks.bare(b.layout, b.job)); return bares.get(b.layout); };
+    const isLocked = (b, id) => id >= b.job.free;
+    const unitsOn = (b) => { const m = new Map(); for (const r of SB.rootsOf(b.job, bareOf(b)).values()) { m.set(r.id, r); for (const q of r.members) m.set(q.id, r); } return m; };
     const placed = (b, id) => { for (let k = 0; k < b.layout.sheets.length; k++) { const p = b.layout.sheets[k].placements.find((q) => q.id === id); if (p) return { k, p }; } return null; };
     const poseM = (pose, g) => { const M = SB.poseOf(pose.angle, pose.flip, 0, 0); return [M[0], M[1], M[2], M[3], at.x - (M[0] * g[0] + M[2] * g[1]), at.y - (M[1] * g[0] + M[3] * g[1])]; };
     const nameOf = (b, t) => (b.job.partItems && b.job.partItems[t] ? b.job.partItems[t].name : '');
@@ -84,6 +93,7 @@
       return -1;
     };
     function pick(b, x, y, touch, drag) {
+      held = null;
       const s = spot(b, x, y);
       if (s && s.zone) { // a part in the zone: out of the queue
         const hit = [...zones.querySelectorAll('[data-queued]')].find((n) => { const q = n.getAttribute('data-box').split(' ').map(Number); return x >= q[0] && x <= q[2] && y >= q[1] && y <= q[3]; });
@@ -93,7 +103,8 @@
       let id = -1, t = 0, pose = null, from = -1, grab = null, si = 0;
       if (s) {
         id = partAt(b, s);
-        if (id < 0) return;
+        if (id < 0) { redraw(); return; }
+        if (isLocked(b, id)) { held = { id, k: s.k }; redraw(); return; }
         const r = unitsOn(b).get(id); // a part in a hole comes along with the part around it
         id = r.id; t = r.t; from = s.k; si = b.layout.sheets[s.k].si;
         const p = b.layout.sheets[s.k].placements.find((q) => q.id === id), M = SB.poseOf(p.angle, !!p.flip, p.x, p.y), dx = s.x - p.x, dy = s.y - p.y;
@@ -204,7 +215,7 @@
     function redraw() {
       const b = now();
       zones.textContent = ''; ghosts.textContent = '';
-      if (b && of !== b.layout) { of = b.layout; queue = []; if (!busy) { carry = null; preview = null; } }
+      if (b && of !== b.layout) { of = b.layout; queue = []; held = null; if (!busy) { carry = null; preview = null; } }
       svg.classList.toggle('can-pick', !!b && !carry);
       svg.classList.toggle('carrying', !!b && !!carry);
       if (b && (carry || queue.length)) {
@@ -282,10 +293,10 @@
     }
     let barKey = '';
     function drawBar(b) {
-      const show = !!b && (carry || queue.length || busy);
+      const show = !!b && (carry || held || queue.length || busy);
       bar.hidden = !show;
       if (!show) { barKey = ''; return; }
-      const key = [busy, !!carry, sticky, queue.length, carry && carry.angles && carry.angles.length, root.I18n && I18n.lang].join('|');
+      const key = [busy, !!carry, sticky, queue.length, carry && carry.angles && carry.angles.length, held && held.id, root.I18n && I18n.lang].join('|');
       if (key === barKey) return;
       barKey = key; bar.textContent = '';
       const btn = (text, fn, cls, title) => { const e = document.createElement('button'); e.type = 'button'; e.className = cls || 'ghost small'; e.textContent = text; if (title) e.title = title; e.addEventListener('click', fn); bar.appendChild(e); return e; };
@@ -293,7 +304,17 @@
       if (carry) {
         const m = btn(T('hand.insert'), () => { sticky = !sticky; live(); redraw(); }, 'ghost small' + (sticky ? ' on' : ''), T('hand.insert.title')); m.setAttribute('aria-pressed', sticky);
         if (carry.angles && carry.angles.length > 1) btn(T('hand.turn'), turn);
+        if (carry.from >= 0 && ctx.lock) {
+          btn('🔒 ' + T('lock.part'), () => { const c = carry; cancel(); ctx.lock([c.id].concat(c.unit.members.map((m) => m.id)), true, nameOf(b, c.t)); }, '', T('lock.part.title')).className = 'ghost small';
+          btn(T('lock.sheet'), () => { const k = carry.from; cancel(); ctx.lockSheet(k, true); }, '', T('lock.sheet.title')).className = 'ghost small';
+        }
         btn(T('hand.cancel'), cancel);
+      } else if (held) {
+        const s = document.createElement('span'), p = placed(b, held.id); s.textContent = '🔒 ' + T('lock.is', { name: nameOf(b, p.p.t) }); bar.appendChild(s);
+        btn(T('lock.off'), () => { const h = held; held = null; redraw(); ctx.lock([h.id], false, nameOf(b, p.p.t)); });
+        btn(T('lock.sheetOff'), () => { const h = held; held = null; redraw(); ctx.lockSheet(h.k, false); });
+        btn(T('lock.sheet'), () => { const h = held; held = null; redraw(); ctx.lockSheet(h.k, true); }, '', T('lock.sheet.title')).className = 'ghost small';
+        btn(T('lock.close'), () => { held = null; redraw(); });
       } else {
         const s = document.createElement('span'); s.textContent = T('hand.waiting', { n: queue.length }); bar.appendChild(s);
         btn(T('hand.fit'), () => fitIn(), 'primary small');
@@ -310,7 +331,7 @@
       if (!down || !b || carry || busy || e.pointerType === 'touch') return;
       // the mouse on a part: dragging moves the part. Next to the parts, with the middle button or by touch it moves the view
       const w = ctx.toWorld(e), s = spot(b, w.x, w.y);
-      if (s ? s.zone || partAt(b, s) < 0 : restAt(b, w.x, w.y) < 0) return;
+      if (s ? s.zone || partAt(b, s) < 0 || isLocked(b, partAt(b, s)) : restAt(b, w.x, w.y) < 0) return;
       e.editorHandled = true; down.part = w;
       try { svg.setPointerCapture(e.pointerId); } catch (_) { /* the pointer is gone already */ }
     }, true);
@@ -343,6 +364,7 @@
     });
     svg.addEventListener('contextmenu', (e) => { if (carry && !busy) { e.preventDefault(); cancel(); } });
     root.addEventListener('keydown', (e) => {
+      if (held && e.key === 'Escape') { held = null; redraw(); }
       if (!carry || busy) return;
       if (e.key === 'Shift' && !shift) { shift = true; soon(); }
       else if (e.key === 'Escape') { e.preventDefault(); cancel(); }

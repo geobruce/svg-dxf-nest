@@ -52,7 +52,7 @@ async function handle(e) {
     const check = NestCore.create(m.data);
     const sheets = m.layout.sheets.map(s => ({ si: s.si, placements: s.placements.map(p =>
       ({ id: p.id, t: p.t, angle: p.angle, flip: p.flip, x: p.xi, y: p.yi })) }));
-    const result = check.adoptLayout(sheets, m.layout.unplaced, m.queue, { checkMode: true });
+    const result = check.adoptLayout(sheets, m.layout.unplaced, m.queue, { checkMode: m.keep ? 'keep' : true });
     self.postMessage({ type: 'validated', result });
     return;
   }

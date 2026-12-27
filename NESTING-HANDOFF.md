@@ -346,3 +346,10 @@ Design: DESIGN-JOBS-AND-SHEETS.md. The engine is unchanged.
 
 - `sheetOrder()` in js/app.js: the list order is the order of use (`ord` on every sheet once an arrow was used). `inf`: `buildJob` puts as many in the queue as could ever be needed (at most 400).
 - js/nest-core.js `passedOver`: a sheet that is skipped while a later one is used counts as used, so leaving it out never pays. Nothing changes when all sheets are of one kind. `evaluate` tries a part that fits nowhere on one empty sheet of a kind only.
+
+### Parts locked in place (js/locks.js, 27 Dec 2026)
+
+- `locks` in js/app.js (saved with undo, jobs and the debug package). `buildJob` makes a sheet with locked parts a sheet kind of its own (quantity 1) with the parts as no-cut zones; they are not in `job.instances` (`job.free` = those that may move, `job.total` = all). No search method knows about them.
+- `Locks.full(layout, job)` puts them back for the screen, export and reports (`best.layout` is always full); `Locks.bare` / `bareBest()` takes them out: use it for every layout that goes to a worker.
+- `relock` carries the layout over to the new job (`Locks.carry`) and has the engine check it (`checkMode: 'keep'`, 0.03 mm slack because nothing moved). `best.goOn`: Resume starts a search from that layout.
+- Three faults in `prepSheet` / `ifpConv` of js/nest-core.js came to light, all with no-cut zones: (1) a zone distance below half the part spacing made zones smaller and parts came over their corners; (2) the convolution could leave a "free" region over a zone (now checked, then the exact way); (3) free space inside a zone was never used. Random zones, 20 s runs: 1 in 7 layouts wrong before, 0 of 3900 after.

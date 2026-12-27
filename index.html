@@ -401,6 +401,7 @@
             <label class="check" title="Write the no-cut zone outlines to the SVG / DXF export (layer KEEPOUT). Leave off if your laser would cut them." data-i18n-title="steps.export.keepouts.title"><input id="exportKeepouts" type="checkbox"> <span data-i18n="steps.export.keepouts">Include no-cut zone outlines in exports</span> <span class="muted" data-i18n="steps.export.keepouts.note">(layer KEEPOUT)</span></label>
             <label class="check" title="Write the texts kept from your drawings to the SVG / DXF export on their own layer INFO (grey). They are information only: switch that layer off on your laser." data-i18n-title="steps.export.texts.title"><input id="exportTexts" type="checkbox"> <span data-i18n="steps.export.texts">Include texts</span> <span class="muted" data-i18n="steps.export.texts.note">(layer INFO, not for cutting)</span></label>
             <label class="check" title="Write the name of every part on it, on its own layer svg-dxf-nest-info-label. Information only: do not cut that layer." data-i18n-title="steps.export.labels.title"><input id="exportLabels" type="checkbox"> <span data-i18n="steps.export.labels">Part names on the parts (layer svg-dxf-nest-info-label)</span></label>
+            <label class="check" id="exportLockedL" hidden title="Off: the locked parts are left out of the SVG and DXF file, for instance because they were cut already." data-i18n-title="lock.export.title"><input id="exportLocked" type="checkbox"><span data-i18n="lock.export">Locked parts too</span></label>
           </div>
         </div>
         <div class="psec">
@@ -487,6 +488,7 @@
 <script src="js/activity.js"></script>
 <script src="js/zip.js"></script>
 <script src="js/materials.js"></script>
+<script src="js/locks.js"></script>
 <script src="js/hand-place.js"></script>
 <script src="js/app.js"></script>
 <script src="js/tour.js"></script>

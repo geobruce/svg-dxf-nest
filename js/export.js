@@ -97,6 +97,7 @@
         for (const pl of ov.polylines || []) target.push(pl.map((p) => [p[0] + ox, p[1]]));
       }
       for (const pl of s.placements) {
+        if (pl.locked && opts.locked === false) continue; // (cut already, for instance)
         const part = lookup.part(pl.t);
         // mirror first (x -> -x, only when pl.flip), then rotate, then translate
         const tf = (pts) => Geo.rotatePts(pl.flip ? pts.map((p) => [-p[0], p[1]]) : pts, pl.angle).map((p) => [p[0] + pl.x + ox, p[1] + pl.y]);
