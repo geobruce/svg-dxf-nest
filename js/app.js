@@ -142,6 +142,7 @@
     const zip = files.find(isZipFile); // a debug package: reopen the situation instead of importing a drawing
     if (zip) { await openDebugPackage(zip); files = files.filter((f) => f !== zip); if (!files.length) return; }
     let added = 0, msgs = [];
+    const first = !items.length && !activeJob.name; // (the first shapes of a job without a name)
     const before = new Set(items.map((x) => x.id)), hadResult = !!(best || run || paused);
     const flagged = []; // sources with errors or warnings from the geometry check
     const srcs = [], timed = []; // timed: quantities read from file names
@@ -161,6 +162,7 @@
         msgs.push(T('toast.readFail', { file: file.name, msg: e.message }));
       }
     }
+    if (first && srcs.length === 1) activeJob.name = baseName(srcs[0].name).slice(0, 60); // one file: the job is called after it
     if (hadResult) for (const it of items) if (!before.has(it.id)) it.fresh = true;
     renderLists();
     if (srcs.length || added) commit(files.length === 1 ? HL('hist.import1', { name: files[0].name }) : HL('hist.importN', { n: files.length }));
@@ -234,8 +236,9 @@
   }
   // preview of the file with the questions that apply (sheet outline, shapes inside holes, texts)
   function askOptions(src, done) {
-    ImportOptions.open(optionsInfo(src), (ans) => {
+    ImportOptions.open(Object.assign(optionsInfo(src), { job: jobName(activeJob) }), (ans, name) => {
       if (!sources.has(src.id)) { if (done) done(); return; }
+      if (ans && name && name !== jobName(activeJob)) renameJob(activeJob, name);
       if (ans) src.optsAsked = true;
       if (ans && !sameOpts(ans, src.opts)) {
         src.opts = newOpts(ans, src.opts);
@@ -258,7 +261,7 @@
     const sheetOf = (s) => { const n = s.nestInfo; if (!n || !n.single || !n.outer || !n.outer.rect) return null; const r = interpret(s.raw, Object.assign({}, s.opts, { outerAsSheet: true })).sheet; return r ? [r.w, r.h].map(Math.round).sort((a, b) => a - b).join('x') : null; };
     const size = sheetOf(srcs[0]), allSheets = !!size && srcs.every((s) => sheetOf(s) === size);
     ImportOptions.openMany({
-      splits, split: splits[0].id,
+      splits, split: splits[0].id, job: jobName(activeJob),
       sheets: rectSheets.filter((x) => !x.shape).map((x) => Object.assign({ w: x.w, h: x.h, qty: x.qty }, x.inf ? { inf: true } : {})), untouched: rectSheets.length === 1 && rectSheets[0].id === 'r1' && jeq(rectSheets[0], FIRST_SHEET),
       settings: { spacing: +settings.spacing || 0, margin: +settings.margin || 0, rotations: settings.rotations | 0 },
       files: srcs.map((src) => Object.assign(optionsInfo(src, allSheets), {
@@ -876,7 +879,6 @@
     for (const [id, list] of bySrc) card(sources.get(id).name, list, sources.get(id));
     for (const [name, list] of loose) card(name, list, null);
     $('btnSplitJobs').hidden = bySrc.size + loose.size < 2;
-    $('btnNewJob').hidden = jobs.length > 1; $('btnNewJob').disabled = !items.length;
   }
 
   // compact list next to the nest view: what is placed
@@ -3747,7 +3749,7 @@
   // ---------- jobs: named projects, each with its own parts, sheets, settings and results ----------
   // Exactly one job is open and lives in the usual globals (items, groups, sources, rectSheets, settings, runs, best, paused).
   // The others wait in job.live (the same objects, untouched) and job.snap (their frozen copy, for undo).
-  // With one job nothing of this shows, except "+ New job" under the files.
+  // The bar with the jobs and "+ New job" shows as soon as there are parts; nesting several jobs only with more than one.
   let jobSeq = 1;
   var jobs = [{ id: 1, n: 1, name: '', live: null, snap: null, runs, activeRun }]; // var: lists are drawn before this line runs
   var activeJob = jobs[0];
@@ -3869,6 +3871,7 @@
   function setUpJob(srcId, set) {
     const has = (l) => l.some((it) => it.srcId === srcId), j = srcId == null ? null : has(items) ? activeJob : jobs.find((x) => x.live && has(x.live.items));
     if (!j) return;
+    if (set.title && set.title !== jobName(j)) j.name = set.title.slice(0, 60);
     const here = j === activeJob, st = here ? settings : j.live.settings;
     for (const k of ['spacing', 'margin', 'rotations']) if (set[k] != null) { st[k] = set[k]; if (here) showField(k); }
     if (set.sheets) {
@@ -4024,16 +4027,19 @@
   const jobCards = new Map(); // job id -> {el, ...}
   function renderJobs() {
     if (!jobs) return;
-    const bar = $('jobBar'), many = jobs.length > 1;
+    const bar = $('jobBar'), many = jobs.length > 1, on = many || items.length > 0 || !!activeJob.name;
     $('btnExportJobs').hidden = !many;
     $('btnExportJobs').disabled = !!run || !jobs.some(jobBest);
-    if (bar.hidden === many) { bar.hidden = !many; if (shownLayout && screen !== 'parts') requestAnimationFrame(() => { if (shownLayout) $('btnFit').click(); }); }
-    if (!many) { bar.replaceChildren(); jobCards.clear(); return; }
+    if (bar.hidden === on) { bar.hidden = !on; if (shownLayout && screen !== 'parts') requestAnimationFrame(() => { if (shownLayout) $('btnFit').click(); }); }
+    if (!on) { bar.replaceChildren(); jobCards.clear(); return; }
+    bar.classList.toggle('one', !many);
     let row = bar.querySelector('.job-cards'), act = bar.querySelector('.job-act');
-    if (!row) { row = mk('div', { className: 'job-cards' }); act = mk('div', { className: 'job-act' }); bar.replaceChildren(row, act); }
+    if (!row) { row = mk('div', { className: 'job-cards' }); act = mk('div', { className: 'job-act' }); const add = mk('button', { type: 'button', className: 'job-new' }); add.addEventListener('click', newJob); bar.replaceChildren(mk('div', { className: 'job-top' }, row, add), act); }
+    const add = bar.querySelector('.job-new'); if (add.dataset.lang !== I18n.lang) { add.dataset.lang = I18n.lang; add.textContent = T('jobs.new'); add.title = T('jobs.new.title'); }
     const ids = jobs.map((j) => j.id).join();
     if (row.dataset.ids !== ids) { row.replaceChildren(...jobs.map(jobCard)); row.dataset.ids = ids; for (const id of [...jobCards.keys()]) if (!jobs.some((j) => j.id === id)) jobCards.delete(id); }
     for (const j of jobs) paintCard(j);
+    act.hidden = !many;
     const key = [I18n.lang, !!batch, batch && batch.on, batchPer].join();
     if (act.dataset.key !== key) { act.dataset.key = key; act.replaceChildren(...batchButtons()); }
   }
@@ -4076,17 +4082,15 @@
   }
   function batchButtons() {
     const b = (k, cls, fn) => { const x = mk('button', { type: 'button', className: cls, textContent: T(k), title: T(k + '.title') }); x.addEventListener('click', fn); return x; };
-    const add = b('jobs.new', 'ghost small', newJob);
     if (batch && batch.on) return [b('jobs.next', 'ghost small', nextInBatch), b('jobs.hold', 'dark small', () => { holdBatch(); pause(); updateSteps(); })];
     const per = mk('select', { title: T('jobs.per.title') });
     per.setAttribute('aria-label', T('jobs.per.title'));
     for (const s of [30, 60, 180, 600]) per.append(mk('option', { value: String(s), textContent: T('jobs.per', { time: s < 60 ? s + ' s' : s / 60 + ' min' }) }));
     per.value = String(batchPer);
     per.addEventListener('change', () => { batchPer = +per.value; if (batch) batch.per = batchPer * 1000; });
-    if (batch) return [add, per, b('jobs.cancel', 'ghost small', () => { batch = null; updateSteps(); }), b('jobs.continue', 'primary small', continueBatch)];
-    return [add, per, b('jobs.all', 'primary small', startBatch)];
+    if (batch) return [per, b('jobs.cancel', 'ghost small', () => { batch = null; updateSteps(); }), b('jobs.continue', 'primary small', continueBatch)];
+    return [per, b('jobs.all', 'primary small', startBatch)];
   }
-  $('btnNewJob').addEventListener('click', newJob);
   $('btnSplitJobs').addEventListener('click', splitJobs);
   // all jobs in one zip. Each job is opened for a moment: the cut lines depend on its settings
   $('btnExportJobs').addEventListener('click', () => {
@@ -4319,7 +4323,7 @@
     const job = (() => { try { return buildJob({ noFit: true }); } catch (e) { return null; } })();
     const b = best, L = b && b.layout;
     const info = {
-      app: 'SVG/DXF Nest', time: new Date().toISOString(), url: location.href.split('?')[0],
+      app: 'SVG/DXF Nest', version: window.AppVersion && AppVersion.number, time: new Date().toISOString(), url: location.href.split('?')[0],
       browser: navigator.userAgent, cores, language: I18n.lang, mode: uiMode,
       settings: Object.assign({}, settings),
       locks: locks.length ? locks.map((l) => Object.assign({}, l, { item: items.findIndex((it) => it.id === l.item), holder: sheetOrder().findIndex((h) => h.id === l.holder) })) : undefined,
@@ -4795,6 +4799,11 @@
       note: () => T('ex.slanted', { sp: Units.fmtU(2), size: Units.size(1000, 620, UD) }) },
     chairLegs: { file: 'showcase-chair-legs.svg', settings: withTested({ allowMirror: true }), sheets: [{ w: 1000, h: 700, qty: 1 }],
       note: () => T('ex.chairLegs', { sp: Units.fmtU(2), size: Units.size(1000, 700, UD) }) },
+    // tools/make-connectors.js: every connector drawn once; the arms of one part fit in the sockets of another
+    connectors: { file: 'toy-connectors.svg', replace: true, settings: withTested({ spacing: 1, margin: 3, separate: true, adaptive: true }),
+      extra: { 'toy-connectors #1': 11, 'toy-connectors #2': 15, 'toy-connectors #3': 11, 'toy-connectors #4': 15, 'toy-connectors #5': 11, 'toy-connectors #6': 11, 'toy-connectors #7': 11 },
+      sheets: [{ w: 300, h: 200, qty: 3 }],
+      note: () => T('ex.connectors', { sp: Units.fmtU(1), size: Units.size(300, 200, UD) }) },
     // sheets of different sizes and shapes, all nested at once: leftovers first, full plates for the rest
     leftovers: { file: 'showcase-leftovers.svg', replace: true, settings: withTested({ allowMirror: true, separate: true, adaptive: true }),
       sheets: [
@@ -5019,7 +5028,7 @@
   window.NestApp = { jobs: () => jobs, openJob: (id) => openJob(jobs.find((j) => j.id === id)), newJob, splitJobs, moveItems, startBatch, get batch() { return batch; }, get activeJob() { return activeJob; }, sheets: () => rectSheets, addSheet: (r) => { rectSheets.push(Object.assign({ id: 'r' + Date.now(), qty: 1, grain: null, koMode: 'none' }, r)); renderLists(); commit(HL('hist.addSheet')); }, importText, start, stop: pause, pause, resume, newRun, undo, redo, commit, buildJob, jobSig,
     get best() { return best; }, get run() { return run; }, get paused() { return paused; }, get canResume() { return canResume(); },
     toast, history: () => ({ idx: hist.idx, labels: hist.stack.map((s) => s.label) }), items: () => items, renderLists, settings, Units,
-    // load an example by its EXAMPLES key (meccano, meccano50, crosses, parts, chair, puzzle, brackets, shelfKit, frames, gussets, slanted, chairLegs, leftovers, jigsaw);
+    // load an example by its EXAMPLES key (meccano, meccano50, crosses, parts, chair, puzzle, brackets, shelfKit, frames, gussets, slanted, chairLegs, leftovers, connectors, jigsaw);
     // the promise resolves once the parts are in the list
     setSheets: (list) => { rectSheets = list.map((r, i) => Object.assign({ id: 'r' + (i + 1), qty: 1, grain: null, koMode: 'none' }, r)); renderLists(); },
     loadExample: (key) => (EXAMPLES[key] ? loadExample(EXAMPLES[key].file, EXAMPLES[key]) : Promise.reject(new Error('unknown example ' + key))),

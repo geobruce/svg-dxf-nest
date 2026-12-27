@@ -446,3 +446,5 @@ main { flex: 1; position: relative; overflow: hidden; container: stage / inline-
 .lock-mark { fill: #1f2933; fill-rule: evenodd; pointer-events: none; }
 .can-pick .part-locked { cursor: pointer; }
 .io-ink { display: inline-block; width: 12px; height: 12px; margin-right: 6px; border-radius: 3px; border: 1px solid rgba(0,0,0,.35); vertical-align: -1px; }
+.io-jobname { display: flex; flex-direction: column; gap: 3px; width: 100%; font-size: 12.5px; font-weight: 650; }
+.io-jobname input { width: 100%; box-sizing: border-box; padding: 8px 10px; font: inherit; font-size: 15px; font-weight: 600; background: #fff; color: var(--text); border: 1px solid var(--line); border-radius: 8px; }

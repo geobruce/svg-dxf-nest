@@ -6,17 +6,17 @@
 'use strict';
 const { spawn } = require('child_process'), fs = require('fs'), path = require('path'), http = require('http'), os = require('os');
 const ROOT = path.join(__dirname, '..'), PORT = 5533, sl = (ms) => new Promise((r) => setTimeout(r, ms));
-const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.wasm': 'application/wasm', '.png': 'image/png', '.webmanifest': 'application/manifest+json' };
+const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.wasm': 'application/wasm', '.png': 'image/png', '.json': 'application/json', '.webmanifest': 'application/manifest+json' };
 const chrome = [process.env.CHROME, 'C:/Program Files/Google/Chrome/Application/chrome.exe', 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', '/usr/bin/google-chrome', '/usr/bin/chromium', '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'].find((p) => p && fs.existsSync(p));
-let stamp = 'Mon, 01 Jan 2024 00:00:00 GMT', extra = '', bad = 0;
+let version = '', extra = '', bad = 0;
 const ok = (c, m) => { console.log((c ? 'ok   ' : 'FAIL ') + m); if (!c) bad++; };
 const handler = (q, r) => {
   const u = decodeURIComponent(q.url.split('?')[0]), f = path.join(ROOT, u === '/' ? 'index.html' : u);
   if (!f.startsWith(ROOT)) { r.writeHead(403); return r.end(); }
   fs.readFile(f, (e, d) => {
     if (e) { r.writeHead(404); return r.end(); }
-    r.writeHead(200, { 'content-type': MIME[path.extname(f)] || 'application/octet-stream', 'last-modified': stamp, 'cache-control': 'max-age=600' }); // (as GitHub Pages)
-    r.end(q.method === 'HEAD' ? undefined : u === '/js/install.js' ? d + extra : d);
+    r.writeHead(200, { 'content-type': MIME[path.extname(f)] || 'application/octet-stream', 'cache-control': 'max-age=600' }); // (as GitHub Pages)
+    r.end(q.method === 'HEAD' ? undefined : u === '/js/install.js' ? d + extra : u === '/package.json' && version ? JSON.stringify({ version }) : d);
   });
 };
 let server; const socks = new Set();
@@ -51,7 +51,8 @@ const down = () => new Promise((r) => { server.close(r); for (const s of socks) 
     ok(n.sparrow.length && !n.sparrow.some((x) => /^failed/.test(x)), 'sparrow too');
     await up();
     await run('window.dispatchEvent(new Event("online"));await new Promise(r=>setTimeout(r,800))');
-    stamp = 'Tue, 02 Jan 2024 00:00:00 GMT';
+    ok(await run('return document.getElementById("btnUpdate").hidden'), 'the same version is not announced');
+    version = '99.0.0';
     const v = await run('window.dispatchEvent(new Event("online"));await new Promise(r=>setTimeout(r,800));return {shown:!document.getElementById("btnUpdate").hidden,toast:document.getElementById("toast").textContent}');
     ok(v.shown, 'a newer version is announced: ' + v.toast);
   } catch (e) { ok(false, e.message); }

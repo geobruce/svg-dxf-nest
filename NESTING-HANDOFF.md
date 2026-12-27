@@ -359,3 +359,8 @@ Design: DESIGN-JOBS-AND-SHEETS.md. The engine is unchanged.
 - `contour.layer` = Inkscape layer label and/or line colour (`#ff0000`), only when the drawing has more than one; more than 8 colours = a picture, no layers. Style sheets in the file are read by class name only. From there the layer roles of the DXF import do the work.
 - `inkOf` in js/export.js takes the colour from the layer name again for the SVG and the DXF export.
 - The extra check of the free region over no-cut zones only runs for sheets with zones (`S.zoned`); "only when a zone is an island" was too narrow (3 of 3500 random layouts wrong).
+
+### Version number, update button, job names (27 Dec 2026)
+
+- **Every change that goes live needs a higher version**, in js/version.js AND package.json (test/version.test.js compares them). An open page reads package.json on the server (at the start, every half hour, when the menu opens) and shows "Refresh session" in the settings menu plus a dot on the gear. Without a higher number nobody is told. On localhost the look for updates is off, `?app=1` turns it on.
+- The job bar shows as soon as there are parts, also with one job; "+ New job" is in that bar. One file in a job without a name gives the job its name; the import dialog has a "Job name" field (`info.job`, `many.job`; `jobs[].title` in the answer).

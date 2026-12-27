@@ -51,9 +51,10 @@
       <button id="btnMenuAdv" class="link sm-adv" type="button" data-i18n="menu.adv">Go to the advanced settings ↓</button></div>
       <div class="sm-group"><div class="sm-h" data-i18n="menu.history">Undo and redo</div>
       <div class="sm-row"><button id="btnUndo" class="ghost hist-btn" disabled title="Nothing to undo (Ctrl+Z)" aria-label="Undo" data-i18n-aria="hist.undo.aria"><span aria-hidden="true">↶</span> <span data-i18n="hist.undo.aria">Undo</span></button><button id="btnRedo" class="ghost hist-btn" disabled title="Nothing to redo (Ctrl+Y)" aria-label="Redo" data-i18n-aria="hist.redo.aria"><span aria-hidden="true">↷</span> <span data-i18n="hist.redo.aria">Redo</span></button></div></div>
-      <div class="sm-group" id="installGroup" hidden><div class="sm-h" data-i18n="app.h">App</div>
+      <div class="sm-group" id="installGroup"><div class="sm-h" data-i18n="app.h">App</div>
       <button id="btnInstall" class="ghost" type="button" data-i18n="app.install" hidden>Install as an app</button>
-      <button id="btnUpdate" class="ghost" type="button" data-i18n="app.reload" hidden>New version: reload</button>
+      <span id="appVersion" class="app-version"></span>
+      <button id="btnUpdate" class="primary" type="button" hidden>Refresh session</button>
       <p class="hint" id="installHint"></p></div>
       <div class="sm-group"><div class="sm-h" data-i18n="menu.help">Help</div>
       <button id="btnTour" class="ghost tour-help" type="button" title="Quick start tour" aria-label="Quick start tour" data-i18n-title="tour.help" data-i18n-aria="tour.help"><b aria-hidden="true">?</b> <span data-i18n="tour.help">Quick start tour</span></button></div>
@@ -85,7 +86,6 @@
       <div class="pane-sub" data-i18n="files.list">Files in this job</div>
       <div id="fileList" class="file-list"></div>
       <div class="job-links">
-        <button id="btnNewJob" class="ghost small" type="button" title="Start a second job with its own parts and sheets; all jobs can be nested one after the other" data-i18n="jobs.new" data-i18n-title="jobs.new.title">+ New job</button>
         <button id="btnSplitJobs" class="ghost small" type="button" hidden title="Give every file its own job, each with its own sheets" data-i18n="jobs.split" data-i18n-title="jobs.split.title">One job per file</button>
       </div>
       <div class="examples">
@@ -106,6 +106,7 @@
           <option value="gussets" data-i18n="ex.opt.gussets">Gussets &amp; wedges (rotations)</option>
           <option value="slanted" data-i18n="ex.opt.slanted">Slanted plates (edge alignment)</option>
           <option value="chairLegs" data-i18n="ex.opt.chairLegs">Chair legs (mirrored parts)</option>
+          <option value="connectors" data-i18n="ex.opt.connectors">Rod toy connectors (K'NEX style)</option>
           <option value="jigsaw" data-i18n="ex.opt.jigsaw">Jigsaw coasters (snug fits)</option>
         </select>
       </div>
@@ -492,6 +493,7 @@
 <script src="js/hand-place.js"></script>
 <script src="js/app.js"></script>
 <script src="js/tour.js"></script>
+<script src="js/version.js"></script>
 <script src="js/install.js"></script>
 </body>
 </html>
