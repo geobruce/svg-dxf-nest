@@ -1,0 +1,38 @@
+[package]
+name = "sparrow-nest"
+version = "0.1.0"
+edition = "2024"
+license = "AGPL-3.0-only"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[features]
+simd = ["sparrow/simd"]
+
+[dependencies]
+# vendor/ is made by the build (.github/workflows/engine.yml): the pinned sources plus the patches in patches/
+sparrow = { path = "vendor/sparrow" }
+jagua-rs = { path = "vendor/jagua-rs/jagua-rs", features = ["spp"] }
+rand = "0.10"
+serde_json = "1.0"
+wasm-bindgen = "0.2"
+js-sys = "0.3"
+console_error_panic_hook = "0.1"
+
+[patch.crates-io]
+jagua-rs = { path = "vendor/jagua-rs/jagua-rs" }
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+
+[profile.test]
+opt-level = 3
+debug-assertions = true
+overflow-checks = true
+
+[workspace]
+exclude = ["vendor"]

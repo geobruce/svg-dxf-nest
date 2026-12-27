@@ -1,0 +1,132 @@
+diff --git a/jagua-rs/src/probs/spp/entities/mod.rs b/jagua-rs/src/probs/spp/entities/mod.rs
+index 70de49c..bec60d2 100644
+--- a/jagua-rs/src/probs/spp/entities/mod.rs
++++ b/jagua-rs/src/probs/spp/entities/mod.rs
+@@ -13,3 +13,5 @@ pub use problem::SPProblem;
+ pub use solution::SPSolution;
+ #[doc(inline)]
+ pub use strip::Strip;
++#[doc(inline)]
++pub use strip::FixedZones;
+diff --git a/jagua-rs/src/probs/spp/entities/strip.rs b/jagua-rs/src/probs/spp/entities/strip.rs
+index a8c60b7..aac215d 100644
+--- a/jagua-rs/src/probs/spp/entities/strip.rs
++++ b/jagua-rs/src/probs/spp/entities/strip.rs
+@@ -1,10 +1,76 @@
+ use crate::collision_detection::CDEConfig;
+-use crate::entities::Container;
+-use crate::geometry::primitives::{Rect, SPolygon};
++use crate::entities::{Container, InferiorQualityZone};
++use crate::geometry::primitives::{Point, Rect, SPolygon};
+ use crate::geometry::shape_modification::{ShapeModifyConfig, ShapeModifyMode};
+ use crate::geometry::{DTransformation, OriginalShape};
+ use anyhow::{Result, ensure};
+ 
++/// svg-dxf-nest: what lies fixed in a [`Strip`] that stands for several sheets, one after the other.
++/// `segments` are the sheets (start and end along the strip, ascending); what lies between two of them is a bar over the full height.
++/// `zones` are any other shapes no item may touch (clamps, the missing corner of a remnant).
++#[derive(Debug)]
++pub struct FixedZones {
++    pub segments: Vec<(f32, f32)>,
++    /// Start the search by giving up the last segment that is in use.
++    pub drop_first: bool,
++    blocked: Option<InferiorQualityZone>,
++}
++
++impl PartialEq for FixedZones {
++    fn eq(&self, other: &Self) -> bool {
++        std::ptr::eq(self, other)
++    }
++}
++
++impl FixedZones {
++    /// The shapes are inflated by the offset of `modify`, as the edges of the strip are deflated by it.
++    pub fn new(
++        segments: Vec<(f32, f32)>,
++        zones: Vec<Vec<(f32, f32)>>,
++        fixed_height: f32,
++        cde_config: CDEConfig,
++        modify: ShapeModifyConfig,
++        drop_first: bool,
++    ) -> Result<Self> {
++        ensure!(!segments.is_empty(), "at least one segment is needed");
++        ensure!(segments.iter().all(|(s, e)| s.is_finite() && e > s), "a segment must have a length");
++        ensure!(segments.windows(2).all(|w| w[0].1 < w[1].0), "segments must be ascending with a gap between them");
++        let mut shapes = segments
++            .windows(2)
++            .map(|w| SPolygon::try_from(Rect::try_new(w[0].1, 0.0, w[1].0, fixed_height)?))
++            .collect::<Result<Vec<_>>>()?;
++        for z in zones {
++            shapes.push(SPolygon::new(z.into_iter().map(|(x, y)| Point(x, y)).collect())?);
++        }
++        let shapes: Vec<OriginalShape> = shapes
++            .into_iter()
++            .map(|shape| OriginalShape {
++                shape,
++                pre_transform: DTransformation::empty(),
++                modify_mode: ShapeModifyMode::Inflate,
++                modify_config: modify,
++            })
++            .collect();
++        let blocked = match shapes.is_empty() {
++            true => None,
++            false => Some(InferiorQualityZone::new(0, shapes, cde_config.item_surrogate_config)?),
++        };
++        Ok(Self { segments, drop_first, blocked })
++    }
++
++    /// Index of the last segment a strip of `width` reaches into.
++    #[must_use]
++    pub fn last_segment(&self, width: f32) -> usize {
++        self.segments.iter().rposition(|(s, _)| *s < width).unwrap_or(0)
++    }
++
++    /// Length of all segments together in a strip of `width`; `inset` is what the separation takes from each.
++    #[must_use]
++    pub fn usable_length(&self, width: f32, inset: f32) -> f32 {
++        self.segments.iter().map(|(s, e)| (e.min(width) - s - inset).max(0.0)).sum()
++    }
++}
++
+ #[derive(Clone, Debug, Copy, PartialEq)]
+ /// Represents a rectangular container with fixed height and variable width.
+ pub struct Strip {
+@@ -12,6 +78,8 @@ pub struct Strip {
+     pub cde_config: CDEConfig,
+     pub shape_modify_config: ShapeModifyConfig,
+     pub width: f32,
++    /// svg-dxf-nest: sheets in a row and other fixed shapes; None: a plain strip.
++    pub fixed: Option<&'static FixedZones>,
+ }
+ 
+ impl Strip {
+@@ -28,6 +96,7 @@ impl Strip {
+             cde_config,
+             shape_modify_config,
+             width,
++            fixed: None,
+         })
+     }
+ 
+@@ -41,6 +110,12 @@ impl TryFrom<Strip> for Container {
+     type Error = anyhow::Error;
+ 
+     fn try_from(s: Strip) -> Result<Container> {
++        // Only what the strip reaches into; quality 0: every item has to stay clear of it.
++        let blocked = s
++            .fixed
++            .and_then(|f| f.blocked.as_ref())
++            .map(|z| z.filtered(|shape| shape.bbox.x_min < s.width))
++            .filter(|z| !z.shapes_cd().is_empty());
+         Container::new(
+             OriginalShape {
+                 shape: SPolygon::try_from(Rect::try_new(0.0, 0.0, s.width, s.fixed_height)?)?,
+@@ -48,7 +123,7 @@ impl TryFrom<Strip> for Container {
+                 modify_mode: ShapeModifyMode::Deflate,
+                 modify_config: s.shape_modify_config,
+             },
+-            vec![],
++            blocked.into_iter().collect(),
+             s.cde_config,
+         )
+     }
