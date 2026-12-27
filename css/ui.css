@@ -31,6 +31,9 @@ input.switch:checked { background: var(--head); }
 /* ---------- top bar ---------- */
 header.topbar { flex: none; height: auto; min-height: 52px; flex-wrap: wrap; row-gap: 4px; padding: 6px 14px; background: var(--head); color: #fff; gap: 12px; }
 .topbar .brand { font-weight: 700; font-size: 16px; margin-right: 0; }
+.topbar a.brand { color: inherit; text-decoration: none; border-radius: 6px; cursor: pointer; }
+.topbar a.brand:hover { opacity: .85; }
+.topbar a.brand:focus-visible { outline: 2px solid currentColor; outline-offset: 4px; }
 .steps-nav { display: flex; align-items: center; gap: 2px; margin: 0 auto; flex-wrap: wrap; }
 .sn { display: inline-flex; align-items: center; gap: 8px; background: transparent; border: 0; color: #fff; padding: 3px 12px 3px 4px; border-radius: 999px; font-size: 14px; }
 .sn:hover { background: rgba(255,255,255,.1); }

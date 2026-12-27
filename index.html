@@ -18,7 +18,7 @@
 </head>
 <body class="easy" data-screen="parts">
 <header class="topbar">
-  <div class="brand"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><rect x="2" y="2" width="20" height="20" rx="2" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M5 5h6v5H5zM13 5l6 0-3 6zM5 13h4v6H5zM11 13a4 4 0 1 0 8 3 4 4 0 1 0-8-3z" fill="currentColor"/></svg>SVG/DXF Nest</div>
+  <a class="brand" id="brandHome" href="./" title="Go to the start page (your job stays as it is)" data-i18n-title="brand.home"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><rect x="2" y="2" width="20" height="20" rx="2" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M5 5h6v5H5zM13 5l6 0-3 6zM5 13h4v6H5zM11 13a4 4 0 1 0 8 3 4 4 0 1 0-8-3z" fill="currentColor"/></svg>SVG/DXF Nest</a>
   <nav id="stepsNav" class="steps-nav" aria-label="Steps" data-i18n-aria="nav.aria">
     <button type="button" class="sn" id="sn1" data-go="1"><span class="sn-num">1</span><span class="sn-lbl" data-i18n="nav.parts">Parts</span><span class="sn-badge" id="snb1"></span></button>
     <span class="sn-line" aria-hidden="true"></span>
@@ -255,6 +255,16 @@
 
         <div class="psec" id="step2">
           <h3 class="sec-h" data-i18n="steps.sheets.title">Sheets</h3>
+          <div class="row mat-row">
+            <select id="matPick" aria-label="Material" data-i18n-aria="mat.aria" title="Spacing, sheet edge, turning and sheets kept under a name, in this browser only" data-i18n-title="mat.title"></select>
+            <button type="button" id="matSave" class="ghost small" data-i18n="mat.save">Save…</button>
+            <button type="button" id="matDel" class="ghost small" hidden data-i18n="mat.del">Delete</button>
+          </div>
+          <form id="matForm" class="row mat-row" hidden>
+            <input id="matName" type="text" maxlength="60" autocomplete="off" aria-label="Name of the material" data-i18n-aria="mat.name" placeholder="e.g. Birch 18 mm, router" data-i18n-placeholder="mat.ph">
+            <button class="primary small" data-i18n="mat.ok">Save</button>
+            <button type="button" id="matCancel" class="ghost small" data-i18n="mat.cancel">Cancel</button>
+          </form>
           <div id="sheets" class="list"></div>
           <form id="addSheet" class="row add-sheet">
             <input name="w" type="number" min="0" step="any" value="1000" aria-label="Sheet width" data-i18n-aria="steps.sheets.width"> ×
@@ -476,6 +486,7 @@
 <script src="js/progress-chart.js"></script>
 <script src="js/activity.js"></script>
 <script src="js/zip.js"></script>
+<script src="js/materials.js"></script>
 <script src="js/hand-place.js"></script>
 <script src="js/app.js"></script>
 <script src="js/tour.js"></script>
