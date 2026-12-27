@@ -418,3 +418,4 @@ header button.tour-help { font-weight: 700; font-size: 14px; width: 30px; paddin
 .filler-btn { margin-left: 6px; padding: 3px 7px; font-size: 12px; border-radius: 6px; background: none; border: 1px solid var(--line); color: var(--muted); }
 .filler-btn.on { background: var(--head); border-color: var(--head); color: #fff; }
 .dt-box .filler-btn { margin: 6px 0 0; }
+#view.carrying .sheet-label { visibility: hidden; } /* (the queues of the row above are there) */

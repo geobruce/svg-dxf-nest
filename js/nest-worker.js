@@ -156,6 +156,14 @@ async function handle(e) {
       filling = null;
       self.postMessage({ type: 'filled', done: true, error: String(err && err.stack || err) });
     }
+  } else if (m.type === 'level') { // every sheet of a repeated part as full as the fullest one (SparrowBridge.level) -> leveled {result or null}
+    let result = null;
+    try {
+      const instances = [];
+      (initData.counts || []).forEach((n, t) => { for (let k = 0; k < n; k++) instances.push({ id: instances.length, t }); });
+      result = SparrowBridge.level({ types: initData.types, sheets: initData.sheets, cfg: initData.cfg, instances, queue: m.sheetQueue }, core, m);
+    } catch (err) { console.error(err); }
+    self.postMessage({ type: 'leveled', result });
   } else if (m.type === 'compact') {
     try {
       const onImprove = (r) => self.postMessage({ type: 'improve', job: m.job, result: r });

@@ -59,15 +59,15 @@
     const now = () => { const s = ctx.status(); return s.idle && s.best ? s.best : null; };
     function geo(b) { // the sheets and the zones below them
       const o = ctx.offsets(b.layout, b.lookup), H = Math.max(...b.layout.sheets.map((s) => b.lookup.sheet(s.si).h));
-      return Object.assign(o, { gap: H * 0.03, zone: H * 0.24, sheets: b.layout.sheets.map((s, i) => { const sh = b.lookup.sheet(s.si); return { x: o.offs[i], w: sh.w, h: sh.h, rings: sh.rings, keepouts: sh.keepouts }; }) });
+      return Object.assign(o, { gap: H * 0.03, zone: H * 0.24, sheets: b.layout.sheets.map((s, i) => { const sh = b.lookup.sheet(s.si); return { x: o.offs[i], y: o.ys ? o.ys[i] : 0, w: sh.w, h: sh.h, rings: sh.rings, keepouts: sh.keepouts }; }) });
     }
     function spot(b, x, y) {
       const G = geo(b);
       for (let k = 0; k < G.sheets.length; k++) {
         const s = G.sheets[k];
         if (x < s.x || x > s.x + s.w) continue;
-        if (y >= 0 && y <= s.h) return { k, zone: false, x: x - s.x, y };
-        if (y > s.h && y <= s.h + G.gap * 2 + G.zone) return { k, zone: true };
+        if (y >= s.y && y <= s.y + s.h) return { k, zone: false, x: x - s.x, y: y - s.y };
+        if (y > s.y + s.h && y <= s.y + s.h + G.gap * 2 + G.zone) return { k, zone: true };
       }
       return null;
     }
@@ -143,7 +143,7 @@
     const inserting = () => shift || sticky || dragging;
 
     // the pose of the part in the hand on sheet k, in microns
-    const poseOn = (G, k) => { const M = poseM(carry.pose, carry.grab); return { angle: carry.pose.angle, flip: carry.pose.flip, x: Math.round((M[4] - G.sheets[k].x) * 1000), y: Math.round(M[5] * 1000) }; };
+    const poseOn = (G, k) => { const M = poseM(carry.pose, carry.grab); return { angle: carry.pose.angle, flip: carry.pose.flip, x: Math.round((M[4] - G.sheets[k].x) * 1000), y: Math.round((M[5] - G.sheets[k].y) * 1000) }; };
     function live() {
       const b = now();
       if (!carry || !b || !inserting() || busy) { if (preview) { preview = null; } return; }
@@ -226,7 +226,7 @@
         const away = (id) => {
           const w = placed(b, id), r = units.get(id);
           if (!w || !r) return;
-          const g = el('g', { transform: `translate(${G.sheets[w.k].x} 0)` }, zones);
+          const g = el('g', { transform: `translate(${G.sheets[w.k].x} ${G.sheets[w.k].y})` }, zones);
           for (const i of [id].concat(r.members.map((m) => m.id))) { const p = b.layout.sheets[w.k].placements.find((q) => q.id === i), it = b.lookup.part(p.t); el('path', { d: path([it.outer]), transform: `matrix(${SB.poseOf(p.angle, !!p.flip, p.x, p.y).join(' ')})`, class: 'hand-away' }, g); }
         };
         for (const q of queue) away(q.id);
@@ -236,7 +236,7 @@
         G.sheets.forEach((s, k) => {
           const mine = queue.filter((q) => q.k === k);
           if (!carry && !mine.length) return;
-          const y = s.h + G.gap, on = over && over.k === k && (over.zone || !inserting());
+          const y = s.y + s.h + G.gap, on = over && over.k === k && (over.zone || !inserting());
           el('rect', { x: s.x, y, width: s.w, height: G.zone, class: 'hand-zone' + (on ? ' on' : '') }, zones);
           const tx = el('text', { x: s.x + fs * 0.6, y: y + fs * 1.2, 'font-size': fs, class: 'hand-zone-t' }, zones);
           tx.textContent = T('hand.zone', { sheet: k + 1 });
@@ -270,7 +270,7 @@
       const mine = new Set([carry.id].concat(carry.unit.members.map((m) => m.id)));
       if (!shown || shown.b !== b || shown.k !== k || shown.id !== carry.id) {
         sheetG.textContent = '';
-        const s = G.sheets[k], g = el('g', { transform: `translate(${s.x} 0)`, class: 'hand-preview' }, sheetG);
+        const s = G.sheets[k], g = el('g', { transform: `translate(${s.x} ${s.y})`, class: 'hand-preview' }, sheetG);
         el('path', { d: path(s.rings), class: 'sheet-shape', 'fill-rule': 'evenodd' }, g);
         if (s.keepouts && s.keepouts.length) el('path', { d: path(s.keepouts), class: 'keepout-shape' }, g);
         shown = { b, k, id: carry.id, uses: new Map(), at: new Map() };
