@@ -146,8 +146,9 @@
     const cap = rc ? (rc.x1 - rc.x0 - 2 * m) * (rc.y1 - rc.y0 - 2 * m) - zoneArea(job, job.queue[0]) : +sh.area || Math.abs(ringArea(sh.rings[0]));
     let total = 0;
     for (const i of job.instances) total += netArea(job.types[i.t].rings);
-    if (!(total > cap)) return { mode: null, why };
-    if (!job.queue.some((si) => sheetRect(job, si))) return { mode: null, why: 'no sheet is a rectangle sparrow can work on' };
+    const all = !reasonAll(job); // (sheets of any shape: all sheets at once, also when there is only one)
+    if (!(total > cap)) return all && (!sheetRect(job, job.queue[0]) || job.instances.length > MAX_ITEMS) ? { mode: 'multi' } : { mode: null, why };
+    if (!all && !job.queue.some((si) => sheetRect(job, si))) return { mode: null, why: 'no sheet is a rectangle sparrow can work on' };
     return { mode: 'multi' };
   }
   /* The rectangle of a sheet sparrow can work on (a rectangle, room inside the margin, no-cut zones none or near its ends only), else null. */
@@ -569,7 +570,7 @@
       // (item point q of the part, mirrored when flip) -> strip: R(theta)(q - min) + translation, with theta the listed value
       const Ms = mul(poseOf(ent.theta, mirrored, tr[0], tr[1]), mul([1, 0, 0, 1, -it.min[0], -it.min[1]], [it.flip ? -1 : 1, 0, 0, 1, 0, 0]));
       const row = { it, slot, ent, Ms, dx: 0, flip: it.flip !== mirrored };
-      if (ctx.period) { row.k = Math.floor(app(poseOf(ent.theta, mirrored, tr[0], tr[1]), it.probe)[0] / ctx.period); row.dx = -row.k * ctx.period; } // (sheets in a row, see solveAll)
+      if (ctx.segs) { const x = app(poseOf(ent.theta, mirrored, tr[0], tr[1]), it.probe)[0]; row.k = ctx.segs.findIndex((s) => x < s.x1); if (row.k < 0) row.k = ctx.segs.length; else row.dx = -ctx.segs[row.k].x0; } // (sheets in a row, see solveAll; behind the last one: no place)
       if (K) { // the item's outline in the strip: x from x0 to x1
         const Mi = poseOf(ent.theta, false, tr[0], tr[1]);
         let x0 = Infinity, x1 = -Infinity;
@@ -594,17 +595,17 @@
     }
     for (const r of rows) {
       const { it, slot, ent } = r;
-      const Me = mul(ctx.Ginv, r.dx ? mul([1, 0, 0, 1, r.dx, 0], r.Ms) : r.Ms);
+      const Me = mul(ctx.segs && ctx.segs[r.k] ? ctx.segs[r.k].Ginv : ctx.Ginv, r.dx ? mul([1, 0, 0, 1, r.dx, 0], r.Ms) : r.Ms);
       const Mhost = poseOf(ent.a, r.flip, Me[4], Me[5]); // the linear part is that of angle a (the exact value of the list)
       if (!put(slot.id, it.t, ent.a, r.flip, Mhost)) return null;
-      if (ctx.period) out[out.length - 1].k = r.k;
+      if (ctx.segs) out[out.length - 1].k = r.k;
       for (const m of slot.members) {
         const Mm = mul(Mhost, m.rel), d = decompose(Mm);
         let angle = d.angle;
         for (const o of ctx.oris[m.t]) if (o.flip === d.flip && angDiff(o.angle, angle) < 0.011) { angle = o.angle; break; }
         angle = Math.round(angle * 1e9) / 1e9;
         if (!put(m.id, m.t, angle >= 360 ? 0 : angle, d.flip, Mm, true)) return null;
-        if (ctx.period) out[out.length - 1].k = r.k;
+        if (ctx.segs) out[out.length - 1].k = r.k;
       }
     }
     return out.length === ctx.total ? out : null;
@@ -1130,69 +1131,183 @@
   }
 
   // ---------- several sheets, all of them at once (our own sparrow, engine/) ----------
-  /* Equal sheets lie one after the other in one strip, with a bar between them; parts move from sheet to sheet while they are packed and may be
-   * mirrored. Only the last sheet gets shorter, and when nothing fits in what is left of it, it goes. */
-  const ALL = { gap: 300, extra: 0.008 }; // mm between two sheets (a thin bar takes the solver seconds to prepare); mm on top of the spacing: the strip is long, positions are 32-bit numbers
+  /* The sheets lie one after the other in one strip, with a bar between them; parts move from sheet to sheet while they are packed and may be
+   * mirrored. Only the last sheet gets shorter, and when nothing fits in what is left of it, it goes. A sheet may have any shape: it takes the
+   * rectangle around it, and what is not sheet in there (a missing corner, the space between two legs, outside a circle, a hole, a no-cut zone,
+   * the room above a lower sheet) is filled with fixed blocks. Parts that have no place yet wait behind the last sheet. */
+  const ALL = { gap: 300, extra: 0.008, slack: 0.004, wait: 20, spare: 2 }; // mm between two sheets (a thin bar takes the solver seconds to prepare); mm on top of the spacing: the strip is long, positions are 32-bit numbers; mm the blocks are larger; parts that wait at most; sheets more than the best layout has, for a run from nothing
+  const usableBox = (job, si) => { const sh = job.sheets[si], m = Math.max(0, +(job.cfg && job.cfg.margin) || 0); if (!sh || !sh.rings || !sh.rings[0] || sh.rings[0].length < 3) return null; const b = bboxOf(sh.rings[0]); return b.x1 - b.x0 > 2 * m && b.y1 - b.y0 > 2 * m ? b : null; };
   function reasonAll(job) {
-    const si = job.queue && job.queue[0];
+    const cfg = job.cfg || {};
+    if (cfg.sparrow === false) return 'switched off';
+    if (cfg.trueShape === false) return 'bounding boxes only';
     if (!job.queue || !job.queue.length) return 'no sheet';
-    if (!job.queue.every((x) => x === si || (plainRect(job, x) && JSON.stringify(plainRect(job, x)) === JSON.stringify(plainRect(job, si))))) return 'different sheets';
-    return plainRect(job, si) ? '' : 'the sheet is not a plain rectangle';
+    const g = (si) => { const v = job.sheets[si].grain; return v === undefined ? null : v; };
+    for (const si of new Set(job.queue)) {
+      if (!usableBox(job, si)) return 'a sheet without usable area';
+      if (g(si) !== g(job.queue[0])) return 'sheets with different grain';
+    }
+    return '';
+  }
+  /* Solid paths (scaled, outer counterclockwise, holes clockwise) as the solver has to see them so that parts (which keep the clearance c from
+   * them) end up at least `dist` away: grown by dist - c, round. When that is negative they shrink; at a sharp corner the parts, which are grown
+   * round, would then come too close, so the corner gets a needle that reaches further into it. */
+  function blockPaths(paths, by) {
+    if (Math.abs(by) < 1e-6) return paths;
+    const off = (g) => { const o = new CL.ClipperOffset(2, 0.004 * SC), r = new CL.Paths(); for (const p of paths) o.AddPath(p, g > 0 ? CL.JoinType.jtRound : CL.JoinType.jtMiter, CL.EndType.etClosedPolygon); o.Execute(r, g * SC); return r; };
+    if (by > 0) return off(by);
+    const e = -by, tips = [];
+    for (const p of paths) for (let i = 0, n = p.length; i < n; i++) {
+      const a = p[(i + n - 1) % n], v = p[i], b = p[(i + 1) % n], l1 = Math.hypot(v.X - a.X, v.Y - a.Y), l2 = Math.hypot(b.X - v.X, b.Y - v.Y);
+      if (!l1 || !l2) continue;
+      const u = [(v.X - a.X) / l1, (v.Y - a.Y) / l1], w = [(b.X - v.X) / l2, (b.Y - v.Y) / l2], cross = u[0] * w[1] - u[1] * w[0];
+      if (!(cross > 1e-9)) continue; // (not a corner that sticks out)
+      const d = [w[0] - u[0], w[1] - u[1]], dl = Math.hypot(d[0], d[1]), s = Math.sqrt(Math.max(0, (1 + u[0] * w[0] + u[1] * w[1]) / 2)); // s: sine of half the angle of the corner
+      if (e * (1 / Math.max(s, 1e-3) - 1) < 0.001) continue;
+      // a needle on the bisector: from e to where the shrunk corner is (every point of both sides near the corner is within e of it)
+      const at = (k, side) => ({ X: Math.round(v.X + (d[0] * k - d[1] * side) / dl * SC), Y: Math.round(v.Y + (d[1] * k + d[0] * side) / dl * SC) }), far = e / Math.max(s, 1e-3) + 0.05, w2 = Math.max(0.02, Math.min(0.2, e * 0.1));
+      tips.push([at(e, 0.02), at(far, w2), at(far, -w2), at(e, -0.02)]); // (blunt: a sharp point would not survive `apart`)
+    }
+    const small = off(by);
+    return tips.length ? clipPaths(small.concat(tips.map((t) => (CL.Clipper.Orientation(t) ? t : t.reverse()))), [], CL.ClipType.ctUnion) : small;
+  }
+  // sheet si in its own piece of the strip: {F: its frame, seg: its length there, blocks: [[[x, y], ...]]} for a strip H high
+  function sheetInStrip(job, si, alongY, H) {
+    const cfg = job.cfg, m = Math.max(0, +cfg.margin || 0), c = clearanceOf(cfg), b = usableBox(job, si), sh = job.sheets[si];
+    const Wu = b.x1 - b.x0 - 2 * m, Hu = b.y1 - b.y0 - 2 * m;
+    const G = alongY ? [0, -1, 1, 0, -(b.y0 + m - c), b.x1 - m + c] : [1, 0, 0, 1, -(b.x0 + m - c), -(b.y0 + m - c)];
+    const seg = (alongY ? Hu : Wu) + 2 * c, height = (alongY ? Wu : Hu) + 2 * c, S = { G, Ginv: inv(G), seg, height, blocks: [] };
+    if (rectOf(sh) && !(sh.keepouts && sh.keepouts.length) && height > H - 1e-6) return S;
+    const path = (r) => orientCCW(toPath(r.map((q) => app(G, q)))), P = 5 * (m + c) + 100;
+    const area = toPath([[0, 0], [seg, 0], [seg, H], [0, H]]), around = toPath([[-P, -P], [seg + P, -P], [seg + P, H + P], [-P, H + P]]);
+    let solid = blockPaths(clipPaths([around], [path(sh.rings[0])], CL.ClipType.ctDifference), m - c + ALL.slack);
+    const holes = sh.rings.slice(1).filter((r) => r.length >= 3).map((r) => [path(r), m]), kGap = cfg.keepoutGap != null && isFinite(cfg.keepoutGap) ? Math.max(0, +cfg.keepoutGap) : Math.max(+cfg.spacing || 0, m);
+    for (const r of sh.keepouts || []) if (r && r.length >= 3) holes.push([path(r), kGap]);
+    for (const [p, dist] of holes) {
+      if (!Math.abs(CL.Clipper.Area(p))) continue;
+      let q = [];
+      for (const by of [dist - c + ALL.slack, (dist - c) / 2, 0]) { q = blockPaths([p], by); if (by >= 0 || q.length) break; } // (a small one would vanish: it shrinks less)
+      solid = solid.concat(q);
+    }
+    // the solver wants no block that touches itself (a circle against the edge of the strip): narrower than 0.006 mm is cut through there
+    const grown = (p, by) => { const o = new CL.ClipperOffset(4, 0.004 * SC), g = new CL.Paths(); o.AddPath(p, CL.JoinType.jtMiter, CL.EndType.etClosedPolygon); o.Execute(g, by * SC); return g; };
+    const apart = (p) => [].concat(...grown(p, -0.003).filter((q) => CL.Clipper.Orientation(q)).map((q) => grown(q, 0.002).filter((g) => CL.Clipper.Orientation(g) && CL.Clipper.Area(g) > 0.02 * SC * SC)))
+      .map((q) => CL.Clipper.CleanPolygon(q, 0.0005 * SC).map((v) => [v.X / SC, v.Y / SC])).filter((q) => q.length >= 3);
+    const out = [], cut = (paths, depth) => { // blocks without holes: a ring is cut in two through its hole
+      const tree = new CL.PolyTree(), cp = new CL.Clipper();
+      cp.AddPaths(paths, CL.PolyType.ptSubject, true);
+      cp.Execute(CL.ClipType.ctUnion, tree, CL.PolyFillType.pftNonZero, CL.PolyFillType.pftNonZero);
+      for (const ex of CL.JS.PolyTreeToExPolygons(tree)) {
+        const bb = bboxOf(ex.outer.map((v) => [v.X, v.Y]));
+        if (Math.min(bb.x1 - bb.x0, bb.y1 - bb.y0) < 0.01 * SC || Math.abs(CL.Clipper.Area(ex.outer)) < 0.02 * SC * SC) continue;
+        if (!ex.holes.length || depth > 60) { out.push(...apart(ex.outer)); continue; }
+        const h = bboxOf(ex.holes[0].map((v) => [v.X, v.Y])), x = Math.round((h.x0 + h.x1) / 2), pad = SC, rc = (a, z) => [{ X: a, Y: bb.y0 - pad }, { X: z, Y: bb.y0 - pad }, { X: z, Y: bb.y1 + pad }, { X: a, Y: bb.y1 + pad }];
+        const all = [ex.outer].concat(ex.holes);
+        cut(clipPaths(all, [rc(bb.x0 - pad, x)], CL.ClipType.ctIntersection), depth + 1); cut(clipPaths(all, [rc(x, bb.x1 + pad)], CL.ClipType.ctIntersection), depth + 1);
+      }
+    };
+    cut(clipPaths(clipPaths(solid, [], CL.ClipType.ctUnion), [area], CL.ClipType.ctIntersection), 0);
+    S.blocks = out;
+    return S;
   }
   function allInput(job, oris, layout, opts) {
-    const j2 = Object.assign({}, job, { cfg: Object.assign({}, job.cfg, { sparrowExtra: ALL.extra }) });
-    const T = toInput(j2, oris, layout, false, true), F = frameOf(j2), c = F.clearance;
+    opts = opts || {};
+    const cfg0 = job.cfg || {}, b0 = usableBox(job, job.queue[0]), m = Math.max(0, +cfg0.margin || 0);
+    const alongY = cfg0.placement === 'gravity-y' || (cfg0.placement === 'box' && b0.y1 - b0.y0 > b0.x1 - b0.x0);
+    const cfg = Object.assign({}, cfg0, { sparrowExtra: ALL.extra, placement: alongY ? 'gravity-y' : 'gravity' }), jc = Object.assign({}, job, { cfg }), c = clearanceOf(cfg);
+    const warm = !!layout && !opts.scratch, left = job.queue.slice(), order = [];
+    if (layout) for (const s of layout.sheets) { const i = left.indexOf(s.si); if (i >= 0) { order.push(s.si); left.splice(i, 1); } }
+    if (opts.scratch || !layout) order.splice(0, order.length, ...job.queue.slice(0, layout ? layout.sheets.length + ALL.spare : job.queue.length)); // (from nothing: in the order of the queue)
+    let H = 0;
+    for (const si of order) H = Math.max(H, sheetInStrip(jc, si, alongY, 0).height); // (blocks are made below, for the real height)
+    // the parts: with sheets that are full, some of those without a place
+    const no = new Set(layout ? layout.unplaced || [] : []), later = [];
+    let instances = job.instances;
+    if (no.size) {
+      const rnd = mulberry(+opts.seed || 1), l = [...no].sort((a, b) => a - b).map((id) => [rnd(), id]).sort((a, b) => a[0] - b[0]).map((x) => x[1]), take = new Set(opts.wait === false ? [] : l.slice(0, ALL.wait));
+      for (const id of no) if (!take.has(id)) later.push(id);
+      instances = instances.filter((i) => !no.has(i.id) || take.has(i.id));
+    }
+    // one plain sheet, as high as the strip, stands for all when the parts are described
+    const W = 1000 + 2 * m, HH = H - 2 * c + 2 * m, box = alongY ? [HH, W] : [W, HH];
+    const flat = { bbW: box[0], bbH: box[1], area: box[0] * box[1], rings: [[[0, 0], [box[0], 0], [box[0], box[1]], [0, box[1]]]] };
+    if (job.sheets[order[0]].grain != null) flat.grain = job.sheets[order[0]].grain;
+    const j2 = Object.assign({}, jc, { sheets: [flat], queue: [0], instances });
+    const T = toInput(j2, oris, layout, false, true), qa = frameOf(j2).qa;
     if (!fitsStrip(T)) throw new Error('a unit does not fit the height of the sheet');
-    const seg = F.length + 2 * c, period = seg + ALL.gap;
-    T.period = T.ctx.period = period;
-    T.input.segments = job.queue.map((_, k) => [k * period, k * period + seg]);
+    const made = new Map(), segs = [];
+    let x = 0;
+    for (const si of order) {
+      let S = made.get(si);
+      if (!S) made.set(si, (S = sheetInStrip(jc, si, alongY, H)));
+      segs.push({ si, x0: x, x1: x + S.seg, G: S.G, Ginv: S.Ginv, blocks: S.blocks });
+      x += S.seg + ALL.gap;
+    }
+    T.ctx.segs = segs; T.later = later;
+    T.input.segments = segs.map((s) => [s.x0, s.x1]);
+    T.input.zones = [].concat(...segs.map((s) => s.blocks.map((r) => r.map((p) => [p[0] + s.x0, p[1]]))));
     T.ctx.items.forEach((it, i) => {
       const item = T.input.items[i];
       it.probe = item.shape.data[0];
       if (it.slots.some((s) => s.members.length) || !oris[it.t].some((o) => !!o.flip !== it.flip)) return;
       const list = listAngles(j2, oris, it.t, !it.flip, false);
-      it.mirrored = list.map((a) => ({ theta: norm360(a + F.qa), a }));
-      item.mirrored_orientations = it.mirrored.map((x) => norm360(x.theta + 180));
+      it.mirrored = list.map((a) => ({ theta: norm360(a + qa), a }));
+      item.mirrored_orientations = it.mirrored.map((v) => norm360(v.theta + 180));
     });
-    if (opts && opts.free) { freeItems(j2, T); T.ctx.items.forEach((it, i) => { if (it.free) { delete T.input.items[i].mirrored_orientations; if (it.mirrored) T.input.items[i].mirror = true; } }); }
-    if (layout && !(layout.unplaced || []).length && !(opts && opts.scratch)) { // begin with this layout
+    if (opts.free) { freeItems(j2, T); T.ctx.items.forEach((it, i) => { if (it.free) { delete T.input.items[i].mirrored_orientations; if (it.mirrored) T.input.items[i].mirror = true; } }); }
+    if (warm) { // begin with this layout
       const slot = new Map(), placed = [];
       T.ctx.items.forEach((it, i) => it.slots.forEach((s) => slot.set(s.id, { it, i })));
       let end = 0;
       layout.sheets.forEach((s, k) => { for (const p of s.placements) {
         const e = slot.get(p.id);
         if (!e) continue;
-        const M = mul([1, 0, 0, 1, k * period, 0], mul(F.G, poseOf(p.angle, !!p.flip, p.x, p.y))), th = norm360(p.angle + F.qa), R = poseOf(th, false, 0, 0), m = app(R, e.it.min);
-        const at = poseOf(th, false, M[4] + m[0], M[5] + m[1]);
+        const M = mul([1, 0, 0, 1, segs[k].x0, 0], mul(segs[k].G, poseOf(p.angle, !!p.flip, p.x, p.y))), th = norm360(p.angle + qa), R = poseOf(th, false, 0, 0), q0 = app(R, e.it.min);
+        const at = poseOf(th, false, M[4] + q0[0], M[5] + q0[1]);
         for (const q of T.input.items[e.i].shape.data) end = Math.max(end, app(at, q)[0]);
         placed.push({ id: e.i, rotation: th, x: at[4], y: at[5] });
       } });
-      T.input.start = { strip_width: Math.min(end + c, (layout.sheets.length - 1) * period + seg), placed };
+      let width = Math.min(end + c, segs[layout.sheets.length - 1].x1);
+      if (later.length < no.size) { // the waiting parts in columns behind the last sheet
+        const x0 = x + c;
+        let cx = x0, cy = c, wide = 0;
+        T.ctx.items.forEach((it, i) => it.slots.forEach((s) => {
+          if (!no.has(s.id)) return;
+          const item = T.input.items[i], top = H - 2 * c + 1e-6, boxes = (item.allowed_orientations || it.angles.map((a) => a.theta)).map((th) => ({ th, b: bboxOf(item.shape.data.map((q) => app(poseOf(th, false, 0, 0), q))) })).filter((v) => v.b.y1 - v.b.y0 <= top);
+          const v = boxes.sort((a, b) => (a.b.x1 - a.b.x0) - (b.b.x1 - b.b.x0))[0], w = v.b.x1 - v.b.x0, h = v.b.y1 - v.b.y0;
+          if (cy + h > H - c + 1e-6) { cx += wide + c; cy = c; wide = 0; }
+          placed.push({ id: i, rotation: v.th, x: cx - v.b.x0, y: cy - v.b.y0 });
+          cy += h + c; wide = Math.max(wide, w);
+        }));
+        width = cx + wide + c;
+        T.input.segments.push([x, width + 1]);
+      }
+      T.input.start = { strip_width: width, placed };
     }
     return T;
   }
-  /* One run (synchronous). msg: {layout (the best so far, or null), seconds, seed, drop (give up its last sheet at once), scratch (do not begin with it), free, samples, explore,
+  /* One run (synchronous). msg: {layout (the best so far, or null), seconds, seed, drop (give up its last sheet at once), scratch (do not begin with it), wait (false: the parts without a place stay out, so that the last sheet can get shorter: some fit nowhere), free, samples, explore,
    * bestFitness, sheetQueue}. Posts {type: 'improve', result} for every better layout. */
   function solveAll(job, core, wasm, msg, post) {
     const t0 = Date.now(), info = { kind: 'all', ok: false, seen: 0, tried: 0, adopted: 0, rejected: {}, error: '', width: null, sheets: null, ms: 0 };
     try {
       const j2 = Object.assign({}, job, { queue: msg.sheetQueue }), why = reasonAll(j2);
       if (why) throw new Error(why);
-      const T = allInput(j2, core.oris, msg.layout || null, msg);
+      const T = allInput(j2, core.oris, msg.layout || null, msg), segs = T.ctx.segs, end = T.input.segments[T.input.segments.length - 1][1];
       for (const k of ['samples', 'explore', 'simplify', 'concavities']) if (msg[k] !== undefined) T.input[k] = msg[k];
       if (msg.drop) T.input.drop = true;
-      if (T.input.start && !msg.drop && msg.explore === undefined) T.input.explore = 0; // (small steps on the last sheet: far better than larger ones here)
+      if (T.input.start && !msg.drop && msg.explore === undefined) T.input.explore = T.input.segments.length > segs.length ? 0.5 : 0; // (small steps on the last sheet: far better than larger ones here; not for parts that wait)
       let best = msg.bestFitness === undefined || msg.bestFitness === null ? Infinity : msg.bestFitness, shortest = Infinity, next = 0;
       const take = (m) => {
         info.tried++;
         const pl = fromSolution(m.solution, T.ctx);
         if (!pl) { info.rejected['does not match the input'] = (info.rejected['does not match the input'] || 0) + 1; return; }
-        const by = new Map();
-        for (const p of pl) { if (!by.has(p.k)) by.set(p.k, []); by.get(p.k).push(p); }
-        const list = [...by.keys()].sort((a, b) => a - b).map((k, i) => ({ si: msg.sheetQueue[i], placements: by.get(k) }));
-        const res = core.adoptLayout(list, [], msg.sheetQueue, { maxFitness: best, prev: msg.layout || undefined, anyAngle: !!msg.free });
+        const list = segs.map((s) => ({ si: s.si, placements: [] })), unplaced = T.later.slice();
+        for (const p of pl) if (p.k < segs.length) list[p.k].placements.push(p); else unplaced.push(p.id);
+        const used = list.filter((s) => s.placements.length);
+        const res = core.adoptLayout(used, unplaced, msg.sheetQueue, { maxFitness: best, prev: msg.layout || undefined, anyAngle: !!msg.free });
         if (!res) { const w = String(core.adoptWhy()).replace(/[0-9.]+/g, '#'); info.rejected[w] = (info.rejected[w] || 0) + 1; return; }
-        best = res.fitness; res.by = 'sparrow'; info.ok = true; info.adopted++; info.sheets = list.length;
+        best = res.fitness; res.by = 'sparrow'; info.ok = true; info.adopted++; info.sheets = used.length;
         post({ type: 'improve', result: res });
       };
       let held = null; // (small steps follow each other quickly: the full checks get a tenth of the time, and always the last one)
@@ -1200,7 +1315,7 @@
         const m = JSON.parse(text);
         if (m.type !== 'candidate') return;
         info.seen++;
-        if (!(m.solution.strip_width < shortest - 1e-3)) return;
+        if (!(m.solution.strip_width < shortest - 1e-3) || m.solution.strip_width > end + 1e-3) return; // (longer than the sheets there are: parts beyond the last one)
         shortest = info.width = m.solution.strip_width; held = m;
         const t = Date.now();
         if (t >= next) { held = null; take(m); next = Date.now() + 9 * (Date.now() - t); }
@@ -1387,13 +1502,13 @@
           D.focus = top ? { k: top.k, eff: top.eff, kind: task.kind } : null;
           hooks.post(w, { type: 'solveSheet', layout: b.layout, task, work: kept || null, seconds: capSec(task.seconds || 10), stallMs: PLAN.stallS * 1000, extra: extraAngles(w.runs, w.index), free: freeRun(w), seed: hooks.seed(), bestFitness: b.layout.fitness, sheetQueue: job.queue });
         } else {
-          if (allOk() && allWorker(w)) {
-            const n = D.all.runs++, whole = !(b.layout.unplaced || []).length;
+          const goAll = () => {
+            const n = D.all.runs++;
             w.busy = true; w.improved = false; w.kind = 'multi'; w.task = { kind: 'all', key: 'all' + n, k: -1 }; w.base = b.layout; w.pending = null; D.idleSince = null;
             emit('start', w);
-            hooks.post(w, { type: 'solveAll', layout: whole ? b.layout : null, scratch: n % 4 === 3, seconds: capSec(PLAN.allSeconds), free: freeRun(w), seed: hooks.seed(), bestFitness: b.layout.fitness, sheetQueue: job.queue });
-            continue;
-          }
+            hooks.post(w, { type: 'solveAll', layout: b.layout, scratch: n % 4 === 3 && !(b.layout.unplaced || []).length, wait: n % 2 === 0, seconds: capSec(PLAN.allSeconds), free: freeRun(w), seed: hooks.seed(), bestFitness: b.layout.fitness, sheetQueue: job.queue });
+          };
+          if (allOk() && allWorker(w)) { goAll(); continue; }
           if (stripOk() && stripWorker(w, ws)) {
             D.strip.runs++;
             w.busy = true; w.improved = false; w.kind = 'multi'; w.task = { kind: 'strip', key: 'strip' + D.strip.runs, k: -1 }; w.base = b.layout; w.pending = null; D.idleSince = null;
@@ -1411,7 +1526,7 @@
           }
           if (!methods.fill) continue;
           const task = nextTask(job, b.layout, D.plan, running(ws));
-          if (!task) continue;
+          if (!task) { if (allOk()) goAll(); continue; } // (sheets the other methods cannot work on, or nothing left to try there)
           w.busy = true; w.improved = false; w.kind = 'multi'; w.task = task; w.base = b.layout; w.pending = null; D.idleSince = null;
           emit('start', w);
           hooks.post(w, { type: 'solveSheet', layout: b.layout, task, seconds: capSec(task.seconds), extra: extraAngles(w.runs, w.index), free: freeRun(w), seed: hooks.seed(), bestFitness: b.layout.fitness, sheetQueue: job.queue });
@@ -1432,7 +1547,7 @@
       if (ws.some((w) => w.busy)) return true;
       const b = hooks.best();
       if (!b) return false;
-      return D.mode === 'single' ? ws.some((w) => w.runs < 1) : methods.worst ? !!nextWork(job, b.layout, D.plan, [], { strip: methods.strip && rectQueue() }) : (methods.fill && !!nextTask(job, b.layout, D.plan, [])) || stripOk() || !!drawPour(b);
+      return D.mode === 'single' ? ws.some((w) => w.runs < 1) : methods.worst ? !!nextWork(job, b.layout, D.plan, [], { strip: methods.strip && rectQueue() }) : (methods.fill && !!nextTask(job, b.layout, D.plan, [])) || stripOk() || (allOk() && D.all.runs < 1) || !!drawPour(b);
     };
     const end = (w, ok) => { // a task is over
       emit('end', w, { ok: !!ok, improved: !!w.improved });

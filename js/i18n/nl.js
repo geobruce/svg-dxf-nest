@@ -621,6 +621,8 @@ I18n.add('nl', {
   'ex.opt.gussets': 'Hoekplaten en wiggen (rotaties)',
   'ex.opt.slanted': 'Scheve platen (randen uitlijnen)',
   'ex.opt.chairLegs': 'Stoelpoten (gespiegelde onderdelen)',
+  'ex.opt.leftovers': 'Restplaten: L, U, rond, verboden zone',
+  'ex.leftovers': 'Vijf soorten platen in één opdracht: een L, een U, een ronde, een met een verboden zone in het midden, en hele platen. {sp} tussenruimte. Start het nesten: alle platen worden tegelijk gevuld en onderdelen wisselen van plaat.',
   'ex.opt.jigsaw': 'Puzzelonderzetters (strakke passingen)',
   'ex.opt.staircase': 'Trap (102 onderdelen)',
   'ex.opt.meccano': 'Meccano-platen (DXF)',

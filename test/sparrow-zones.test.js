@@ -173,7 +173,7 @@ const keyOf = (T) => T.input.items[T.input.items.length - 1];
     const r = SB.reason(bridgeJob(mid));
     check(r && /no-cut zones/.test(r) && SB.sheetRect(bridgeJob(mid), 0) === null && SB.plainRect(bridgeJob(mid), 0) === null, 'a zone in the middle: refused', r);
     check(SB.zonesOf(bridgeJob(mid), 0).ok === false, 'zonesOf: not ok');
-    check(SB.modeOf(bridgeJob(mid)).mode === null, 'a zone in the middle: no mode');
+    check(SB.modeOf(bridgeJob(mid)).mode === 'multi', 'a zone in the middle: all sheets at once');
     // a small zone that is nearer to one end is fine (3% of the sheet), a large one in the middle of a square sheet is not
     const near1 = mk([rect(10, 10, 100, 100)], null, 400, 400);
     check(SB.reason(bridgeJob(near1)) === null, 'a small zone 100 mm from the start: the swept area is below 3%', SB.reason(bridgeJob(near1)));
@@ -265,7 +265,7 @@ const keyOf = (T) => T.input.items[T.input.items.length - 1];
     const two = mkJob([part], [450], [{ w: SW, h: SH, keepouts: [rect(60, 60, 170, 70)] }, { w: SW, h: SH }], [0, 1]);
     check(SB.modeOf(bridgeJob(two)).mode === 'multi' && !SB.sheetRect(bridgeJob(two), 0) && SB.sheetRect(bridgeJob(two), 1), 'mode: first sheet unsupported, second plain: multi', JSON.stringify(SB.modeOf(bridgeJob(two))));
     const none = mkJob([part], [100], [{ w: SW, h: SH, keepouts: [rect(60, 60, 170, 70)] }], [0, 0]);
-    check(SB.modeOf(bridgeJob(none)).mode === null && /no-cut zones/.test(SB.modeOf(bridgeJob(none)).why), 'mode: nothing sparrow can work on', JSON.stringify(SB.modeOf(bridgeJob(none))));
+    check(SB.modeOf(bridgeJob(none)).mode === 'multi' && !SB.sheetRect(bridgeJob(none), 0), 'mode: only sheets with a zone in the middle: all sheets at once', JSON.stringify(SB.modeOf(bridgeJob(none))));
     // the strip method is not used where there are zones; the plan counts the free area
     check(SB.plainRect(bridgeJob(b), 0) === null && SB.sheetRect(bridgeJob(b), 0), 'strip method: not on a sheet with zones');
     const one = mkJob([part], [3], [{ w: SW, h: SH, keepouts: cornerZones() }], [0, 0]);

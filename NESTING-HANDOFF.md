@@ -328,7 +328,16 @@ Design: DESIGN-JOBS-AND-SHEETS.md. The engine is unchanged.
 
 - `engine/` = wrapper (`src/lib.rs`) + patches on sparrow 0.3.0 (07f8bf5) and jagua-rs 2.0.0. Rust does not run on the user's PC (Smart App Control): push to the branch `engine/sparrow-build`, GitHub tests and builds it and commits `engine/pkg/`; then copy the three files to `lib/sparrow/` (see its README).
 - In the strip: `segments` (sheets with a bar between them) and `zones` (fixed shapes; tested in Rust, not used by the app yet: no-cut zones and leftover pieces could use it). Bars are 300 mm wide: a thin bar costs seconds of preparation. The solver starts from a given layout (`start`), `drop` gives up the last sheet at once (tried on CutNest test c6, 15 runs, never helped: not used by the app).
-- `SparrowBridge.solveAll`; driver: every other sparrow worker (`methods.all`), 30 s, every fourth run from nothing. Only for equal, plain rectangular sheets. A given layout: only small steps on the last sheet (`explore: 0`).
+- `SparrowBridge.solveAll`; driver: every other sparrow worker (`methods.all`), 30 s, every fourth run from nothing. Since later that day for sheets of any shape and size (not when their grain differs). A given layout: only small steps on the last sheet (`explore: 0`).
 - Compared with main c144dbb, 150 s, 9 threads each, side by side: staircase x3, CutNest tests c1-c6, kitchen birch 18, cheap 18 and 15 mm. 28 runs: 20 tighter, 6 equal, 2 less tight; one sheet fewer in 7, one more in 1 (c6: 5 or 6 sheets is a coin flip for every version).
 - Only the newer sparrow without `solveAll`: 1.2% shorter on one long strip, mixed results in the whole app.
 - Tried and left out: pausing `solveAll` when the last sheet is under 10% full (no clear gain).
+
+### Sheets of any shape (27 Dec 2026)
+
+- `sheetInStrip`: a sheet takes the rectangle around it; what is not sheet in there (missing corner, between two legs, outside a circle, a hole, a no-cut zone, above a lower sheet) becomes fixed blocks (`zones` of the engine). A block is grown by margin - clearance (usually negative: it shrinks; sharp corners get a needle, `blockPaths`) and may not touch itself (`apart`), or the engine refuses it. `ALL.slack` = 0.004 mm.
+- For plain rectangular sheets the engine's input is the same as before (up to 1e-11).
+- Parts without a place wait in columns behind the last sheet (at most `ALL.wait`), in every other run; in the others they stay out, because some fit nowhere.
+- Whole app, 150 s, 9 threads, against the version before (two starts each; last sheet used to, mm): c1 on L 7/398 -> 6/274, 6/899 -> 5/870; c2 on U 11/1054 -> 10/764, 11/1004 -> 10/1041; c3 on round 6/505 -> 6/357, 6/490 -> 6/425; c4 on L + U + round + full 9/1156 -> 9/775, 10/354 -> 9/661; cheap18 with a zone in the middle 8/619 four times (two parts fit nowhere). 8 tighter, 2 equal. All parts checked against the true outlines.
+- Example `leftovers` (tools/make-showcase.js): 78 parts on four leftovers, no full plate needed. Test: `test/sparrow-shapes.test.js`.
+- Not done: sheets with different grain in one job.

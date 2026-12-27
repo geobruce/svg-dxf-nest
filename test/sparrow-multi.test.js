@@ -246,7 +246,7 @@ const t0 = Date.now();
     check(SB.modeOf(Object.assign(bridgeJob(many), { cfg: Object.assign({}, many.cfg, { sparrow: false }) })).mode === null, 'mode: switched off');
     const poly = mkJob([type([rect(100, 100)])], [8], [{ w: 300, h: 200 }], [0, 0, 0]);
     poly.sheets[0] = Object.assign({}, poly.sheets[0], { keepouts: [rect(20, 20, 100, 100)] });
-    check(SB.modeOf(bridgeJob(poly)).mode === null, 'mode: no sheet is a plain rectangle', JSON.stringify(SB.modeOf(bridgeJob(poly))));
+    check(SB.modeOf(bridgeJob(poly)).mode === 'multi', 'mode: no sheet is a plain rectangle: all sheets at once', JSON.stringify(SB.modeOf(bridgeJob(poly))));
     // the driver: multi mode sends the tasks of the best layout to the free workers, different sheets first
     const posts = [], hostState = { best: { layout: L }, offered: [], stopped: null, compacts: 0, t: 0 };
     const D = SB.createDriver(bridgeJob(B), { best: () => hostState.best, offer: (l) => { hostState.offered.push(l); return true; }, post: (w, m) => posts.push([w.index, m]), pump: () => D.pump(ws), stop: (why, quiet) => { hostState.stopped = [why, quiet]; }, compact: () => { hostState.compacts++; }, seed: () => String(posts.length + 1), trivial: () => false, now: () => hostState.t }, { methods: { fill: true, strip: false } });
