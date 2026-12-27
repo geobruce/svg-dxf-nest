@@ -569,7 +569,7 @@
       // (item point q of the part, mirrored when flip) -> strip: R(theta)(q - min) + translation, with theta the listed value
       const Ms = mul(poseOf(ent.theta, mirrored, tr[0], tr[1]), mul([1, 0, 0, 1, -it.min[0], -it.min[1]], [it.flip ? -1 : 1, 0, 0, 1, 0, 0]));
       const row = { it, slot, ent, Ms, dx: 0, flip: it.flip !== mirrored };
-      if (ctx.period) { row.k = Math.floor(app(Ms, it.probe)[0] / ctx.period); row.dx = -row.k * ctx.period; } // (sheets in a row, see solveAll)
+      if (ctx.period) { row.k = Math.floor(app(poseOf(ent.theta, mirrored, tr[0], tr[1]), it.probe)[0] / ctx.period); row.dx = -row.k * ctx.period; } // (sheets in a row, see solveAll)
       if (K) { // the item's outline in the strip: x from x0 to x1
         const Mi = poseOf(ent.theta, false, tr[0], tr[1]);
         let x0 = Infinity, x1 = -Infinity;
@@ -666,7 +666,7 @@
     noWinMs: 90000,       // no method has improved the best for so long: the same
     stripWorkers: 1,      // sparrow workers that start with the strip method (2 from four workers on); the rest fill and squeeze
     stripFails: 2,        // failed strip tasks (in a row) after which it is not repeated (when the other method is on too)
-    allSeconds: 20,       // one run on all sheets at once
+    allSeconds: 30,       // one run on all sheets at once
     stripSeconds: 10,     // the long strip of every sheet
   };
   const typeOfId = (job, id) => { const i = job.instances[id]; return i && i.id === id ? i.t : (job.instances.find((x) => x.id === id) || {}).t; };
@@ -1132,7 +1132,7 @@
   // ---------- several sheets, all of them at once (our own sparrow, engine/) ----------
   /* Equal sheets lie one after the other in one strip, with a bar between them; parts move from sheet to sheet while they are packed and may be
    * mirrored. Only the last sheet gets shorter, and when nothing fits in what is left of it, it goes. */
-  const ALL = { gap: 1, extra: 0.008 }; // mm between two sheets; mm on top of the spacing: the strip is long, positions are 32-bit numbers
+  const ALL = { gap: 300, extra: 0.008 }; // mm between two sheets (a thin bar takes the solver seconds to prepare); mm on top of the spacing: the strip is long, positions are 32-bit numbers
   function reasonAll(job) {
     const si = job.queue && job.queue[0];
     if (!job.queue || !job.queue.length) return 'no sheet';
@@ -1179,9 +1179,10 @@
       const j2 = Object.assign({}, job, { queue: msg.sheetQueue }), why = reasonAll(j2);
       if (why) throw new Error(why);
       const T = allInput(j2, core.oris, msg.layout || null, msg);
-      for (const k of ['samples', 'explore']) if (msg[k] !== undefined) T.input[k] = msg[k];
+      for (const k of ['samples', 'explore', 'simplify', 'concavities']) if (msg[k] !== undefined) T.input[k] = msg[k];
       if (msg.drop) T.input.drop = true;
-      let best = msg.bestFitness === undefined || msg.bestFitness === null ? Infinity : msg.bestFitness, shortest = Infinity, last = 0;
+      if (T.input.start && !msg.drop && msg.explore === undefined) T.input.explore = 0; // (small steps on the last sheet: far better than larger ones here)
+      let best = msg.bestFitness === undefined || msg.bestFitness === null ? Infinity : msg.bestFitness, shortest = Infinity, next = 0;
       const take = (m) => {
         info.tried++;
         const pl = fromSolution(m.solution, T.ctx);
@@ -1194,14 +1195,15 @@
         best = res.fitness; res.by = 'sparrow'; info.ok = true; info.adopted++; info.sheets = list.length;
         post({ type: 'improve', result: res });
       };
-      let held = null; // (small steps follow each other quickly: at most four full checks a second, and always the last one)
+      let held = null; // (small steps follow each other quickly: the full checks get a tenth of the time, and always the last one)
       wasm.run(JSON.stringify(T.input), msg.seconds, String(msg.seed), T.clearance, 'standard', (text) => {
         const m = JSON.parse(text);
         if (m.type !== 'candidate') return;
         info.seen++;
         if (!(m.solution.strip_width < shortest - 1e-3)) return;
         shortest = info.width = m.solution.strip_width; held = m;
-        if (Date.now() - last > 250) { last = Date.now(); held = null; take(m); }
+        const t = Date.now();
+        if (t >= next) { held = null; take(m); next = Date.now() + 9 * (Date.now() - t); }
       });
       if (held) take(held);
     } catch (e) { info.error = String(e && e.message || e); }
@@ -1492,7 +1494,7 @@
     rootsOf = P.fn('bridge.rootsOf', rootsOf); layoutUnits = P.fn('bridge.layoutUnits', layoutUnits); outline = P.fn('bridge.outline', outline);
     Object.assign(SparrowBridge, { toInput, fromSolution, solve, solveSheet, solveStrip, mergeSheet, rootsOf, layoutUnits, outline });
   }
-  const SparrowBridge = { _profile, poseOf, decompose, mul, angDiff, solve, solveSheet, solveAll, allInput, reasonAll, solveGaps, applyWork, makeStall, sheetEff, rankSheets, focusTasks, swapTasks, gapsTask, nextWork, reportWork, recFor, solveStrip, pickUnits, unitReach, mergeSheet, runSeconds, extraAngles, seedFor, threadSplit, reason, modeOf, sheetRect, plainRect, zonesOf, zoneArea, buildKey, toInput, fromSolution, rectOf, frameOf, clearanceOf, outline, simplifyOutward, rootsOf, layoutUnits, newPlan, planTasks, reportTask, nextTask, createDriver, PLAN, MAX_ITEMS, donorOf, pourBetter, pourTask, mulberry };
+  const SparrowBridge = { _profile, poseOf, decompose, mul, angDiff, solve, solveSheet, solveAll, ALL, allInput, reasonAll, solveGaps, applyWork, makeStall, sheetEff, rankSheets, focusTasks, swapTasks, gapsTask, nextWork, reportWork, recFor, solveStrip, pickUnits, unitReach, mergeSheet, runSeconds, extraAngles, seedFor, threadSplit, reason, modeOf, sheetRect, plainRect, zonesOf, zoneArea, buildKey, toInput, fromSolution, rectOf, frameOf, clearanceOf, outline, simplifyOutward, rootsOf, layoutUnits, newPlan, planTasks, reportTask, nextTask, createDriver, PLAN, MAX_ITEMS, donorOf, pourBetter, pourTask, mulberry };
   root.SparrowBridge = SparrowBridge;
   if (typeof module !== 'undefined' && module.exports) module.exports = SparrowBridge;
 })(typeof self !== 'undefined' ? self : globalThis);
