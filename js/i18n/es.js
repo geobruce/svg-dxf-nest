@@ -278,7 +278,7 @@ I18n.add('es', {
   'steps.export.texts.title': 'Escribe los textos conservados de tus dibujos en la exportación SVG / DXF en su propia capa INFO (gris). Son solo información: desactiva esa capa en tu láser.',
   'export.nothing': 'Anida primero: aún no hay nada que exportar.',
   'export.svg.title': 'Descargar la distribución como archivo SVG',
-  'export.dxf.title': 'Descargar la distribución como archivo DXF (R12)',
+  'export.dxf.title': 'Descargar la distribución como archivo DXF (R2000)',
 
   'credits': 'Enfoque inspirado en <a href="https://github.com/Jack000/Deepnest" target="_blank" rel="noopener">Deepnest</a> (GPL-3.0) y <a href="https://github.com/Jack000/SVGnest" target="_blank" rel="noopener">SVGnest</a> (MIT) de Jack Qiao. Geometría de <a href="https://sourceforge.net/projects/jsclipper/" target="_blank" rel="noopener">Clipper</a> (licencia Boost, Angus Johnson). Esta herramienta es software libre bajo la licencia <a href="https://www.gnu.org/licenses/agpl-3.0.html" target="_blank" rel="noopener">AGPL-3.0</a>. Funciona al 100 % en tu navegador; los archivos se quedan en tu ordenador, salvo que los envíes con un aviso de problema. <a href="https://github.com/geobruce/svg-dxf-nest" target="_blank" rel="noopener">Código fuente</a>',
 

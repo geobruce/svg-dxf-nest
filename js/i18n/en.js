@@ -287,7 +287,7 @@ I18n.add('en', {
   'steps.export.texts.title': 'Write the texts kept from your drawings to the SVG / DXF export on their own layer INFO (grey). They are information only: switch that layer off on your laser.',
   'export.nothing': 'Nest first: there is nothing to export yet.',
   'export.svg.title': 'Download the layout as an SVG file',
-  'export.dxf.title': 'Download the layout as a DXF file (R12)',
+  'export.dxf.title': 'Download the layout as a DXF file (R2000)',
 
   'credits': 'Approach inspired by <a href="https://github.com/Jack000/Deepnest" target="_blank" rel="noopener">Deepnest</a> (GPL-3.0) and <a href="https://github.com/Jack000/SVGnest" target="_blank" rel="noopener">SVGnest</a> (MIT) by Jack Qiao. Geometry by <a href="https://sourceforge.net/projects/jsclipper/" target="_blank" rel="noopener">Clipper</a> (Boost licence, Angus Johnson). This tool is free software under the <a href="https://www.gnu.org/licenses/agpl-3.0.html" target="_blank" rel="noopener">AGPL-3.0</a> licence. Runs 100% in your browser; files stay on your computer, unless you send them with a problem report. <a href="https://github.com/geobruce/svg-dxf-nest" target="_blank" rel="noopener">Source</a>',
 

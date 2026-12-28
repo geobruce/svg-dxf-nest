@@ -4,7 +4,7 @@
  * from index.html and from the workers' importScripts, so a new script needs no change here. */
 'use strict';
 const CACHE = 'svg-dxf-nest';
-const EXTRA = ['manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png', 'js/nest-worker.js', 'js/sparrow-worker.js', 'js/fill-worker.js', 'lib/sparrow/sparrow_web.js', 'lib/sparrow/sparrow_web_bg.wasm', 'lib/clipper2/clipper2z.js', 'lib/clipper2/clipper2z.wasm'];
+const EXTRA = ['manual.html', 'css/manual.css', 'js/manual.js', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png', 'js/nest-worker.js', 'js/sparrow-worker.js', 'js/fill-worker.js', 'lib/sparrow/sparrow_web.js', 'lib/sparrow/sparrow_web_bg.wasm', 'lib/clipper2/clipper2z.js', 'lib/clipper2/clipper2z.wasm'];
 const keyOf = (url) => { const u = new URL(url); u.search = ''; u.hash = ''; if (u.pathname.endsWith('/index.html')) u.pathname = u.pathname.slice(0, -10); return u.href; };
 
 async function keepAll() {

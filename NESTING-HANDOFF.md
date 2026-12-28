@@ -437,3 +437,11 @@ Design: DESIGN-JOBS-AND-SHEETS.md. The engine is unchanged.
 - `server/report-mailbox/` (Cloudflare Worker, R2; README there) receives, never reads back. `js/report-mailbox.js`: `URL_ONLINE` is still empty, so online the window offers GitHub only until the owner has installed the mailbox and the address (with /report) is filled in. On 127.0.0.1/localhost the app looks for `node tools/mailbox-local.js` (port 5512, reports in debug/reports).
 - A report is one .zip with report.json (text, email, version, counts, errors) and, with "Include my drawings", the whole debug package, compressed with `Zip.packed`. Dropping it on the app shows the text (`ReportIssue.show`, plain text only: reports come from strangers) and opens the situation.
 - Errors nobody caught show `#crashBar` (`crashed` in js/app.js), at most three times a visit.
+
+## 1.10.0: manual, animations, explanations under the mouse
+
+- `manual.html` + css/js: the manual (English). The chapter "Every button and setting" is built in the browser from index.html and the texts, so it needs no upkeep; the other chapters are plain HTML.
+- `node tools/animations/make.js` makes docs/media: `record.js` (real nestings from the app), `scenes.js` (what is shown), `stage.js` (drawing). No interface in the pictures. Recordings stay in debug/animations (git-ignored). The kitchen and the staircase are private drawings of the owner: do not push pictures of them before the owner has agreed.
+- The 23 seconds of the quick start are measured by the recording `quick` (extra.seconds). When it changes: title and caption in manual.html, and the README.
+- `js/hints.js` + `js/i18n/hints.js`: explanation bubble on mouse over, keyboard focus and long press. A control without its own text uses its `title`. New button or setting: run `node tools/hint-check.js`; it lists what has no explanation.
+- README shortened; the technical chapters moved to docs/how-it-works.md.
