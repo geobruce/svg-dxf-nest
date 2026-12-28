@@ -34,10 +34,11 @@
   reference().catch((e) => { console.error(e); });
 
   // ---------- the film of the app: its steps, which jump to their place; it plays while it is on screen ----------
-  const film = $('kitchenFilm');
-  fetch('docs/media/kitchen-run.json').then((r) => r.json()).then((d) => {
-    $('filmReal').textContent = ` (all four jobs took ${Math.floor(d.nesting / 60)} min ${d.nesting % 60} s)`;
-    const list = d.steps.map((s) => { const li = document.createElement('li'), b = document.createElement('button'); b.type = 'button'; b.textContent = s.text; b.addEventListener('click', () => load().then(() => { film.currentTime = s.t; film.play(); })); li.append(b); $('filmSteps').append(li); return b; });
+  for (const fig of document.querySelectorAll('.film')) {
+  const film = fig.querySelector('video'), real = fig.querySelector('.real');
+  fetch(film.getAttribute('src').replace('.mp4', '.json')).then((r) => r.json()).then((d) => {
+    if (real && d.nesting) real.textContent = ` (all four jobs took ${Math.floor(d.nesting / 60)} min ${d.nesting % 60} s)`;
+    const list = d.steps.map((s) => { const li = document.createElement('li'), b = document.createElement('button'); b.type = 'button'; b.textContent = s.text; b.addEventListener('click', () => load().then(() => { film.currentTime = s.t; film.play(); })); li.append(b); fig.querySelector('ol').append(li); return b; });
     film.addEventListener('timeupdate', () => { let k = 0; d.steps.forEach((s, i) => { if (film.currentTime >= s.t - 0.05) k = i; }); list.forEach((b, i) => b.classList.toggle('on', i === k)); });
   }).catch((e) => console.error(e));
   // loaded as a whole once it is on screen, so every step can be reached at once, also from a server that only sends whole files
@@ -47,6 +48,7 @@
   if (!matchMedia('(prefers-reduced-motion: reduce)').matches) new IntersectionObserver(([e]) => {
     if (e.isIntersecting) { if (byUs || !film.currentTime) load().then(() => film.play()).catch(() => {}); byUs = false; } else if (!film.paused) { film.pause(); byUs = true; }
   }, { threshold: 0.4 }).observe(film);
+  }
 
   // ---------- search ----------
   const sections = [...main.querySelectorAll('section')], links = new Map([...document.querySelectorAll('nav a')].map((a) => [a.getAttribute('href').slice(1), a]));

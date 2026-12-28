@@ -1,0 +1,45 @@
+{
+ "seconds": 163,
+ "steps": [
+  {
+   "t": 0,
+   "text": "The puzzle"
+  },
+  {
+   "t": 9,
+   "text": "Room for the cutter"
+  },
+  {
+   "t": 18,
+   "text": "The no-go zone"
+  },
+  {
+   "t": 35,
+   "text": "Placing the parts one by one"
+  },
+  {
+   "t": 56,
+   "text": "Engine 1: evolution finds the best order"
+  },
+  {
+   "t": 75,
+   "text": "Repair: take some out, put them back"
+  },
+  {
+   "t": 86,
+   "text": "Engine 2: let them overlap, then push them apart"
+  },
+  {
+   "t": 122,
+   "text": "Several sheets at the same time"
+  },
+  {
+   "t": 135,
+   "text": "All engines work as a team"
+  },
+  {
+   "t": 152,
+   "text": "Why it keeps getting better"
+  }
+ ]
+}

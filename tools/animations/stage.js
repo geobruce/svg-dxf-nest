@@ -61,7 +61,7 @@ function move(rec, A, B, k, o = {}) {
 
 // ---------- drawing ----------
 const D = {
-  clear() { X.setTransform(1, 0, 0, 1, 0, 0); X.globalAlpha = 1; X.setLineDash([]); X.fillStyle = COL.bg; X.fillRect(0, 0, W, H); },
+  clear() { const z = window.STAGE_SCALE || 1; X.setTransform(z, 0, 0, z, 0, 0); X.globalAlpha = 1; X.setLineDash([]); X.fillStyle = COL.bg; X.fillRect(0, 0, W, H); },
   sheet(sp, o = {}) {
     X.save(); X.globalAlpha = o.alpha === undefined ? 1 : o.alpha; X.translate(sp.x, sp.y); X.scale(sp.s, sp.s); X.fillStyle = o.fill || COL.sheet; X.fill(sp.d.path, 'evenodd');
     if (o.grain) { X.save(); X.clip(sp.d.path, 'evenodd'); X.strokeStyle = 'rgba(150,110,60,.28)'; X.lineWidth = 1.2 / sp.s; for (let i = 0; i < 26; i++) { const y = sp.d.h * (i + 0.5) / 26; X.beginPath(); for (let k = 0; k <= 40; k++) { const x = sp.d.w * k / 40, yy = y + Math.sin(k * 0.35 + i * 1.7) * sp.d.h * 0.007 + Math.sin(k * 0.11 + i) * sp.d.h * 0.01; k ? X.lineTo(x, yy) : X.moveTo(x, yy); } X.stroke(); } X.restore(); }
