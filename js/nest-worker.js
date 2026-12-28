@@ -39,6 +39,10 @@ const profTick = () => {
   const now = Date.now();
   if (now - profAt > 2000) { profAt = now; self.postMessage({ type: 'profile', data: Profiler.snapshot() }); }
 };
+// Clipper2 (WebAssembly) for the two places where the engine spends most of its time: where shapes may touch, and the free space that is left. Two to
+// three times as many tries on detailed parts. undefined (the engine then uses clipper.js) when it does not load; cfg.fastClipper = false turns it off
+let fastClip = null;
+const loadClip = async () => (fastClip === null ? (fastClip = await SearchLab.clipper().catch((err) => { console.warn('Clipper2 unavailable', err); return undefined; })) : fastClip);
 let pending = Promise.resolve();
 self.onmessage = e => {
   pending = pending.then(() => handle(e)).catch(err => {
@@ -60,7 +64,8 @@ async function handle(e) {
     if (m.data.debug) { Profiler.enable(); Profiler.reset(); Separate._profile(Profiler); SparrowBridge._profile(Profiler); }
     if (m.data.tellHoles) m.data.onHoleProgress = (p) => self.postMessage({ type: 'holes', done: p.done, total: p.total, parts: p.parts });
     initData = m.data;
-    core = NestCore.create(m.data);
+    const labClip = m.data.cfg.fastClipper === false ? undefined : await loadClip();
+    core = NestCore.create(labClip ? Object.assign({}, m.data, { labClip }) : m.data); // (not in initData: that is copied, and a function cannot be)
     if (m.data.lab) {
       try { lab = await SearchLab.evaluator(NestCore, m.data, core, (msg, transfer) => self.postMessage(msg, transfer)); }
       catch (err) { console.warn('Experimental evaluator unavailable', err); lab = null; }
@@ -145,7 +150,7 @@ async function handle(e) {
     // one slice of the sheet-by-sheet filling (js/sheet-fill.js); the search itself stays here between the slices
     try {
       // Clipper2 (WebAssembly) for the filling engine: the same layouts, sooner. Without it the old library does the work.
-      if (fillClip === null) fillClip = initData.cfg.sheetFillClipper2 === false ? undefined : await SearchLab.clipper().catch(() => undefined);
+      if (fillClip === null) fillClip = initData.cfg.sheetFillClipper2 === false ? undefined : await loadClip();
       if (m.fresh || !filling) filling = (m.tight ? SheetFill.createTight : SheetFill.create)(NestCore, initData, core, m.sheetQueue, { seed: m.seed, clip: fillClip, evals: initData.cfg.sheetFillEvals || m.total });
       if (!filling) { self.postMessage({ type: 'filled', done: true, error: SheetFill.reason(initData, m.sheetQueue) }); return; }
       filling.incumbent = { fitness: m.bestFitness };

@@ -2670,7 +2670,7 @@
   function resizePools() {
     if (oneThread()) {
       if (!run.workers.length) addNestWorker(nestData());
-      if (run.sp && run.targets.sparrow > 0 && !run.spW.length) addSparrowWorkers(1);
+      if (run.sp && !run.spW.length && best) addSparrowWorkers(1);
       return;
     }
     const sparrow = run.sp ? run.targets.sparrow : 0;

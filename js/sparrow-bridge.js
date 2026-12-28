@@ -1649,7 +1649,9 @@
             hooks.post(w, { type: 'solveAll', layout: b.layout, scratch: n % 4 === 3 && !(b.layout.unplaced || []).length, wait: n % 2 === 0, seconds: capSec(PLAN.allSeconds), free: freeRun(w), seed: hooks.seed(), bestFitness: b.layout.fitness, sheetQueue: job.queue });
           };
           const rep = nextRepeat();
-          if (rep && (rep.tries < REPEAT.fails || (w.index + w.runs) % 2 === 0)) {
+          // (other parts in the job: how many of one part fit is only a side question, every other run, and never the first of the first worker)
+          const only = rep && !job.instances.some((i) => i.t !== rep.t);
+          if (rep && (only ? rep.tries < REPEAT.fails || (w.index + w.runs) % 2 === 0 : !allOk() || (w.index + w.runs) % 2 === 1)) {
             w.busy = true; w.improved = false; w.kind = 'multi'; w.task = { kind: 'repeat', key: 'repeat' + rep.t, k: -1, rep }; w.base = b.layout; w.pending = null; D.idleSince = null;
             emit('start', w);
             hooks.post(w, { type: 'solveRepeat', layout: b.layout, t: rep.t, si: rep.si, n: rep.n ? rep.n + 1 : 0, seconds: REPEAT.seconds, extra: extraAngles(w.runs, w.index), free: freeRun(w), seed: hooks.seed(), bestFitness: b.layout.fitness, sheetQueue: job.queue });

@@ -26,7 +26,7 @@ assert.ok(Mix.usable(job()) && !Mix.usable(Object.assign(job(), { queue: [0, 0] 
 { // one thread: every technique gets its turn, and sparrow may not keep it long
   const A = Allocator.create({ techs: ['search', 'separate', 'sparrow'], total: 1, now: 0 }), got = {};
   A.start(0, { sheets: [], unplaced: [] });
-  for (let t = 0; t < 60000; t += 500) { const T = A.update(t); assert.strictEqual(T.search + T.separate + T.sparrow, 1); for (const k in T) got[k] = (got[k] || 0) + T[k]; if (T.sparrow) assert.strictEqual(Allocator.maxRun(A, T), 15); }
+  for (let t = 0; t < 60000; t += 500) { const T = A.update(t); assert.strictEqual(T.search + T.separate + T.sparrow, 1); for (const k in T) got[k] = (got[k] || 0) + T[k]; if (T.sparrow) assert.strictEqual(Allocator.maxRun(A, T), t < 9000 ? 15 : 30); }
   assert.ok(got.search > 20 && got.separate > 20 && got.sparrow > 20, JSON.stringify(got));
 }
 console.log('sheet-mix: ok');
