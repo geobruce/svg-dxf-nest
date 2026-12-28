@@ -22,6 +22,10 @@ Every visit starts with the default settings. The browser keeps only the materia
 - **Export** SVG and DXF with real curves and the original layers, reports, cut lines for the offcut and the skeleton, and the largest cutter that fits.
 - Four languages, mm and inches, works offline as an installed app.
 
+### Gimmicks
+
+- **[Square packing challenge](https://geobruce.github.io/svg-dxf-nest/squares.html)**: how small can a box be that holds 17 equal squares? Pick a number, watch the app search and see how close it gets to the world record.
+
 How the search works: [a film that explains it](https://geobruce.github.io/svg-dxf-nest/manual.html#how), and with measurements: [docs/how-it-works.md](docs/how-it-works.md).
 
 ## Examples
@@ -63,6 +67,7 @@ Step 1 has three quick examples (**Load example**, **Chair (DXF)**, **Puzzle**) 
 | `lib/` | Third-party libraries (see below); `lib/sparrow/` is the sparrow solver (WebAssembly) |
 | `test/` | Node tests (`npm test`) |
 | `examples/`, `tools/` | Example files, the scripts that make them, the showcase and sparrow benchmarks |
+| `squares.html`, `js/squares.js`, `js/squares-page.js` | The square packing challenge (a gimmick, only linked above) |
 | `manual.html`, `js/manual.js`, `js/hints.js` | The manual, and the explanation of a button or setting under the mouse |
 | `docs/` | How it works in detail; `docs/media/` holds the animations of the manual |
 
