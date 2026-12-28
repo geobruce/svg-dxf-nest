@@ -23,3 +23,4 @@ examples/meccano mini nest.dxf
 examples/random test.dxf
 examples/circle pattern.dxf
 examples/octangle.dxf
+!docs/media/*.mp4
