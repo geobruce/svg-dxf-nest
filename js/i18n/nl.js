@@ -696,6 +696,7 @@ I18n.add('nl', {
   'sheet.order': "Platen worden van boven naar beneden gebruikt.",
   'sheet.order.inf': "Platen worden van boven naar beneden gebruikt. Platen onder een onbeperkte plaat krijgen alleen onderdelen die daar niet op passen.",
   'hist.sheetOrder': "volgorde van de platen",
+  'sheet.auto': "Kies automatisch de beste platen",
   'lock.part': "Hier vastzetten",
   'lock.part.title': "Het nesten verschuift dit onderdeel niet meer; de andere komen eromheen",
   'lock.sheet': "Hele plaat vastzetten",

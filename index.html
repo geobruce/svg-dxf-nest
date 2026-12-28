@@ -133,6 +133,7 @@
         <div class="ps-head"><button type="button" id="psFold" class="ps-fold" aria-expanded="true" aria-controls="psSlot"><span class="ps-tri" aria-hidden="true">▾</span> <b id="psTitle" data-i18n="steps.sheets.title">Sheets</b></button> <span id="psCount" class="muted"></span></div>
         <div id="psSlot"><div id="sheetCore">
           <div id="sheets" class="list"></div>
+          <label class="check" id="sheetAutoRow" hidden><input id="sheetAuto" type="checkbox"> <span data-i18n="sheet.auto">Choose the best sheets automatically</span></label>
           <form id="addSheet" class="row add-sheet">
             <input name="w" type="number" min="0" step="any" value="1000" aria-label="Sheet width" data-i18n-aria="steps.sheets.width"> ×
             <input name="h" type="number" min="0" step="any" value="500" aria-label="Sheet height" data-i18n-aria="steps.sheets.height"> <span class="u-len unit">mm</span>
@@ -496,6 +497,7 @@
 <script src="js/tight-fill.js"></script>
 <script src="js/sheet-fill.js"></script>
 <script src="js/allocator.js"></script>
+<script src="js/sheet-mix.js"></script>
 <script src="js/export.js"></script>
 <script src="js/cutter-check.js"></script>
 <script src="js/report.js"></script>

@@ -713,6 +713,7 @@ I18n.add('en', {
   'sheet.order': "Sheets are used from top to bottom.",
   'sheet.order.inf': "Sheets are used from top to bottom. Those below an unlimited sheet only get parts that do not fit on it.",
   'hist.sheetOrder': "order of the sheets",
+  'sheet.auto': "Choose the best sheets automatically",
   'lock.part': "Lock here",
   'lock.part.title': "Nesting no longer moves this part; the others go around it",
   'lock.sheet': "Lock whole sheet",

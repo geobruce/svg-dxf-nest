@@ -14,7 +14,7 @@ Every visit starts with the default settings. The browser keeps only the materia
 ## What it does
 
 - **Import** SVG, DXF and NSP: outlines, holes, layers, groups and quantities from the file name, with a check that finds and repairs open, doubled and crossing lines.
-- **Sheets of any shape**: rectangles, L, U, triangle, circle, your own outline or a photo of a leftover. With no-cut zones, grain direction, an order of use and a material library.
+- **Sheets of any shape**: rectangles, L, U, triangle, circle, your own outline or a photo of a leftover. With no-cut zones, grain direction and a material library. With several sizes the app chooses the cheapest mix, or uses them in your order.
 - **Nesting on the true shape** with free or limited rotations, mirroring, parts inside holes, and two search engines that work together on all sheets.
 - **Large series**: the best sheet is repeated, with a production list. **Filler parts** use up the space that is left.
 - **By hand**: drag parts while the others make room, lock parts or whole sheets.
@@ -56,6 +56,7 @@ Step 1 has three quick examples (**Load example**, **Chair (DXF)**, **Puzzle**) 
 | `js/nest-core.js`, `js/ga.js`, `js/minkowski.js`, `js/geometry.js`, `js/nest-worker.js` | Nesting engine (runs in web workers) |
 | `js/activity.js` | The "What is happening now" panel's lanes, log and layout comparison (pure logic) |
 | `js/sparrow-bridge.js`, `js/sparrow-worker.js` | The second search engine: job to sparrow's strip and back, and its web worker |
+| `js/sheet-mix.js` | Sheets of several sizes: which mixes to try (pure logic) |
 | `js/allocator.js` | Adaptive threads: the share of the threads per technique (pure logic) |
 | `js/separate.js` | Overlap and separate: our own push-together step on the nesting threads, with its plan and scheduling |
 | `js/profiler.js` | Debug mode: calls and times per function (works in the page, in workers and in Node) |

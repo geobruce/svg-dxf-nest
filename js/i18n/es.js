@@ -696,6 +696,7 @@ I18n.add('es', {
   'sheet.order': "Las chapas se usan de arriba abajo.",
   'sheet.order.inf': "Las chapas se usan de arriba abajo. Las que están debajo de una ilimitada solo reciben las piezas que no caben en ella.",
   'hist.sheetOrder': "orden de las chapas",
+  'sheet.auto': "Elegir automáticamente las mejores chapas",
   'lock.part': "Fijar aquí",
   'lock.part.title': "El anidado ya no mueve esta pieza; las demás se colocan alrededor",
   'lock.sheet': "Fijar toda la chapa",
