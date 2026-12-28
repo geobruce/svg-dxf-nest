@@ -84,6 +84,45 @@
     c.Execute(type, out, f, f);
     return out;
   }
+  /* Clipper2 (fast: SearchLab.clipper, the same arguments as clip) where it pays, for data.labClip. Under about 64 points handing the outlines over
+   * costs more than it saves (half as fast at 10 points, equal at 32 to 64, three times as fast from 700): clipper.js. The free space also gets its
+   * points as clipper.js gives them: none in the middle of a straight edge, a fixed first one. The first of equally good places is taken, and
+   * with the points as Clipper2 lists them the tries came out worse. */
+  function quickClip(fast) {
+    const tidy = (r) => {
+      const n = r.length, out = [];
+      let s = 0;
+      for (let i = 1; i < n; i++) if (r[i].X < r[s].X || (r[i].X === r[s].X && r[i].Y < r[s].Y)) s = i; // (a corner)
+      let last = 0;
+      out.push(r[s]);
+      for (let i = 1; i < n; i++) { // left out: a point whose neighbours that stay see it, and all left out since the last one, within 0.6 micron of a straight line
+        const a = r[(s + last) % n], b = r[(s + i + 1) % n], dx = b.X - a.X, dy = b.Y - a.Y, lim = 0.6 * Math.hypot(dx, dy);
+        let line = lim > 0 && i - last < 16;
+        for (let k = last + 1; line && k <= i; k++) { const p = r[(s + k) % n], ux = p.X - a.X, uy = p.Y - a.Y; if (Math.abs(ux * dy - uy * dx) > lim || ux * dx + uy * dy < 0) line = false; }
+        if (!line) { out.push(r[(s + i) % n]); last = i; }
+      }
+      return out;
+    };
+    return (a, b, op, fill) => {
+      let n = 0;
+      for (const p of a) n += p.length;
+      if (n < 64 && b) for (const p of b) n += p.length;
+      if (n < 64) return clip(a, b, op, fill);
+      const out = fast(a, b, op, fill);
+      return op === CL.ClipType.ctDifference ? out.map(tidy).filter((r) => r.length > 2) : out;
+    };
+  }
+  /* Is it worth it for these parts? Not with under 12 points a part on average (no faster), and not when nearly all edges are straight up or
+   * across (finger joints fit to the micron, there the tries of Clipper2 were not as good). */
+  function quickPays(types, counts) {
+    let n = 0, pts = 0, len = 0, square = 0;
+    types.forEach((t, i) => {
+      const c = counts ? counts[i] || 0 : 1;
+      n += c;
+      for (const r of t.rings) { pts += c * r.length; r.forEach((p, k) => { const q = r[(k + 1) % r.length], dx = Math.abs(p[0] - q[0]), dy = Math.abs(p[1] - q[1]), l = c * Math.hypot(dx, dy); len += l; if (dx < 1e-6 || dy < 1e-6) square += l; }); }
+    });
+    return pts >= 12 * n && square < 0.95 * len;
+  }
   function offsetPaths(paths, delta) {
     if (!delta) return paths;
     const co = new CL.ClipperOffset(2, 0.25 * SCALE / 10);
@@ -4375,7 +4414,7 @@
     return { inner, holeTrees, setHoleTrees, evaluate, compact, emptyOffcut: emptyLayout, distribute, check, adopt, adoptSheet, fillGaps, adoptLayout, refillPlan, transferChain, fitSheet, adoptWhy, patterns, setPatterns, prep, prepAt, prepOf, nfp, outerNfp, ifp, prepSheet, allowedOn, pickOri, freeEdges, stats, angles, oris, nOri, cfg, setTypes, setPlan, nT0 };
   }
 
-  const NestCore = { tightGrow, roundGrow, create, SCALE, measureOffcut: Off.measureOffcut, largestEmpty: Off.largestEmpty };
+  const NestCore = { tightGrow, roundGrow, create, quickClip, quickPays, SCALE, measureOffcut: Off.measureOffcut, largestEmpty: Off.largestEmpty };
   root.NestCore = NestCore;
   if (typeof module !== 'undefined' && module.exports) module.exports = NestCore;
 })(typeof self !== 'undefined' ? self : globalThis);
