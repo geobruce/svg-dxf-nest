@@ -2734,9 +2734,14 @@
       const sheetArea = prepSheet(si).area / (SCALE * SCALE);
       for (const [name, mod] of [['grid-solve', Polyo], ['ring', RingP]]) {
         if (!mod || !mod.solve) continue;
-        let r = null;
-        try { r = mod.solve(job, { budgetMs: ms, sheetIndex: si }); } catch (e) { stats.patternErr = (stats.patternErr || '') + name + ': ' + String(e && e.stack || e); }
+        let r = null, use = job;
+        if (mod === RingP) { // (a ring turns its parts to any angle: only parts that may turn freely)
+          use = Object.assign({}, job, { instances: nRot >= 4 ? instances.filter((i) => GAh.freeTurn(types[i.t].orient)) : [] });
+          if (!use.instances.length) continue;
+        }
+        try { r = mod.solve(use, { budgetMs: ms, sheetIndex: si }); } catch (e) { stats.patternErr = (stats.patternErr || '') + name + ': ' + String(e && e.stack || e); }
         if (!r || !r.place || !r.place.length) continue;
+        if (r.place.some((q) => q.flip && !(types[q.t].orient && types[q.t].orient.flip))) continue; // (mirrored without permission)
         const place = r.place.map((q) => ({ t: q.t, angle: q.angle, flip: !!q.flip, x: Math.round(q.x), y: Math.round(q.y) }));
         const area = place.reduce((a, q) => a + (types[q.t].area || 0), 0);
         out.push({ name, density: sheetArea ? area / sheetArea : 0, place, info: { exact: true, area } });
