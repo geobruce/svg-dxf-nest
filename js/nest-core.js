@@ -655,14 +655,20 @@
     // Insetting by EPS opens that slit into a false placement region (jakobs2).
     // Confirm an actual collision at the tip before rebuilding. Small edge
     // rounding and legitimate tight puzzle pockets can look similar.
-    function foldedEdge(path, Ao, Bo) {
+    // The tip can be a few microns wide: points that close count as one.
+    function foldedEdge(ring, Ao, Bo) {
+      const near = (p, q) => Math.abs(p.X - q.X) <= EPS && Math.abs(p.Y - q.Y) <= EPS;
+      const path = [];
+      for (const p of ring) if (!path.length || !near(path[path.length - 1], p)) path.push(p);
+      while (path.length > 1 && near(path[path.length - 1], path[0])) path.pop();
+      if (path.length < 3) return false;
       for (let i = 0; i < path.length; i++) {
         const a = path[i], b = path[(i + 1) % path.length], c = path[(i + 2) % path.length];
         const x = a.X - b.X, y = a.Y - b.Y, u = c.X - b.X, v = c.Y - b.Y;
         if (x * u + y * v <= 0) continue;
         if (Math.min(x * x + y * y, u * u + v * v) <= EPS * EPS) continue;
         const cross = x * v - y * u;
-        if (cross * cross > 4 * Math.max(x * x + y * y, u * u + v * v)) continue;
+        if (cross * cross > EPS * EPS * Math.max(x * x + y * y, u * u + v * v)) continue;
         const overlap = clip([Ao], [translatePath(Bo, b.X, b.Y)], CL.ClipType.ctIntersection);
         if (overlap.length && offsetPaths(overlap, -EPS).length) return true;
       }
@@ -683,7 +689,14 @@
       if (!pa || !pb) return null;
       const A = Mink.clean(Ao), Bn = Mink.clean(neg(Bo));
       if (!A || !Bn) return null;
-      return pb.length <= pa.length ? Mink.sum(A, null, negPiecesOf(Bo)) : Mink.sum(Bn, null, pa);
+      // the sum in pieces can have such a slit as well (one part convex: it is the same convolution): then the other part is split
+      const byB = () => Mink.sum(A, null, negPiecesOf(Bo)), byA = () => Mink.sum(Bn, null, pa), folded = (r) => r.some((p) => foldedEdge(p, Ao, Bo));
+      const first = pb.length <= pa.length ? byB() : byA();
+      if (!first || !folded(first)) return first;
+      stats.slits = (stats.slits || 0) + 1;
+      const other = pb.length <= pa.length ? byA() : byB();
+      if (other && !folded(other)) return other;
+      return offsetPaths(offsetPaths(other || first, EPS), -EPS); // (closed: at worst an exact fit less)
     }
 
     // A (+) (-B) of two outer outlines: the filled NFP
