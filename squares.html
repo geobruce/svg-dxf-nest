@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Square packing challenge · SVG/DXF Nest</title>
+<meta name="description" content="How small can a square be that holds 17 equal squares? Watch the nesting app search, and compare it with the world record.">
+<link rel="icon" href="icons/icon-192.png">
+<style>
+* { box-sizing: border-box; }
+body { margin: 0; background: #f4ede1; color: #2b3133; font: 16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+header { display: flex; align-items: center; gap: 14px; min-height: 56px; padding: 0 20px; background: #626d71; color: #fff; } header a { color: inherit; font-weight: 700; text-decoration: none; }
+main { max-width: 1100px; margin: 0 auto; padding: 22px 20px 60px; } h1 { margin: 0 0 6px; font-size: 32px; line-height: 1.2; } h2 { margin: 0 0 8px; font-size: 18px; } p { margin: 0 0 14px; max-width: 75ch; } a { color: #86532c; }
+.pick { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 18px; } .pick span { display: flex; flex-wrap: wrap; gap: 8px; } .pick label { margin-left: 10px; color: #56605f; font-size: 14px; }
+button { min-width: 48px; min-height: 40px; padding: 6px 16px; border: 1px solid #cdbfa8; border-radius: 9px; background: #fdf9f1; color: inherit; font: inherit; font-weight: 600; cursor: pointer; }
+button:hover { background: #ebe0cd; } button[aria-pressed="true"] { border-color: #626d71; background: #626d71; color: #fff; } #go { min-width: 120px; border-color: #96623c; background: #96623c; color: #fff; } button:focus-visible { outline: 3px solid #2c6e8f; outline-offset: 2px; }
+.boards { display: grid; grid-template-columns: 1fr 1fr; gap: 22px; } .card { padding: 16px; border: 1px solid #ddd2bf; border-radius: 14px; background: #fdf9f1; } canvas { display: block; width: 100%; height: auto; }
+dl { display: grid; grid-template-columns: auto 1fr; gap: 2px 14px; margin: 12px 0 0; font-variant-numeric: tabular-nums; } dt { color: #56605f; } dd { margin: 0; font-weight: 600; }
+.bar { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin: 0 0 18px; } #state { font-variant-numeric: tabular-nums; }
+#log { margin: 18px 0; padding: 0; list-style: none; font-size: 15px; font-variant-numeric: tabular-nums; } #log li { padding: 3px 0; color: #56605f; } #log .good { color: #1f6e4f; font-weight: 600; }
+#engine { position: fixed; left: 0; top: 0; z-index: -1; width: 1400px; height: 900px; border: 0; opacity: 0; pointer-events: none; } #engine[hidden] { display: none; }
+@media (max-width: 720px) { .boards { grid-template-columns: 1fr; } main { padding: 16px 12px 40px; } }
+</style>
+</head>
+<body>
+<header><a href="./">SVG/DXF Nest</a><span>Square packing challenge</span></header>
+<main>
+<h1>How small can the box be?</h1>
+<p>Put equal squares, each with a side of 1, in the smallest possible square box. It sounds easy, but the best known answers look like a mess. Here the search engines of the nesting app give it a try, against the world record.</p>
+<div class="pick"><span id="easy"></span><label>Very hard for us:</label><span id="hard"></span></div>
+<div class="bar"><button type="button" id="go">Search</button><button type="button" id="save">Save our best as SVG</button><span id="state" role="status"></span></div>
+<div class="boards">
+<section class="card"><h2>Trying now</h2><canvas id="now" width="960" height="960"></canvas><dl><dt>Side</dt><dd id="nowSide">–</dd></dl></section>
+<section class="card"><h2>Our best: <span id="title"></span></h2><canvas id="best" width="960" height="960"></canvas><dl><dt>Side</dt><dd id="bestSide"></dd><dt>World record</dt><dd id="record"></dd><dt>Above the record</dt><dd id="gap"></dd></dl></section>
+</div>
+<ul id="log"></ul>
+<p>Orange squares are tilted. The page starts with plain rows and keeps asking for a smaller box. The search uses all but a little of your processor while it runs. The side is measured on the squares themselves, and any tiny overlap counts against us.</p>
+<p>Records: <a href="https://kingbird.myphotos.cc/packing/squares_in_squares.html">Squares in Squares</a>, kept by David Ellsworth and started by Erich Friedman (as of 28 December 2026).</p>
+</main>
+<iframe id="engine" hidden title="The nesting app"></iframe>
+<script src="js/squares.js"></script>
+<script src="js/squares-page.js"></script>
+</body>
+</html>
