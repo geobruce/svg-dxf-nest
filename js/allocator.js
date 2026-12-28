@@ -77,24 +77,10 @@
       else if (dt > 0) for (const t of techs) { const s = state(t, now); s.spent += ((busy && busy[t]) || 0) * dt; }
       decay(now);
       last = now;
-      spBusy = !!(busy && busy.sparrow); nestBusy = !!busy && (busy.search > 0 || busy.separate > 0 || busy.fill > 0);
     };
     A.rate = (t) => { const s = S.get(t); return s ? s.gain / (s.ts + PRIOR) : 0; };
     A.setTechs = (list) => { techs = list.slice(); for (const t of techs) state(t, last); };
     A.total = () => total;
-    /* One thread: the techniques take turns, sparrow first (it finds most there). A turn is 6 s of work, or one run of sparrow; while a run
-     * that was started goes on, the turn of the next one has not begun. The first run is short, the later ones have time to fit more. */
-    let turn = 0, turnAt = null, runs = 0, spBusy = false, nestBusy = false;
-    A.turnSeconds = () => (runs <= 1 ? 15 : 30);
-    const oneTurn = (now, active) => {
-      const seq = ['sparrow', 'search', 'separate', 'fill'].filter((t) => active.includes(t));
-      if (turnAt === null) { turnAt = now; runs = 1; }
-      const cur = seq[turn % seq.length];
-      if (spBusy) { if (cur !== 'sparrow') { turnAt = now; return cur; } turn++; turnAt = now; return seq[turn % seq.length]; } // (its run has started: the next one is up when it ends)
-      if (cur === 'sparrow' && nestBusy) turnAt = now; // (the nesting worker is still finishing something: its turn has not begun)
-      if (now - turnAt >= ROTATE) { turn++; turnAt = now; if (seq[turn % seq.length] === 'sparrow') runs++; }
-      return seq[turn % seq.length];
-    };
     A.setTotal = (n) => { total = Math.max(1, n | 0); lastUpdate = -Infinity; };
     A.average = (now) => { const out = {}, el = Math.max(1, now - t0); for (const t of techs) out[t] = state(t, now).spent / el; return out; };
     A.targets = () => Object.assign({}, targets);
@@ -128,8 +114,7 @@
       const stalled = (t) => { const s = S.get(t); return now - Math.max(s.lastGain, s.since) > STALL; };
       const epoch = Math.floor((now - t0) / ROTATE);
       const order = active.slice().sort((a, b) => rates.get(b) - rates.get(a) || techs.indexOf(a) - techs.indexOf(b));
-      if (total === 1) out[oneTurn(now, active)] = 1;
-      else if (total < active.length) { // fewer threads than techniques: the best one keeps one, the others take turns
+      if (total < active.length) { // fewer threads than techniques: the best one keeps one, the others take turns
         const keep = total > 1 ? 1 : 0, rest = order.slice(keep), pick = order.slice(0, keep); // (one thread: all take turns)
         for (let i = 0; pick.length < total && i < rest.length; i++) pick.push(rest[(epoch + i) % rest.length]);
         for (const t of pick) out[t] = 1;
@@ -172,7 +157,7 @@
   // the score of any other one that has threads) or alone; 0 = no limit. A single-mode run lasts 30 to 120 s, too slow to give way otherwise.
   function maxRun(A, targets) {
     const others = ['search', 'separate'].filter((t) => targets[t] > 0).map((t) => A.rate(t));
-    if (!others.length) return A.total() === 1 ? A.turnSeconds() : 0; // (one thread: the others wait for their turn)
+    if (!others.length) return A.total() === 1 ? 15 : 0; // (one thread: the others wait for their turn)
     const s = A.rate('sparrow');
     return s > 0 && s > 2 * Math.max(...others) ? 0 : 30;
   }

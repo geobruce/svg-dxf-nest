@@ -64,8 +64,8 @@ async function handle(e) {
     if (m.data.debug) { Profiler.enable(); Profiler.reset(); Separate._profile(Profiler); SparrowBridge._profile(Profiler); }
     if (m.data.tellHoles) m.data.onHoleProgress = (p) => self.postMessage({ type: 'holes', done: p.done, total: p.total, parts: p.parts });
     initData = m.data;
-    const labClip = m.data.cfg.fastClipper === false ? undefined : await loadClip();
-    core = NestCore.create(labClip ? Object.assign({}, m.data, { labClip }) : m.data); // (not in initData: that is copied, and a function cannot be)
+    const labClip = m.data.cfg.fastClipper !== false && NestCore.quickPays(m.data.types, m.data.counts) && await loadClip();
+    core = NestCore.create(labClip ? Object.assign({}, m.data, { labClip: NestCore.quickClip(labClip) }) : m.data); // (not in initData: that is copied, and a function cannot be)
     if (m.data.lab) {
       try { lab = await SearchLab.evaluator(NestCore, m.data, core, (msg, transfer) => self.postMessage(msg, transfer)); }
       catch (err) { console.warn('Experimental evaluator unavailable', err); lab = null; }
