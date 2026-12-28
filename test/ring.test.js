@@ -113,5 +113,18 @@ function check(job, res, label) {
   if (ms > 200) fail('non-symmetric: slow', ms);
 }
 
+// ---- in the engine: a part with its own rotations (fabric: 0 and 180 degrees) never joins a ring, nor does any part when the job allows fewer than 4
+{
+  const NestCore = require('../js/nest-core.js'), L = [[0, 0], [260, 0], [260, 60], [90, 60], [90, 130], [0, 130]];
+  const rings = (orient, rotations) => {
+    const core = NestCore.create({ types: [{ rings: [L], area: 21900, orient }], sheets: [{ rings: [[[0, 0], [420, 0], [420, 420], [0, 420]]], area: 176400 }], counts: [8], cfg: { spacing: 0, margin: 0, rotations, trueShape: true, partInPart: true, tolerance: 0.1, sets: true, patterns: true } });
+    return (core.patterns(3000) || []).filter((p) => p.name === 'ring');
+  };
+  const free = rings(undefined, 4), own = rings({ rotations: 2 }, 4), two = rings(undefined, 2);
+  console.log('ring in the engine: free', free.length, 'own rotations', own.length, 'two rotations', two.length);
+  if (!free.length) fail('a free part should still make a ring');
+  if (own.length || two.length) fail('a ring turned a part to an angle that is not allowed');
+}
+
 console.log(bad ? 'FAIL ' + bad : 'OK ring');
 process.exit(bad ? 1 : 0);
