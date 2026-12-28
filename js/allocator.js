@@ -22,7 +22,7 @@
  *    big gain and wins on its own, but the first seconds of the search (a first layout, then 20 better ones in a row) cannot hold the lead
  *    for minutes; after 30 s only a quarter of them is left, after a minute a sixteenth.
  *  - Every technique that has something to try keeps at least one thread (with fewer threads than techniques the best one keeps one and the
- *    others take turns, every 6 s; with a single thread all take turns); the rest is shared in proportion to the score. A technique that has found nothing for 12 s counts as
+ *    others take turns, every 6 s; with a single thread all take turns, and one that has not worked for a whole round goes first); the rest is shared in proportion to the score. A technique that has found nothing for 12 s counts as
  *    stalled: its share goes down by a quarter of the threads per step (a step is a second), to the others. A technique that has not been
  *    stalled gets at least a tenth of the leader's score as its weight, so it is not starved by one good minute of another. When every
  *    technique has stalled (or none has found anything yet) the shares are equal and the odd thread goes round, so each one gets turns.
@@ -40,11 +40,11 @@
     const S = new Map();
     const state = (t, now) => {
       let s = S.get(t);
-      if (!s) S.set(t, (s = { gain: 0, ts: 0, spent: 0, lastGain: -Infinity, since: now, target: t === 'search' ? total : 0, on: false }));
+      if (!s) S.set(t, (s = { gain: 0, ts: 0, spent: 0, lastGain: -Infinity, since: now, worked: now, target: t === 'search' ? total : 0, on: false }));
       return s;
     };
     for (const t of techs) state(t, t0);
-    let last = t0, startAt = null, lastUpdate = -Infinity, targets = {};
+    let last = t0, startAt = null, lastUpdate = -Infinity, targets = {}, turn = null;
     const A = {};
     const decay = (now) => {
       const dt = now - last;
@@ -57,7 +57,7 @@
     A.start = (now, layout) => {
       if (startAt !== null) return;
       startAt = last = now;
-      for (const s of S.values()) s.since = now;
+      for (const s of S.values()) s.since = s.worked = now;
       // On a complete multi-sheet job with a substantial tail, try moving
       // several parts concurrently while the first generation finishes.
       spread = layout && !layout.unplaced.length && layout.sheets.length >= 5 &&
@@ -73,6 +73,7 @@
     };
     A.sample = (now, busy) => {
       const dt = now - last;
+      if (busy) for (const t of techs) if (busy[t]) state(t, now).worked = now;
       if (startAt !== null && dt > 0) for (const t of techs) { const s = state(t, now), b = (busy && busy[t]) || 0; s.ts += b * dt / 1000; s.spent += b * dt; }
       else if (dt > 0) for (const t of techs) { const s = state(t, now); s.spent += ((busy && busy[t]) || 0) * dt; }
       decay(now);
@@ -117,6 +118,14 @@
       if (total < active.length) { // fewer threads than techniques: the best one keeps one, the others take turns
         const keep = total > 1 ? 1 : 0, rest = order.slice(keep), pick = order.slice(0, keep); // (one thread: all take turns)
         for (let i = 0; pick.length < total && i < rest.length; i++) pick.push(rest[(epoch + i) % rest.length]);
+        if (total === 1) { // the order changes with the scores, so one of them could win every turn: who had none for a whole round goes first
+          if (turn && (now >= turn.until || !active.includes(turn.t))) { S.get(turn.t).worked = now; turn = null; }
+          if (!turn) {
+            const t = active.slice().sort((a, b) => S.get(a).worked - S.get(b).worked)[0];
+            if (now - S.get(t).worked >= techs.length * ROTATE) turn = { t, until: now + ROTATE };
+          }
+          if (turn) pick[0] = turn.t;
+        }
         for (const t of pick) out[t] = 1;
       } else {
         const n = active.length, surplus = total - n, want = new Map();
