@@ -18,4 +18,5 @@ for (const [, f] of man.matchAll(/(?:src|srcset|href)="((?!https?:|#|\.\/)[^"]+)
 const scenes = Object.keys(new Function(read('tools/animations/scenes.js') + ';return SCENES')()), used = [...man.matchAll(/data-name="([^"]+)"/g)].map((m) => m[1]);
 assert.deepStrictEqual(used.slice().sort(), scenes.sort(), 'every animation is in the manual once');
 assert(!man.includes('__Q__'));
+const film = JSON.parse(read('docs/media/kitchen-run.json')); assert(film.steps.length > 5 && film.steps.every((s, i) => s.text && s.t < film.seconds && (!i || s.t > film.steps[i - 1].t)), 'steps of the film');
 console.log('manual: ok', keys.length, 'explanations,', used.length, 'animations');

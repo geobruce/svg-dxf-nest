@@ -90,7 +90,9 @@ node tools/animations/make.js --fresh        record the nestings again first
 node tools/animations/make.js --stills       a few pictures of each, to look at
 ```
 
-It needs Chrome and ffmpeg. The kitchen and the staircase are private drawings that are not in this repository; without them those scenes are skipped. `node tools/hint-check.js` opens every screen and lists the buttons and settings that have no explanation yet (texts: `js/i18n/hints.js`).
+The film of the real app (`docs/media/kitchen-run.mp4`) does show the interface: `node tools/animations/app-video.js` clicks through the kitchen job and records it again, in about five minutes. Run it after a visible change.
+
+Both need Chrome and ffmpeg. The kitchen and the staircase are private drawings that are not in this repository; without them those scenes are skipped. `node tools/hint-check.js` opens every screen and lists the buttons and settings that have no explanation yet (texts: `js/i18n/hints.js`).
 
 ## External code and licences
 
