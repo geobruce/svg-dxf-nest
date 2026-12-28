@@ -278,7 +278,7 @@ I18n.add('fr', {
   'steps.export.texts.title': 'Écrire les textes conservés de vos dessins dans l\'export SVG / DXF sur leur propre calque INFO (gris). Ce sont de simples informations : désactivez ce calque sur votre laser.',
   'export.nothing': 'Imbriquez d\'abord : il n\'y a encore rien à exporter.',
   'export.svg.title': 'Télécharger l\'agencement en fichier SVG',
-  'export.dxf.title': 'Télécharger l\'agencement en fichier DXF (R12)',
+  'export.dxf.title': 'Télécharger l\'agencement en fichier DXF (R2000)',
 
   'credits': 'Approche inspirée de <a href="https://github.com/Jack000/Deepnest" target="_blank" rel="noopener">Deepnest</a> (GPL-3.0) et <a href="https://github.com/Jack000/SVGnest" target="_blank" rel="noopener">SVGnest</a> (MIT) de Jack Qiao. Géométrie par <a href="https://sourceforge.net/projects/jsclipper/" target="_blank" rel="noopener">Clipper</a> (licence Boost, Angus Johnson). Cet outil est un logiciel libre sous licence <a href="https://www.gnu.org/licenses/agpl-3.0.html" target="_blank" rel="noopener">AGPL-3.0</a>. Fonctionne à 100 % dans votre navigateur ; vos fichiers restent sur votre ordinateur, sauf si vous les envoyez avec un signalement. <a href="https://github.com/geobruce/svg-dxf-nest" target="_blank" rel="noopener">Source</a>',
 

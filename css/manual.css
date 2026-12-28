@@ -1,0 +1,24 @@
+/* the manual (manual.html) */
+* { box-sizing: border-box; }
+html { scroll-padding-top: 74px; scroll-behavior: smooth; }
+body { margin: 0; background: #f4ede1; color: #2b3133; font: 16px/1.6 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+header { position: sticky; top: 0; z-index: 5; display: flex; align-items: center; gap: 14px; height: 56px; padding: 0 20px; background: #626d71; color: #fff; }
+header a { color: inherit; text-decoration: none; } .brand { font-weight: 700; white-space: nowrap; } header span { opacity: .8; }
+#find { margin-left: auto; width: min(260px, 40vw); padding: 7px 12px; border: 0; border-radius: 8px; font: inherit; font-size: 14px; }
+.open { padding: 6px 14px; border-radius: 8px; background: #b4845f; font-weight: 600; white-space: nowrap; }
+.page { display: grid; grid-template-columns: 250px minmax(0, 820px); gap: 44px; max-width: 1180px; margin: 0 auto; padding: 0 24px; }
+nav { position: sticky; top: 56px; align-self: start; max-height: calc(100vh - 56px); overflow: auto; scrollbar-width: thin; scrollbar-color: #d3c6b0 transparent; padding: 26px 0; font-size: 14.5px; }
+nav ol { margin: 0; padding: 0; list-style: none; } nav a { display: block; padding: 4px 12px; border-left: 3px solid transparent; color: #56605f; text-decoration: none; }
+nav a:hover { color: #2b3133; } nav a.on { border-color: #b4845f; color: #2b3133; font-weight: 600; background: #ebe0cd; }
+main { padding: 22px 0 80px; } h1 { margin: 0 0 4px; font-size: 38px; } .lead { margin-top: 0; font-size: 18px; color: #56605f; }
+section { margin: 0 0 26px; padding: 22px 26px; border: 1px solid #ddd2bf; border-radius: 14px; background: #fdf9f1; }
+h2 { margin: 0 0 12px; font-size: 25px; line-height: 1.25; } h3 { margin: 24px 0 8px; font-size: 18px; }
+a { color: #86532c; } code { padding: 1px 5px; border-radius: 5px; background: #efe5d4; font-size: .9em; overflow-wrap: anywhere; }
+figure { margin: 6px 0 18px; } figure img { display: block; width: 100%; height: auto; border: 1px solid #ddd2bf; border-radius: 10px; background: #f4ede1; cursor: pointer; }
+figcaption { margin-top: 6px; font-size: 14px; color: #6b7270; }
+.note { padding: 11px 15px; border-left: 4px solid #8fcdb4; border-radius: 0 8px 8px 0; background: #e3f5ec; } .big li { margin: 7px 0; font-size: 17px; }
+.tw { overflow-x: auto; margin: 10px 0 14px; } table { width: 100%; border-collapse: collapse; font-size: 15px; }
+th { text-align: left; font-size: 13px; color: #6b7270; } th, td { padding: 7px 12px 7px 0; border-bottom: 1px solid #e7dcc9; vertical-align: top; } td:first-child { width: 32%; font-weight: 600; }
+#ref td { white-space: pre-line; } footer { font-size: 14px; color: #6b7270; }
+@media (max-width: 860px) { .page { grid-template-columns: minmax(0, 1fr); gap: 0; padding: 0 12px; } nav { position: static; max-height: none; padding: 14px 0 0; } nav ol { columns: 2; } section { padding: 16px; } header { padding: 0 12px; gap: 10px; } header span { display: none; } h1 { font-size: 30px; } td:first-child { width: 38%; } }
+@media print { header, nav { display: none; } .page { display: block; } section { break-inside: auto; border: 0; padding: 0; } figure { break-inside: avoid; } }

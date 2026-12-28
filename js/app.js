@@ -1093,7 +1093,7 @@
       ex.addEventListener('click', () => explode(one));
       acts.appendChild(ex);
     }
-    const rm = mk('button', { type: 'button', className: 'ghost', textContent: one ? T('dt.remove') : T('bulk.remove') });
+    const rm = mk('button', { type: 'button', className: 'ghost dt-rm', textContent: one ? T('dt.remove') : T('bulk.remove') });
     rm.addEventListener('click', () => removeItems(list, one ? HL('hist.remove', { name: one.name }) : HL('hist.removeN', { n: list.length })));
     acts.appendChild(rm);
     box.appendChild(acts);
@@ -1210,8 +1210,8 @@
       const dims = document.createElement('div');
       dims.className = 'sheet-dims';
       // a length input shows the stored mm value in the display unit and only writes back when the user edits it
-      const wI = lenInput(r.w, (v) => { r.w = v; resyncFixtures(r, r.w, r.h); renderLists(); commit(HL('hist.sheetW'), 'sw' + r.id); }, 2, true);
-      const hI = lenInput(r.h, (v) => { r.h = v; resyncFixtures(r, r.w, r.h); renderLists(); commit(HL('hist.sheetH'), 'sh' + r.id); }, 2, true);
+      const wI = lenInput(r.w, (v) => { r.w = v; resyncFixtures(r, r.w, r.h); renderLists(); commit(HL('hist.sheetW'), 'sw' + r.id); }, 2, true); wI.classList.add('sh-w');
+      const hI = lenInput(r.h, (v) => { r.h = v; resyncFixtures(r, r.w, r.h); renderLists(); commit(HL('hist.sheetH'), 'sh' + r.id); }, 2, true); hI.classList.add('sh-h');
       const un = document.createElement('span'); un.className = 'unit'; un.textContent = Units.label();
       if (r.shape) { // a drawn or photographed shape: its name and size, changed in its own dialog
         dims.classList.add('sheet-shaped');

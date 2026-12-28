@@ -447,3 +447,11 @@ header button.tour-help { font-weight: 700; font-size: 14px; width: 30px; paddin
 .rep-text { margin: 0; padding: 18px 22px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; line-height: 1.45; }
 .crash-bar { position: fixed; z-index: 90; left: 50%; bottom: 18px; transform: translateX(-50%); display: flex; gap: 12px; align-items: center; width: max-content; max-width: calc(100vw - 24px); box-sizing: border-box; padding: 10px 14px; border-radius: 10px; background: #fff; border: 1px solid var(--warn); box-shadow: 0 6px 24px rgba(0,0,0,.22); }
 .crash-bar[hidden] { display: none; }
+
+/* ---------- short explanations (js/hints.js) ---------- */
+.hint-pop { position: fixed; z-index: 4000; max-width: 290px; padding: 8px 11px; border: 1px solid #8fcdb4; border-radius: 9px; background: #dff5ea; color: #17382c; font-size: 13px; line-height: 1.42; white-space: pre-line; box-shadow: 0 6px 18px rgba(23, 56, 44, .2); pointer-events: none; }
+.hint-pop::before { content: ''; position: absolute; left: var(--at, 20px); top: -6px; width: 9px; height: 9px; margin-left: -5px; background: inherit; border: 1px solid #8fcdb4; border-width: 1px 0 0 1px; transform: rotate(45deg); }
+.hint-pop.up::before { top: auto; bottom: -6px; border-width: 0 1px 1px 0; }
+@media print { .hint-pop { display: none; } }
+a.btn-link { display: inline-block; font: inherit; text-decoration: none; color: inherit; border: 1px solid #cbd5e1; border-radius: 6px; padding: 6px 12px; text-align: center; }
+a.btn-link:hover { background: rgba(127, 127, 127, .12); }

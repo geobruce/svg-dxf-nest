@@ -278,7 +278,7 @@ I18n.add('nl', {
   'steps.export.texts.title': 'Schrijf de teksten uit je tekeningen naar de SVG-/DXF-export op een eigen laag INFO (grijs). Ze zijn alleen informatie: zet die laag uit op je laser.',
   'export.nothing': 'Nest eerst: er is nog niets te exporteren.',
   'export.svg.title': 'Download de indeling als SVG-bestand',
-  'export.dxf.title': 'Download de indeling als DXF-bestand (R12)',
+  'export.dxf.title': 'Download de indeling als DXF-bestand (R2000)',
 
   'credits': 'Aanpak geïnspireerd door <a href="https://github.com/Jack000/Deepnest" target="_blank" rel="noopener">Deepnest</a> (GPL-3.0) en <a href="https://github.com/Jack000/SVGnest" target="_blank" rel="noopener">SVGnest</a> (MIT) van Jack Qiao. Geometrie van <a href="https://sourceforge.net/projects/jsclipper/" target="_blank" rel="noopener">Clipper</a> (Boost-licentie, Angus Johnson). Deze tool is vrije software onder de <a href="https://www.gnu.org/licenses/agpl-3.0.html" target="_blank" rel="noopener">AGPL-3.0</a>-licentie. Draait 100% in je browser; bestanden blijven op je computer, tenzij je ze zelf met een probleemmelding meestuurt. <a href="https://github.com/geobruce/svg-dxf-nest" target="_blank" rel="noopener">Broncode</a>',
 
