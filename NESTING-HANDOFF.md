@@ -441,7 +441,8 @@ Design: DESIGN-JOBS-AND-SHEETS.md. The engine is unchanged.
 ## 1.10.0: manual, animations, explanations under the mouse
 
 - `manual.html` + css/js: the manual (English). The chapter "Every button and setting" is built in the browser from index.html and the texts, so it needs no upkeep; the other chapters are plain HTML.
-- `node tools/animations/make.js` makes docs/media: `record.js` (real nestings from the app), `scenes.js` (what is shown), `stage.js` (drawing). No interface in the pictures. Recordings stay in debug/animations (git-ignored). The kitchen and the staircase are private drawings of the owner: do not push pictures of them before the owner has agreed.
+- `node tools/animations/make.js` makes docs/media: `record.js` (real nestings from the app), `scenes.js` (what is shown), `stage.js` (drawing). No interface in the pictures. Recordings stay in debug/animations (git-ignored). The kitchen and the staircase are private drawings of the owner, who agreed to publish pictures of them (28 Dec 2026); never push the drawings themselves.
+- 1.10.1: `tools/animations/app-video.js` records the film of the real interface (docs/media/kitchen-run.mp4, steps in the .json, shown by js/manual.js). Run it again after a visible change of the interface.
 - The 23 seconds of the quick start are measured by the recording `quick` (extra.seconds). When it changes: title and caption in manual.html, and the README.
 - `js/hints.js` + `js/i18n/hints.js`: explanation bubble on mouse over, keyboard focus and long press. A control without its own text uses its `title`. New button or setting: run `node tools/hint-check.js`; it lists what has no explanation.
 - README shortened; the technical chapters moved to docs/how-it-works.md.

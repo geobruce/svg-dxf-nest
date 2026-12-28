@@ -1,0 +1,42 @@
+{
+ "seconds": 63,
+ "nesting": 167,
+ "steps": [
+  {
+   "t": 0,
+   "text": "Drop all 18 drawings on the app at once"
+  },
+  {
+   "t": 3.8,
+   "text": "Every drawing in its own preview: the outer line is the sheet, the shapes inside are the parts"
+  },
+  {
+   "t": 7.6,
+   "text": "The app makes one job per material, from the file names"
+  },
+  {
+   "t": 9.9,
+   "text": "Set the spacing once and use it for all jobs"
+  },
+  {
+   "t": 19.2,
+   "text": "Four jobs, each with its own parts and sheets"
+  },
+  {
+   "t": 25.6,
+   "text": "Next: nesting. The sheets, with the parts around them"
+  },
+  {
+   "t": 27.7,
+   "text": "Nest all jobs: one after the other (played faster than it runs)"
+  },
+  {
+   "t": 48.8,
+   "text": "Look at the result of every job"
+  },
+  {
+   "t": 57.3,
+   "text": "Compare and export: all jobs in one .zip, with a DXF and an SVG for each job"
+  }
+ ]
+}

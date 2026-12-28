@@ -16,6 +16,9 @@ h2 { margin: 0 0 12px; font-size: 25px; line-height: 1.25; } h3 { margin: 24px 0
 a { color: #86532c; } code { padding: 1px 5px; border-radius: 5px; background: #efe5d4; font-size: .9em; overflow-wrap: anywhere; }
 figure { margin: 6px 0 18px; } figure img { display: block; width: 100%; height: auto; border: 1px solid #ddd2bf; border-radius: 10px; background: #f4ede1; cursor: pointer; }
 figcaption { margin-top: 6px; font-size: 14px; color: #6b7270; }
+.film video { display: block; width: 100%; height: auto; border: 1px solid #ddd2bf; border-radius: 10px; background: #f4ede1; }
+#filmSteps { margin: 8px 0 0; padding: 0; list-style: none; counter-reset: s; } #filmSteps button { width: 100%; padding: 6px 12px; border: 0; border-left: 3px solid transparent; background: none; color: inherit; font: inherit; font-size: 15px; text-align: left; cursor: pointer; }
+#filmSteps button::before { counter-increment: s; content: counter(s) ". "; } #filmSteps button:hover { background: #f4ede1; } #filmSteps button.on { border-color: #b4845f; background: #ebe0cd; font-weight: 600; }
 .note { padding: 11px 15px; border-left: 4px solid #8fcdb4; border-radius: 0 8px 8px 0; background: #e3f5ec; } .big li { margin: 7px 0; font-size: 17px; }
 .tw { overflow-x: auto; margin: 10px 0 14px; } table { width: 100%; border-collapse: collapse; font-size: 15px; }
 th { text-align: left; font-size: 13px; color: #6b7270; } th, td { padding: 7px 12px 7px 0; border-bottom: 1px solid #e7dcc9; vertical-align: top; } td:first-child { width: 32%; font-weight: 600; }
