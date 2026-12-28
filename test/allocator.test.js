@@ -100,6 +100,21 @@ function simulate(A, from, secs, gain, work) {
   const g1 = new Set();
   for (let t = 1000; t < 40000; t += 1000) { B.sample(t, { search: 1 }); const x = B.update(t); g1.add(Object.keys(x).find((k) => x[k] === 1)); }
   check(g1.size === 2, 'one thread: the two techniques take turns', [...g1].join(','));
+  // whatever the scores do, nobody is passed over for longer than a round and a turn (on a real job the search once won every turn for a minute)
+  let worst = 0;
+  for (let seed = 1; seed <= 300; seed++) {
+    let x = seed * 7919;
+    const rnd = () => (x = (x * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff, C = Allocator.create({ techs: ['search', 'separate', 'sparrow'], total: 1, now: 0 }), seen = { search: 0, separate: 0, sparrow: 0 };
+    C.start(0);
+    let now1 = 'search';
+    for (let t = 1000; t <= 90000; t += 1000) {
+      C.sample(t, { [now1]: 1 }); seen[now1] = t;
+      if (rnd() < 0.2) C.credit(['search', 'separate', 'sparrow'][Math.floor(rnd() * 3)], 1000 * rnd(), 1e5, t);
+      const T1 = C.update(t); now1 = Object.keys(T1).find((k) => T1[k] === 1);
+      for (const k of Object.keys(seen)) worst = Math.max(worst, t - seen[k]);
+    }
+  }
+  check(worst <= 31000, 'one thread: nobody waits much longer than a round', worst + ' ms');
 }
 {
   // a technique with nothing to try gets none, a removed one is gone; one technique alone has everything
