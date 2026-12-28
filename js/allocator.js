@@ -80,6 +80,7 @@
     };
     A.rate = (t) => { const s = S.get(t); return s ? s.gain / (s.ts + PRIOR) : 0; };
     A.setTechs = (list) => { techs = list.slice(); for (const t of techs) state(t, last); };
+    A.total = () => total;
     A.setTotal = (n) => { total = Math.max(1, n | 0); lastUpdate = -Infinity; };
     A.average = (now) => { const out = {}, el = Math.max(1, now - t0); for (const t of techs) out[t] = state(t, now).spent / el; return out; };
     A.targets = () => Object.assign({}, targets);
@@ -156,7 +157,7 @@
   // the score of any other one that has threads) or alone; 0 = no limit. A single-mode run lasts 30 to 120 s, too slow to give way otherwise.
   function maxRun(A, targets) {
     const others = ['search', 'separate'].filter((t) => targets[t] > 0).map((t) => A.rate(t));
-    if (!others.length) return 0;
+    if (!others.length) return A.total() === 1 ? 15 : 0; // (one thread: the others wait for their turn)
     const s = A.rate('sparrow');
     return s > 0 && s > 2 * Math.max(...others) ? 0 : 30;
   }

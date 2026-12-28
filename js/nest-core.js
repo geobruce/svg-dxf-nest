@@ -3141,6 +3141,7 @@
     /* The sheets are in order of priority: one that is passed over while a later one is used counts as if it were used, so that leaving
      * it out never pays. Returns that area (none when all sheets are of one kind). */
     function passedOver(states, sheetQueue) {
+      if (cfg.sheetAuto) return 0; // (any sheets may be used, js/sheet-mix.js)
       const used = new Map();
       for (const ss of states) used.set(ss.si, (used.get(ss.si) || 0) + 1);
       let area = 0, open = 0;
@@ -3160,6 +3161,10 @@
       let maxSheetArea = 0, minSheetArea = Infinity;
       for (const si of sheetQueue) { const a = prepSheet(si).area; maxSheetArea = Math.max(maxSheetArea, a); minSheetArea = Math.min(minSheetArea, a); }
       if (!isFinite(minSheetArea) || !minSheetArea) minSheetArea = maxSheetArea || 1;
+      if (cfg.sheetAuto) { // sheets of several sizes, free to choose: less sheet area always wins, so the rest stays below the difference between two sizes
+        const areas = [...new Set(sheetQueue.map((si) => prepSheet(si).area))].sort((a, b) => a - b);
+        for (let i = 1; i < areas.length; i++) minSheetArea = Math.min(minSheetArea, Math.max(areas[i] - areas[i - 1], 0.02 * maxSheetArea));
+      }
       /* Priorities, strictly in this order: every part placed, then the fewest sheets (material
        * used), then a large remnant on the last sheet (its parts packed into a small corner / short
        * strip), then compact earlier sheets, then few broken sets. Everything after the sheets is

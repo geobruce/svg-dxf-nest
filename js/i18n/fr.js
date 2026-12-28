@@ -696,6 +696,7 @@ I18n.add('fr', {
   'sheet.order': "Les tôles sont utilisées de haut en bas.",
   'sheet.order.inf': "Les tôles sont utilisées de haut en bas. Celles placées sous une tôle illimitée ne reçoivent que les pièces qui n'y tiennent pas.",
   'hist.sheetOrder': "ordre des tôles",
+  'sheet.auto': "Choisir automatiquement les meilleures tôles",
   'lock.part': "Verrouiller ici",
   'lock.part.title': "L'imbrication ne déplace plus cette pièce ; les autres se placent autour",
   'lock.sheet': "Verrouiller toute la tôle",

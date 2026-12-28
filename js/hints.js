@@ -7,7 +7,7 @@
   // selector: key of the text
   const TIPS = {
     '#sn1': 'tip.sn1', '#sn2': 'tip.sn2', '#sn3': 'tip.sn3', '#sn4': 'tip.sn4', '#smClose': 'tip.close', '#btnSettings': 'tip.settings',
-    '.lang-toggle': 'tip.lang', '#manageStock': 'tip.manageStock', '#btnStockMenu': 'stock.open.title', '#btnInstall': 'tip.install', '#btnUpdate': 'tip.update', '#btnManual': 'tip.manual', '#btnTour': 'tip.tour',
+    '.lang-toggle': 'tip.lang', '#manageStock': 'tip.manageStock', '#sheetAuto': 'tip.sheetAuto', '#btnStockMenu': 'stock.open.title', '#btnInstall': 'tip.install', '#btnUpdate': 'tip.update', '#btnManual': 'tip.manual', '#btnTour': 'tip.tour',
     '#btnClear': 'tip.clear', '#psFold': 'tip.psFold', '#addSheet [name=w]': 'tip.sheetW', '#addSheet [name=h]': 'tip.sheetH', '#addSheet [name=q]': 'sheet.qty.title', '#addSheet button': 'tip.addSheet',
     '#stockPick': 'tip.stockPick', '#mySheets': 'tip.mySheets', '.shape-btn[data-shape=L]': 'tip.shapeL', '.shape-btn[data-shape=U]': 'tip.shapeU', '.shape-btn[data-shape=tri]': 'tip.shapeTri', '.shape-btn[data-shape=round]': 'tip.shapeRound', '.shape-btn[data-shape=photo]': 'tip.shapePhoto',
     '#matSave': 'tip.matSave', '#matDel': 'tip.matDel', '#matName': 'tip.matName', '#partFilter': 'table.filter.aria', '#btnToNest': 'tip.toNest',
