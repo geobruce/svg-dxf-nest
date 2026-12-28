@@ -1,6 +1,6 @@
 {
   "name": "svg-dxf-nest",
-  "version": "1.10.1",
+  "version": "1.11.0",
   "description": "Free browser-based true-shape nesting for SVG and DXF parts",
   "private": true,
   "license": "AGPL-3.0-or-later",
@@ -12,6 +12,7 @@
     "examples": "node tools/make-examples.js && node tools/make-showcase.js",
     "animations": "node tools/animations/make.js",
     "film": "node tools/animations/app-video.js",
+    "film:how": "node tools/animations/explain-video.js",
     "showcase": "node tools/make-showcase.js",
     "bench:showcase": "node tools/showcase-bench.js",
     "bench": "node benchmark/benchmark.js",

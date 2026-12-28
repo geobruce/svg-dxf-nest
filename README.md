@@ -22,7 +22,7 @@ Every visit starts with the default settings. The browser keeps only the materia
 - **Export** SVG and DXF with real curves and the original layers, reports, cut lines for the offcut and the skeleton, and the largest cutter that fits.
 - Four languages, mm and inches, works offline as an installed app.
 
-How the search works, with measurements: [docs/how-it-works.md](docs/how-it-works.md).
+How the search works: [a film that explains it](https://geobruce.github.io/svg-dxf-nest/manual.html#how), and with measurements: [docs/how-it-works.md](docs/how-it-works.md).
 
 ## Examples
 
@@ -92,7 +92,9 @@ node tools/animations/make.js --stills       a few pictures of each, to look at
 
 The film of the real app (`docs/media/kitchen-run.mp4`) does show the interface: `node tools/animations/app-video.js` clicks through the kitchen job and records it again, in about five minutes. Run it after a visible change.
 
-Both need Chrome and ffmpeg. The kitchen and the staircase are private drawings that are not in this repository; without them those scenes are skipped. `node tools/hint-check.js` opens every screen and lists the buttons and settings that have no explanation yet (texts: `js/i18n/hints.js`).
+The film that explains the search (`docs/media/how-it-works.mp4`): `node tools/animations/explain-video.js`, about a minute.
+
+All need Chrome and ffmpeg. The kitchen and the staircase are private drawings that are not in this repository; without them those scenes are skipped. `node tools/hint-check.js` opens every screen and lists the buttons and settings that have no explanation yet (texts: `js/i18n/hints.js`).
 
 ## External code and licences
 
