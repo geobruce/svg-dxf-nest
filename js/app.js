@@ -5449,6 +5449,11 @@
       extra: { 'toy-connectors #1': 11, 'toy-connectors #2': 15, 'toy-connectors #3': 11, 'toy-connectors #4': 15, 'toy-connectors #5': 11, 'toy-connectors #6': 11, 'toy-connectors #7': 11 },
       sheets: [{ w: 300, h: 200, qty: 3 }],
       note: () => T('ex.connectors', { sp: Units.fmtU(1), size: Units.size(300, 200, UD) }) },
+    // tools/make-tracks.js: a wooden toy railway, every kind drawn once
+    tracks: { file: 'train-tracks.dxf', replace: true, settings: withTested({ spacing: 2, margin: 5, separate: true, adaptive: true }),
+      extra: { 'train-tracks #1': 1, 'train-tracks #4': 7, 'train-tracks #5': 7, 'train-tracks #10': 7, 'train-tracks #13': 1, 'train-tracks #14': 7, 'train-tracks #15': 1, 'train-tracks #17': 7, 'train-tracks #19': 1 },
+      sheets: [{ w: 600, h: 400, qty: 2 }],
+      note: () => T('ex.tracks', { sp: Units.fmtU(2), size: Units.size(600, 400, UD) }) },
     // sheets of different sizes and shapes, all nested at once: leftovers first, full plates for the rest
     leftovers: { file: 'showcase-leftovers.svg', replace: true, settings: withTested({ allowMirror: true, separate: true, adaptive: true }),
       sheets: [
