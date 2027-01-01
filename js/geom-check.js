@@ -402,11 +402,22 @@
     const around = rings.filter((r, i) => i !== a && i !== b && insideSampled(rings[big], r));
     return !around.length || (around.length === 1 && rings.every((r) => r === around[0] || insideSampled(r, around[0])));
   }
+  // a pocket on another layer that ends exactly at the edge (a groove up to the end of a track): rounding makes its corners cross the
+  // edge, but what sticks out is thinner than 0.01 mm
+  function endsAtEdge(CL, rings, a, b) {
+    const x = layerOf.get(rings[a]), y = layerOf.get(rings[b]);
+    if (x == null || y == null || x === y) return false;
+    const big = Math.abs(Geo.area(rings[a])) >= Math.abs(Geo.area(rings[b])) ? a : b, c = new CL.Clipper(), out = [];
+    c.AddPath(toPath(rings[big === a ? b : a]), CL.PolyType.ptSubject, true);
+    c.AddPath(toPath(rings[big]), CL.PolyType.ptClip, true);
+    c.Execute(CL.ClipType.ctDifference, out, CL.PolyFillType.pftNonZero, CL.PolyFillType.pftNonZero);
+    return out.every((p) => 2 * Math.abs(CL.Clipper.Area(p)) / CL.JS.PerimeterOfPath(p, true, 1) < 0.01 * SC);
+  }
   function classifyPairs(rings, pairs, o, CL) {
     const overlap = [], holeCross = [];
     pairs.forEach((hits, k) => {
       const [a, b] = k.split('|').map(Number);
-      if (CL && interArea(CL, rings[a], rings[b]) < o.minOverlapArea) return;
+      if (CL && (interArea(CL, rings[a], rings[b]) < o.minOverlapArea || endsAtEdge(CL, rings, a, b))) return;
       const rec = { a, b, hits };
       if (insideSampled(rings[a], rings[b]) || insideSampled(rings[b], rings[a])) holeCross.push(rec); else if (!runsOut(rings, a, b)) overlap.push(rec);
     });
